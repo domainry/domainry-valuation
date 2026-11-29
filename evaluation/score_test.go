@@ -1,6 +1,8 @@
 package evaluation
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -105,5 +107,54 @@ func TestValidateSuiteRejectsHoldoutDriftAndCredentialArguments(t *testing.T) {
 	leaked, _ = SealSuite(leaked)
 	if err := ValidateSuite(leaked); err == nil || !strings.Contains(err.Error(), "credential") {
 		t.Fatalf("credential argument was accepted: %v", err)
+	}
+}
+
+func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
+	base := t.TempDir()
+	for _, path := range []string{"bin/control", "bin/domainry-agent-headless", "bin/verifier"} {
+		absolute := filepath.Join(base, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(absolute, []byte(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repository := filepath.Join(base, "fixtures", "case-1")
+	if err := os.MkdirAll(repository, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repository, "input.txt"), []byte("input"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(base, "prompts", "case-1.txt")
+	if err := os.MkdirAll(filepath.Dir(prompt), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prompt, []byte("repair the fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	suite := fixtureSuite(t)
+	for index := range suite.Agents {
+		suite.Agents[index].ArtifactSHA256 = ""
+	}
+	suite.Cases[0].Repository.SHA256 = ""
+	suite.Cases[0].Prompt.SHA256 = ""
+	suite.Cases[0].Verifier.ArtifactSHA256 = ""
+	suite.DatasetSHA256, suite.MethodSHA256 = "", ""
+	frozen, err := FreezeSuiteAssets(suite, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateSuite(frozen); err != nil {
+		t.Fatalf("frozen suite is invalid: %v", err)
+	}
+	if err = os.WriteFile(prompt, []byte("changed task"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = FreezeSuiteAssets(frozen, base); err == nil || !strings.Contains(err.Error(), "hash drifted") {
+		t.Fatalf("silent asset drift was accepted: %v", err)
 	}
 }

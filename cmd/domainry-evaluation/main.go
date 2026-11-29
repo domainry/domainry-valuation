@@ -52,10 +52,12 @@ func sealCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "decode suite:", err)
 		return 2
 	}
-	sealed, err := evaluation.SealSuite(suite)
-	if err == nil {
-		err = evaluation.ValidateSuite(sealed)
+	absInput, err := filepath.Abs(*input)
+	if err != nil {
+		fmt.Fprintln(stderr, "resolve suite template:", err)
+		return 2
 	}
+	sealed, err := evaluation.FreezeSuiteAssets(suite, filepath.Dir(absInput))
 	if err != nil {
 		fmt.Fprintln(stderr, "seal suite:", err)
 		return 2

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 )
 
 func hashJSON(value any) (string, error) {
@@ -61,6 +62,73 @@ func SealSuite(suite Suite) (Suite, error) {
 	}
 	suite.MethodSHA256 = method
 	return suite, nil
+}
+
+// FreezeSuiteAssets resolves every suite-owned asset against base, rejects a
+// previously recorded hash that no longer matches, and seals the dataset and
+// method only after all artifacts have been pinned. Clearing an individual
+// hash is therefore the explicit act that authorizes freezing a changed
+// asset; ordinary resealing cannot silently bless drift.
+func FreezeSuiteAssets(suite Suite, base string) (Suite, error) {
+	for index := range suite.Agents {
+		agent := &suite.Agents[index]
+		if !safeRelative(agent.Executable) {
+			return suite, fmt.Errorf("evaluation Agent %q executable path is invalid", agent.ID)
+		}
+		digest, err := FileSHA256(resolvePath(base, agent.Executable))
+		if err != nil {
+			return suite, fmt.Errorf("hash evaluation Agent %q: %w", agent.ID, err)
+		}
+		if err = acceptFrozenDigest(agent.ArtifactSHA256, digest, "Agent "+agent.ID); err != nil {
+			return suite, err
+		}
+		agent.ArtifactSHA256 = digest
+	}
+	for index := range suite.Cases {
+		item := &suite.Cases[index]
+		if !safeRelative(item.Repository.Path) || !safeRelative(item.Prompt.Path) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) {
+			return suite, fmt.Errorf("evaluation case %q asset path is invalid", item.ID)
+		}
+		repositoryDigest, err := TreeSHA256(resolvePath(base, item.Repository.Path))
+		if err != nil {
+			return suite, fmt.Errorf("hash evaluation case %q repository: %w", item.ID, err)
+		}
+		if err = acceptFrozenDigest(item.Repository.SHA256, repositoryDigest, "case "+item.ID+" repository"); err != nil {
+			return suite, err
+		}
+		item.Repository.SHA256 = repositoryDigest
+		promptDigest, err := FileSHA256(resolvePath(base, item.Prompt.Path))
+		if err != nil {
+			return suite, fmt.Errorf("hash evaluation case %q prompt: %w", item.ID, err)
+		}
+		if err = acceptFrozenDigest(item.Prompt.SHA256, promptDigest, "case "+item.ID+" prompt"); err != nil {
+			return suite, err
+		}
+		item.Prompt.SHA256 = promptDigest
+		verifierDigest, err := FileSHA256(resolvePath(base, item.Verifier.Argv[0]))
+		if err != nil {
+			return suite, fmt.Errorf("hash evaluation case %q verifier: %w", item.ID, err)
+		}
+		if err = acceptFrozenDigest(item.Verifier.ArtifactSHA256, verifierDigest, "case "+item.ID+" verifier"); err != nil {
+			return suite, err
+		}
+		item.Verifier.ArtifactSHA256 = verifierDigest
+	}
+	sealed, err := SealSuite(suite)
+	if err != nil {
+		return suite, err
+	}
+	if err = ValidateSuite(sealed); err != nil {
+		return suite, err
+	}
+	return sealed, nil
+}
+
+func acceptFrozenDigest(recorded, actual, label string) error {
+	if recorded != "" && recorded != actual {
+		return fmt.Errorf("evaluation %s hash drifted; clear its recorded hash to freeze an intentional change", label)
+	}
+	return nil
 }
 
 func SuiteSHA256(suite Suite) (string, error) { return hashJSON(suite) }

@@ -58,3 +58,9 @@ go run ./cmd/domainry-evaluation score \
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,
 observation file, report or artifact root. `run` requires an explicit outer
 sandbox attestation for Domainry's headless Agent.
+
+`seal` is the package-freezing step, not just a JSON checksum command. It
+calculates every declared binary, repository and prompt digest before sealing
+the dataset and method. If an already-recorded asset hash has drifted, sealing
+fails; the suite author must explicitly clear that one hash to acknowledge and
+freeze the intentional change.
