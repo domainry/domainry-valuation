@@ -3,6 +3,7 @@ package evaluation
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -103,9 +104,11 @@ type modelTapeController struct {
 	replayKeyByOperation map[int]string
 	replaySHAByKey       map[string]string
 	firstErr             error
+	traceContext         context.Context
+	traceProvider        string
 }
 
-func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string) (*modelTapeController, error) {
+func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string, traceContexts ...context.Context) (*modelTapeController, error) {
 	upstream, err := parseTapeEndpoint(rawUpstream)
 	if err != nil {
 		return nil, err
@@ -126,16 +129,21 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	if err != nil {
 		return nil, err
 	}
+	traceContext := context.Background()
+	if len(traceContexts) > 0 && traceContexts[0] != nil {
+		traceContext = traceContexts[0]
+	}
 	controller := &modelTapeController{
 		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential, proxyCredential: proxyCredential,
 		tape:                 modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxModelCalls, MaxOutputTokens: suite.Model.OutputTokens},
 		recordOperationByKey: map[string]int{}, recordSHAByKey: map[string]string{}, recordSHAByOperation: map[int]string{}, activeOperations: map[int]int{},
+		traceContext: traceContext, traceProvider: suite.Model.Provider,
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
 }
 
-func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot string) (*modelTapeController, error) {
+func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot string, traceContexts ...context.Context) (*modelTapeController, error) {
 	if _, err := FileSHA256(path); err != nil {
 		return nil, fmt.Errorf("validate evaluation model tape file: %w", err)
 	}
@@ -158,9 +166,14 @@ func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent
 	if err != nil {
 		return nil, err
 	}
+	traceContext := context.Background()
+	if len(traceContexts) > 0 && traceContexts[0] != nil {
+		traceContext = traceContexts[0]
+	}
 	controller := &modelTapeController{
 		mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, proxyCredential: proxyCredential, tape: tape, consumed: make([]bool, len(tape.Exchanges)),
 		replayOperationByKey: map[string]int{}, replayKeyByOperation: map[int]string{}, replaySHAByKey: map[string]string{},
+		traceContext: traceContext, traceProvider: suite.Model.Provider,
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.replay))
 	return controller, nil
@@ -299,17 +312,22 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		RequestModel: identity.Model, RequestReasoning: identity.Reasoning, RequestMaxOutput: identity.MaxOutputTokens, RequestOperation: requestOperation,
 		RequestSHA256: requestSHA256,
 	}
+	modelSpan := startModelTrace(controller.traceContext, controller.traceProvider, identity.Model, sequence)
+	var modelTraceErr error
+	defer func() { finishModelTrace(modelSpan, exchange.ResponseStatus, modelTraceErr) }()
 	outgoing := request.Clone(request.Context())
 	outgoing.RequestURI = ""
 	outgoing.URL.Scheme, outgoing.URL.Host = controller.upstream.Scheme, controller.upstream.Host
 	outgoing.Host = controller.upstream.Host
 	outgoing.Body = io.NopCloser(bytes.NewReader(body))
 	if err = rewriteModelProxyCredential(outgoing.Header, controller.proxyCredential, controller.credential); err != nil {
+		modelTraceErr = err
 		controller.setError(err)
 		controller.fail(writer, http.StatusUnauthorized, err)
 		return
 	}
 	response, roundTripErr := http.DefaultTransport.RoundTrip(outgoing)
+	modelTraceErr = roundTripErr
 	var responseHeaders map[string][]string
 	if roundTripErr != nil {
 		exchange.ResponseStatus = http.StatusBadGateway
@@ -322,6 +340,7 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		exchange.ResponseBody, err = readBoundedBody(response.Body)
 		_ = response.Body.Close()
 		if err != nil {
+			modelTraceErr = err
 			controller.setError(err)
 			controller.fail(writer, http.StatusBadGateway, err)
 			return
@@ -384,6 +403,8 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 	controller.consumed[matched] = true
 	controller.next++
 	controller.mu.Unlock()
+	modelSpan := startModelTrace(controller.traceContext, controller.traceProvider, identity.Model, exchange.Sequence)
+	defer finishModelTrace(modelSpan, exchange.ResponseStatus, nil)
 	writeProxyResponse(writer, exchange.ResponseStatus, controller.denormalizeHeaders(exchange.ResponseHeaders), controller.denormalize(exchange.ResponseBody))
 }
 

@@ -12,14 +12,39 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/domainry/domainry-evaluation/evaluation"
+	"github.com/domainry/domainry-foundation/telemetry"
 )
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+	serviceVersion := strings.TrimSpace(os.Getenv("DOMAINRY_EVALUATION_SERVICE_VERSION"))
+	if serviceVersion == "" {
+		serviceVersion = "dev"
+	}
+	telemetryConfig, err := telemetry.ConfigFromEnvironment("domainry-evaluation", serviceVersion)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "configure telemetry:", err)
+		os.Exit(2)
+	}
+	shutdownTelemetry, err := telemetry.Initialize(ctx, telemetryConfig)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "initialize telemetry:", err)
+		os.Exit(2)
+	}
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	shutdownContext, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
+	if err = shutdownTelemetry(shutdownContext); err != nil {
+		fmt.Fprintln(os.Stderr, "flush telemetry:", err)
+		if code == 0 {
+			code = 2
+		}
+	}
+	os.Exit(code)
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {

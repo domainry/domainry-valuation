@@ -7,6 +7,33 @@ stress test for the shared Agent loop, not the product definition. The
 evaluator does not import Agent implementation internals and does not modify or
 depend on a private evaluation platform.
 
+## Monitoring and trace contract
+
+The source-owned `monitoring` package implements the shared Domainry Monitoring
+Provider contract without turning this CLI into a fake long-running service.
+An embedding host creates `monitoring.NewState()`, passes it as
+`evaluation.RunOptions.Observer`, and registers `monitoring.NewProvider(state,
+"module")` in its own Runtime host. The Provider exposes:
+
+- the one real sequential execution slot (`current / 1`);
+- current model calls and cost against the complete frozen suite budget;
+- the remaining in-memory run plan and five-minute completion throughput;
+- cumulative attempt failures, duration, and the 99% attempt-success input.
+
+The run plan is not durable and is not called a worker queue. If the CLI exits,
+the plan no longer exists. For that reason the repository does not open a
+metrics port or register an always-on Prometheus target; catalog registration
+must wait for a real host that owns the process lifecycle.
+
+The CLI initializes the Foundation OTLP trace exporter. With
+`OTEL_TRACES_EXPORTER=otlp-http` and an OTLP endpoint configured, a record or
+replay run produces a bounded `evaluation.run → evaluation.attempt →
+evaluation.model_call` tree suitable for Grafana Tempo. Spans retain operation,
+outcome, model identity, tokens, cost, and error code only. Prompt text,
+responses, credentials, case IDs, Agent IDs, and workspace paths are never
+trace attributes. Release evaluation already requires record mode, so model
+calls pass through the evaluator-owned proxy and appear as child spans.
+
 The first contract freezes:
 
 - the complete task corpus and prompt hashes;

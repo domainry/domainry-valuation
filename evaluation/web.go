@@ -115,7 +115,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	var tape *modelTapeController
 	if options.ModelMode == ModelModeReplay {
 		tapePath := filepath.Join(options.ReplayDirectory, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition), "model.tape.json")
-		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, repetition, workspace, runRoot)
+		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, repetition, workspace, runRoot, ctx)
 		if err != nil {
 			return CaseObservation{}, err
 		}
@@ -130,7 +130,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 			modelBaseURL = failures.BaseURL()
 		}
 		if options.ModelMode == ModelModeRecord {
-			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, upstreamCredential)
+			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, upstreamCredential, ctx)
 			if err != nil {
 				if failures != nil {
 					failures.Close()

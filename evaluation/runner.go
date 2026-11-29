@@ -25,6 +25,7 @@ type RunOptions struct {
 	AdditionalSafeEnvNames []string
 	ModelMode              string
 	ReplayDirectory        string
+	Observer               RunObserver
 }
 
 // PreflightSuite validates the frozen method, every pinned input asset and all
@@ -108,7 +109,7 @@ type processResult struct {
 	Err      error
 }
 
-func RunSuite(ctx context.Context, suite Suite, options RunOptions) (ObservationSuite, error) {
+func RunSuite(ctx context.Context, suite Suite, options RunOptions) (observations ObservationSuite, resultErr error) {
 	if err := ValidateSuite(suite); err != nil {
 		return ObservationSuite{}, err
 	}
@@ -147,13 +148,35 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 	if err = os.Mkdir(output, 0o700); err != nil {
 		return ObservationSuite{}, fmt.Errorf("create evaluation output: %w", err)
 	}
-	observations := ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite}
+	plan := runPlan(suite)
+	runCtx, runSpan := startRunTrace(ctx, suite, plan, options.ModelMode)
+	if options.Observer != nil {
+		options.Observer.RunStarted(plan)
+	}
+	defer func() {
+		if options.Observer != nil {
+			options.Observer.RunFinished(resultErr)
+		}
+		finishRunTrace(runSpan, resultErr)
+	}()
+	observations = ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite}
 	observations.SuiteSHA256, _ = SuiteSHA256(suite)
+	var ordinal int64
 	for caseIndex, item := range suite.Cases {
 		for repetition := 1; repetition <= suite.Repetitions; repetition++ {
 			blockIndex := caseIndex*suite.Repetitions + repetition - 1
 			for _, agent := range counterbalancedAgents(suite.Agents, blockIndex) {
-				result, runErr := runCase(ctx, suite, item, agent, repetition, base, output, options)
+				ordinal++
+				ref := AttemptRef{Ordinal: ordinal, Total: plan.Attempts}
+				if options.Observer != nil {
+					options.Observer.AttemptStarted(ref)
+				}
+				attemptCtx, attemptSpan := startAttemptTrace(runCtx, suite, ref)
+				result, runErr := runCase(attemptCtx, suite, item, agent, repetition, base, output, options)
+				finishAttemptTrace(attemptSpan, result, runErr)
+				if options.Observer != nil {
+					options.Observer.AttemptFinished(ref, result, runErr)
+				}
 				if runErr != nil {
 					return ObservationSuite{}, runErr
 				}
@@ -293,7 +316,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	var tape *modelTapeController
 	if options.ModelMode == ModelModeReplay {
 		tapePath := filepath.Join(options.ReplayDirectory, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition), "model.tape.json")
-		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, repetition, workspace, runRoot)
+		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, repetition, workspace, runRoot, ctx)
 		if err != nil {
 			return CaseObservation{}, err
 		}
@@ -308,7 +331,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 			modelBaseURL = failures.BaseURL()
 		}
 		if options.ModelMode == ModelModeRecord {
-			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, upstreamCredential)
+			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, upstreamCredential, ctx)
 			if err != nil {
 				if failures != nil {
 					failures.Close()
