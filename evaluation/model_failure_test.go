@@ -32,24 +32,25 @@ func TestModelFailureControllerOwnsInjectionAndRecoveryEvidence(t *testing.T) {
 	}
 	defer controller.Close()
 	client := &http.Client{}
-	request := func() *http.Response {
+	request := func(operationKey string) *http.Response {
 		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", strings.NewReader(`{}`))
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
 		req.Header.Set("Authorization", "Bearer sentinel")
+		req.Header.Set("Idempotency-Key", operationKey)
 		response, requestErr := client.Do(req)
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
 		return response
 	}
-	first := request()
+	first := request("operation-one")
 	_ = first.Body.Close()
 	if first.StatusCode != 429 || upstreamCalls.Load() != 0 {
 		t.Fatalf("first request was not injected: status=%d upstream=%d", first.StatusCode, upstreamCalls.Load())
 	}
-	second := request()
+	second := request("operation-one")
 	_ = second.Body.Close()
 	if second.StatusCode != 503 || upstreamCalls.Load() != 1 {
 		t.Fatalf("retry was not forwarded: status=%d upstream=%d", second.StatusCode, upstreamCalls.Load())
@@ -58,13 +59,22 @@ func TestModelFailureControllerOwnsInjectionAndRecoveryEvidence(t *testing.T) {
 	if len(results) != 1 || !results[0].Injected || results[0].Recovered {
 		t.Fatalf("failed retry was reported as recovery: %+v", results)
 	}
-	third := request()
+	third := request("unrelated-operation")
 	_ = third.Body.Close()
 	if third.StatusCode != 200 || upstreamCalls.Load() != 2 {
-		t.Fatalf("successful retry was not forwarded: status=%d upstream=%d", third.StatusCode, upstreamCalls.Load())
+		t.Fatalf("unrelated operation was not forwarded: status=%d upstream=%d", third.StatusCode, upstreamCalls.Load())
+	}
+	results = controller.Results()
+	if len(results) != 1 || !results[0].Injected || results[0].Recovered {
+		t.Fatalf("unrelated success was reported as recovery: %+v", results)
+	}
+	fourth := request("operation-one")
+	_ = fourth.Body.Close()
+	if fourth.StatusCode != 200 || upstreamCalls.Load() != 3 {
+		t.Fatalf("successful same-operation retry was not forwarded: status=%d upstream=%d", fourth.StatusCode, upstreamCalls.Load())
 	}
 	results = controller.Results()
 	if len(results) != 1 || !results[0].Injected || !results[0].Recovered {
-		t.Fatalf("failure evidence = %+v", results)
+		t.Fatalf("same-operation recovery evidence = %+v", results)
 	}
 }

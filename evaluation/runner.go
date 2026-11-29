@@ -353,7 +353,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	parsed.CaseID, parsed.Category, parsed.AgentID = item.ID, item.Category, agent.ID
 	parsed.DurationMillis = agentResult.Duration.Milliseconds()
 	mergeVerifierEvidence(&parsed, verification)
-	if options.ModelMode == ModelModeReplay && tape != nil {
+	if tape != nil {
 		parsed.FailureInjections = tape.FailureResults(item.FailureInjections)
 	} else if failures != nil {
 		parsed.FailureInjections = failures.Results()

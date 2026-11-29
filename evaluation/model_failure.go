@@ -9,24 +9,27 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 )
 
 // modelFailureController injects failures outside the Agent process. The
 // benchmark, rather than the system under test, is therefore the authority for
-// whether a failure happened and whether a later successful model response
-// recovered the provider path.
+// whether a failure happened and whether a later successful attempt of the
+// same model operation recovered the provider path.
 type modelFailureController struct {
-	mu        sync.Mutex
-	server    *httptest.Server
-	basePath  string
-	requests  int
-	specs     []FailureInjectionSpec
-	results   map[string]FailureInjectionResult
-	byRequest map[int]FailureInjectionSpec
+	mu                 sync.Mutex
+	server             *httptest.Server
+	basePath           string
+	requests           int
+	specs              []FailureInjectionSpec
+	results            map[string]FailureInjectionResult
+	byRequest          map[int]FailureInjectionSpec
+	operationByFailure map[string]string
 }
 
 type modelFailureRequestIndexKey struct{}
+type modelFailureOperationKey struct{}
 
 func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) (*modelFailureController, error) {
 	if len(specs) == 0 {
@@ -50,21 +53,23 @@ func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) 
 		},
 		ModifyResponse: func(response *http.Response) error {
 			requestIndex, _ := response.Request.Context().Value(modelFailureRequestIndexKey{}).(int)
+			operationKey, _ := response.Request.Context().Value(modelFailureOperationKey{}).(string)
 			if controller != nil && requestIndex > 0 && response.StatusCode >= 200 && response.StatusCode < 300 {
-				controller.markRecovered(requestIndex)
+				controller.markRecovered(requestIndex, operationKey)
 			}
 			return nil
 		},
 	}
 	controller = &modelFailureController{
 		basePath: upstream.EscapedPath(), specs: append([]FailureInjectionSpec(nil), specs...),
-		results: map[string]FailureInjectionResult{}, byRequest: map[int]FailureInjectionSpec{},
+		results: map[string]FailureInjectionResult{}, byRequest: map[int]FailureInjectionSpec{}, operationByFailure: map[string]string{},
 	}
 	for _, spec := range specs {
 		controller.results[spec.ID] = FailureInjectionResult{ID: spec.ID}
 		controller.byRequest[spec.RequestIndex] = spec
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		operationKey := strings.TrimSpace(request.Header.Get("Idempotency-Key"))
 		controller.mu.Lock()
 		controller.requests++
 		requestIndex := controller.requests
@@ -73,24 +78,27 @@ func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) 
 			result := controller.results[spec.ID]
 			result.Injected = true
 			controller.results[spec.ID] = result
+			controller.operationByFailure[spec.ID] = operationKey
 		}
 		controller.mu.Unlock()
 		if inject {
 			writeInjectedModelError(writer, spec.StatusCode, spec.ID)
 			return
 		}
-		request = request.WithContext(context.WithValue(request.Context(), modelFailureRequestIndexKey{}, requestIndex))
+		contextWithIndex := context.WithValue(request.Context(), modelFailureRequestIndexKey{}, requestIndex)
+		request = request.WithContext(context.WithValue(contextWithIndex, modelFailureOperationKey{}, operationKey))
 		reverse.ServeHTTP(writer, request)
 	}))
 	return controller, nil
 }
 
-func (controller *modelFailureController) markRecovered(requestIndex int) {
+func (controller *modelFailureController) markRecovered(requestIndex int, operationKey string) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
 	for _, spec := range controller.specs {
 		result := controller.results[spec.ID]
-		if result.Injected && !result.Recovered && requestIndex > spec.RequestIndex {
+		injectedOperation := controller.operationByFailure[spec.ID]
+		if result.Injected && !result.Recovered && requestIndex > spec.RequestIndex && injectedOperation != "" && operationKey == injectedOperation {
 			result.Recovered = true
 			controller.results[spec.ID] = result
 		}

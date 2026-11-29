@@ -278,7 +278,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		observation.Usage.CacheReadTokens = observedUsage.CacheReadTokens
 		observation.Usage.CacheWriteTokens = observedUsage.CacheWriteTokens
 	}
-	if options.ModelMode == ModelModeReplay && tape != nil {
+	if tape != nil {
 		observation.FailureInjections = tape.FailureResults(item.FailureInjections)
 	} else if failures != nil {
 		observation.FailureInjections = failures.Results()
