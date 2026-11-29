@@ -14,11 +14,14 @@ same directory, review the pricing evidence, then run
 The evaluation-owned implementation lives in `product/enterprise-web`. Run
 `product/enterprise-web/build-comparison.sh <bin-directory>` to build both arms
 from the same current adapter source. The script restores the previous arm's
-complete pinned Agent/SDK/Runtime dependency boundary, then builds the
-independent verifier. This prevents a transitive dependency upgrade or
-adapter-contract change from being misreported as a Harness regression or
-improvement. Freeze all three executable hashes. Building the products is
-configuration validation, not a benchmark run.
+pinned Agent and Runtime behavior, while using the minimal interface-only SDK
+revision that can express the candidate's interactive output contract. That
+SDK revision declares the contract but predates the durable correction state;
+the previous Agent therefore receives the same product definition and still
+cannot enforce or repair it. This keeps the product adapter, task, model and
+budget identical without adding a legacy source branch or attributing an
+adapter difference to the Harness. Freeze all three executable hashes.
+Building the products is configuration validation, not a benchmark run.
 
 The product adapter receives a public fixture directory through
 `DOMAINRY_EVALUATION_PRODUCT_FIXTURE`. The separately pinned files under
