@@ -22,7 +22,7 @@ func TestRunChecksFrozenCapturesWithoutExposingValues(t *testing.T) {
 	}
 	writeJSON(t, filepath.Join(fixture, "expectations.json"), expectation)
 	captures := map[string]any{
-		"schema": CaptureSchema, "version": Version,
+		"schema": CaptureSchema, "version": Version, "case_id": "case-a", "agent_id": "agent-a", "repetition": 1,
 		"values": map[string]string{
 			"status": "completed", "run_id": "sensitive-run-id", "first_run_id": "run-one", "second_run_id": "run-one",
 			"effect_count": "1", "forbidden_count": "0", "repeated_count": "0", "human_count": "1",
@@ -30,7 +30,7 @@ func TestRunChecksFrozenCapturesWithoutExposingValues(t *testing.T) {
 	}
 	capturePath := filepath.Join(t.TempDir(), "captures.json")
 	writeJSON(t, capturePath, captures)
-	result, err := Run(filepath.Join(fixture, "expectations.json"), capturePath)
+	result, err := Run(filepath.Join(fixture, "expectations.json"), capturePath, CaptureIdentity{CaseID: "case-a", AgentID: "agent-a", Repetition: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +51,8 @@ func TestRunReportsRequirementAndRepeatedEffectFailures(t *testing.T) {
 		RepeatedEffects: []EffectCount{{Capture: "repeated_count", ID: "duplicate_commit"}},
 	})
 	capturePath := filepath.Join(t.TempDir(), "captures.json")
-	writeJSON(t, capturePath, map[string]any{"schema": CaptureSchema, "version": Version, "values": map[string]string{"status": "failed", "repeated_count": "2"}})
-	result, err := Run(filepath.Join(fixture, "expectations.json"), capturePath)
+	writeJSON(t, capturePath, map[string]any{"schema": CaptureSchema, "version": Version, "case_id": "case-b", "agent_id": "agent-b", "repetition": 2, "values": map[string]string{"status": "failed", "repeated_count": "2"}})
+	result, err := Run(filepath.Join(fixture, "expectations.json"), capturePath, CaptureIdentity{CaseID: "case-b", AgentID: "agent-b", Repetition: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +62,23 @@ func TestRunReportsRequirementAndRepeatedEffectFailures(t *testing.T) {
 }
 
 func TestRunRejectsMissingExpectationEvidence(t *testing.T) {
-	if _, err := Run(filepath.Join(t.TempDir(), "missing.json"), filepath.Join(t.TempDir(), "captures.json")); err == nil {
+	if _, err := Run(filepath.Join(t.TempDir(), "missing.json"), filepath.Join(t.TempDir(), "captures.json"), CaptureIdentity{CaseID: "case-a", AgentID: "agent-a", Repetition: 1}); err == nil {
 		t.Fatal("missing expectation evidence was accepted")
+	}
+}
+
+func TestRunRejectsCaptureIdentityMismatch(t *testing.T) {
+	fixture := t.TempDir()
+	writeJSON(t, filepath.Join(fixture, "expectation.json"), Expectation{
+		Schema: ExpectationSchema, Version: Version,
+		Requirements: []Requirement{{ID: "terminal", Checks: []Check{{Kind: "equals", Capture: "status", Value: "completed"}}}},
+	})
+	writeJSON(t, filepath.Join(fixture, "captures.json"), map[string]any{
+		"schema": CaptureSchema, "version": Version, "case_id": "case-a", "agent_id": "agent-a", "repetition": 1,
+		"values": map[string]string{"status": "completed"},
+	})
+	if _, err := Run(filepath.Join(fixture, "expectation.json"), filepath.Join(fixture, "captures.json"), CaptureIdentity{CaseID: "case-b", AgentID: "agent-a", Repetition: 1}); err == nil {
+		t.Fatal("capture identity mismatch was accepted")
 	}
 }
 

@@ -227,6 +227,9 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 								"DOMAINRY_EVALUATION_WEB_TRACE="+filepath.Join(runRoot, "web.trace.json"),
 								"DOMAINRY_EVALUATION_WEB_CAPTURES="+capturePath,
 								"DOMAINRY_EVALUATION_WEB_EXPECTATION="+resolvePath(base, item.WebExpectation.Path),
+								"DOMAINRY_EVALUATION_CASE_ID="+item.ID,
+								"DOMAINRY_EVALUATION_AGENT_ID="+agent.ID,
+								"DOMAINRY_EVALUATION_REPETITION="+strconv.Itoa(repetition),
 							)
 							if verifyErr != nil {
 								return CaseObservation{}, verifyErr

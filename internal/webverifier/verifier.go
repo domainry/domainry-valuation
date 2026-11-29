@@ -48,9 +48,18 @@ type EffectCount struct {
 }
 
 type captureEvidence struct {
-	Schema  string            `json:"schema"`
-	Version int               `json:"version"`
-	Values  map[string]string `json:"values"`
+	Schema     string            `json:"schema"`
+	Version    int               `json:"version"`
+	CaseID     string            `json:"case_id"`
+	AgentID    string            `json:"agent_id"`
+	Repetition int               `json:"repetition"`
+	Values     map[string]string `json:"values"`
+}
+
+type CaptureIdentity struct {
+	CaseID     string
+	AgentID    string
+	Repetition int
 }
 
 type Result struct {
@@ -70,7 +79,7 @@ type RequirementResult struct {
 	Explanation string   `json:"explanation,omitempty"`
 }
 
-func Run(expectationPath, capturesPath string) (Result, error) {
+func Run(expectationPath, capturesPath string, identity CaptureIdentity) (Result, error) {
 	var expectation Expectation
 	if err := decodeStrict(expectationPath, &expectation); err != nil {
 		return Result{}, fmt.Errorf("read Web expectation: %w", err)
@@ -82,7 +91,7 @@ func Run(expectationPath, capturesPath string) (Result, error) {
 	if err := decodeStrict(capturesPath, &captures); err != nil {
 		return Result{}, fmt.Errorf("read Web captures: %w", err)
 	}
-	if captures.Schema != CaptureSchema || captures.Version != Version || captures.Values == nil {
+	if captures.Schema != CaptureSchema || captures.Version != Version || captures.CaseID != identity.CaseID || captures.AgentID != identity.AgentID || captures.Repetition != identity.Repetition || identity.CaseID == "" || identity.AgentID == "" || identity.Repetition <= 0 || captures.Values == nil {
 		return Result{}, errors.New("Web capture evidence is invalid")
 	}
 	result := Result{Schema: ResultSchema, Version: Version, Passed: true}
