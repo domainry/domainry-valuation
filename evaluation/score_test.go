@@ -389,6 +389,21 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 	if err != nil || !report.Passed || report.ModelMode != ModelModeRecord {
 		t.Fatalf("recorded holdout did not pass release gate: report=%+v err=%v", report, err)
 	}
+	earlyFailure := makeObservations(ModelModeRecord, suite)
+	for index := range earlyFailure.Results {
+		if earlyFailure.Results[index].AgentID == "control" {
+			earlyFailure.Results[index].Requirements = nil
+			earlyFailure.Results[index], _ = SealObservation(earlyFailure.Results[index])
+		}
+	}
+	earlyRoot := writeArtifacts(&earlyFailure)
+	if err = os.Remove(filepath.Join(earlyRoot, "runs", "case-1", "control", "repetition-001", "verifier.result.json")); err != nil {
+		t.Fatal(err)
+	}
+	earlyReport, err := GateRelease(earlyFailure, earlyRoot)
+	if err != nil || !earlyReport.Passed {
+		t.Fatalf("pre-verifier failure was rejected instead of counted: report=%+v err=%v", earlyReport, err)
+	}
 	replayed := makeObservations(ModelModeReplay, suite)
 	replayRoot := writeArtifacts(&replayed)
 	if _, err = GateRelease(replayed, replayRoot); err == nil {

@@ -127,7 +127,10 @@ mechanical gate exits 1.
 For every release observation, `gate` reopens both the evaluator-owned model
 tape and the independent `verifier.result.json`. Verifier requirements and Web
 effects must match exactly; workspace observations may add evaluator-owned path
-effects but cannot remove any verifier-owned effect or intervention.
+effects but cannot remove any verifier-owned effect or intervention. A missing
+verifier result is accepted only for an explicit failed or cancelled attempt
+that terminated before verification and carries no claimed verifier evidence;
+that attempt remains in the scoring denominator.
 
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing

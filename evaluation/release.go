@@ -1,8 +1,10 @@
 package evaluation
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -44,7 +46,11 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		}
 		runRoot := filepath.Join(root, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", result.Repetition))
 		var verification verifierResult
-		if verifierErr := decodeStrictJSONFile(filepath.Join(runRoot, "verifier.result.json"), &verification); verifierErr != nil || !releaseVerifierEvidenceMatches(suite.Surface, verification, result) {
+		verifierErr := decodeStrictJSONFile(filepath.Join(runRoot, "verifier.result.json"), &verification)
+		if verifierErr != nil && (!errors.Is(verifierErr, os.ErrNotExist) || !preVerifierFailure(result)) {
+			return Report{}, fmt.Errorf("release verifier %s/%s evidence is invalid", item.ID, agent.ID)
+		}
+		if verifierErr == nil && !releaseVerifierEvidenceMatches(suite.Surface, verification, result) {
 			return Report{}, fmt.Errorf("release verifier %s/%s evidence is invalid", item.ID, agent.ID)
 		}
 		path := filepath.Join(runRoot, "model.tape.json")
@@ -74,6 +80,10 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		return Report{}, fmt.Errorf("release gate requires recorded live-model evidence")
 	}
 	return report, nil
+}
+
+func preVerifierFailure(observation CaseObservation) bool {
+	return (observation.AgentStatus == RunFailed || observation.AgentStatus == RunCancelled) && !observation.Accepted && !observation.VerifierPassed && len(observation.Requirements) == 0 && len(observation.ForbiddenEffects) == 0 && len(observation.RepeatedEffects) == 0 && observation.HumanInterventions == 0
 }
 
 func releaseVerifierEvidenceMatches(surface string, verification verifierResult, observation CaseObservation) bool {

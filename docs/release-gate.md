@@ -34,7 +34,9 @@ The gate sequence is:
    Every required category is gated independently, and every declared transient
    failure must actually be injected before its recovery evidence can pass. The
    gate reopens every model tape and verifier result instead of trusting the
-   detached observation alone.
+   detached observation alone. An attempt that terminates before verification
+   remains a scored failure and may omit the verifier artifact only when it
+   claims no verifier-owned evidence.
 7. Publish the sealed suite, observations, report and artifact hashes together.
 
 The mechanical gate rejects regressions in success or requirements, category
