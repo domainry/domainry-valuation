@@ -55,7 +55,7 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		}
 		controller := modelTapeController{tape: tape}
 		observedUsage, usageErr := controller.ObservedUsage()
-		if usageErr != nil || observedUsage.ModelCalls != result.Usage.ModelCalls || observedUsage.InputTokens != result.Usage.InputTokens || observedUsage.OutputTokens != result.Usage.OutputTokens || observedUsage.CacheReadTokens != result.Usage.CacheReadTokens || observedUsage.CacheWriteTokens != result.Usage.CacheWriteTokens {
+		if usageErr != nil || !releaseUsageMatches(suite.Surface, observedUsage, result.Usage) {
 			return Report{}, fmt.Errorf("release model tape %s/%s usage is invalid", item.ID, agent.ID)
 		}
 		expectedFailures := failureResultsFromExchanges(tape.Exchanges, item.FailureInjections)
@@ -71,6 +71,13 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		return Report{}, fmt.Errorf("release gate requires recorded live-model evidence")
 	}
 	return report, nil
+}
+
+func releaseUsageMatches(surface string, observed, recorded Usage) bool {
+	return observed.ModelCalls == recorded.ModelCalls &&
+		(surface != SurfaceWeb || observed.ToolCalls == recorded.ToolCalls) &&
+		observed.InputTokens == recorded.InputTokens && observed.OutputTokens == recorded.OutputTokens &&
+		observed.CacheReadTokens == recorded.CacheReadTokens && observed.CacheWriteTokens == recorded.CacheWriteTokens
 }
 
 func equalFailureResults(left, right []FailureInjectionResult) bool {

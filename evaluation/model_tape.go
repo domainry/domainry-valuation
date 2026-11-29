@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -292,6 +293,7 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 		if err != nil {
 			return Usage{}, fmt.Errorf("evaluation model response %d usage is invalid: %w", exchange.Sequence, err)
 		}
+		usage.ToolCalls += observed.ToolCalls
 		usage.InputTokens += observed.InputTokens
 		usage.OutputTokens += observed.OutputTokens
 		usage.CacheReadTokens += observed.CacheReadTokens
@@ -301,14 +303,21 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 }
 
 func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var envelope map[string]any
-	if err := decoder.Decode(&envelope); err != nil {
+	frames, err := modelResponseFrames(raw)
+	if err != nil {
 		return Usage{}, err
 	}
-	usage, ok := envelope["usage"].(map[string]any)
-	if !ok {
+	usage := map[string]any{}
+	for _, frame := range frames {
+		mergeModelUsage(usage, frame["usage"])
+		if message, ok := frame["message"].(map[string]any); ok {
+			mergeModelUsage(usage, message["usage"])
+		}
+		if response, ok := frame["response"].(map[string]any); ok {
+			mergeModelUsage(usage, response["usage"])
+		}
+	}
+	if len(usage) == 0 {
 		return Usage{}, errors.New("provider usage is missing")
 	}
 	inputKeys, outputKeys := []string{"input_tokens", "prompt_tokens"}, []string{"output_tokens", "completion_tokens"}
@@ -335,7 +344,195 @@ func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
 			input += cacheRead + cacheWrite
 		}
 	}
-	return Usage{InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}, nil
+	toolCalls, err := modelResponseToolCalls(frames, protocol)
+	if err != nil {
+		return Usage{}, err
+	}
+	return Usage{ToolCalls: toolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}, nil
+}
+
+func modelResponseFrames(raw []byte) ([]map[string]any, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, errors.New("provider response is empty")
+	}
+	if trimmed[0] == '{' {
+		frame, err := decodeModelResponseFrame(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		return []map[string]any{frame}, nil
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 4096), maxModelTapeBody+1)
+	frames := []map[string]any{}
+	var data strings.Builder
+	flush := func() error {
+		if data.Len() == 0 {
+			return nil
+		}
+		value := strings.TrimSuffix(data.String(), "\n")
+		data.Reset()
+		if value == "[DONE]" {
+			return nil
+		}
+		frame, err := decodeModelResponseFrame([]byte(value))
+		if err != nil {
+			return err
+		}
+		frames = append(frames, frame)
+		return nil
+	}
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		field, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		if field == "data" {
+			data.WriteString(strings.TrimPrefix(value, " "))
+			data.WriteByte('\n')
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if data.Len() != 0 {
+		return nil, errors.New("provider SSE response is unterminated")
+	}
+	if len(frames) == 0 {
+		return nil, errors.New("provider SSE response has no JSON frames")
+	}
+	return frames, nil
+}
+
+func decodeModelResponseFrame(raw []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var frame map[string]any
+	if err := decoder.Decode(&frame); err != nil || frame == nil {
+		return nil, errors.New("provider response frame is invalid")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("provider response frame has trailing JSON")
+	}
+	return frame, nil
+}
+
+func mergeModelUsage(target map[string]any, source any) {
+	values, ok := source.(map[string]any)
+	if !ok {
+		return
+	}
+	for key, value := range values {
+		target[key] = value
+	}
+}
+
+func modelResponseToolCalls(frames []map[string]any, protocol string) (int, error) {
+	calls := map[string]bool{}
+	for frameIndex, frame := range frames {
+		switch protocol {
+		case "chat_completions":
+			for choiceIndex, value := range modelArray(frame["choices"]) {
+				choice, _ := value.(map[string]any)
+				for _, field := range []string{"delta", "message"} {
+					message, _ := choice[field].(map[string]any)
+					for callIndex, callValue := range modelArray(message["tool_calls"]) {
+						call, _ := callValue.(map[string]any)
+						index := modelInteger(call["index"], callIndex)
+						calls[fmt.Sprintf("chat:%d:%d", choiceIndex, index)] = true
+					}
+					if value, found := message["function_call"]; found && value != nil {
+						calls[fmt.Sprintf("chat-legacy:%d", choiceIndex)] = true
+					}
+				}
+			}
+		case "messages":
+			modelMessageToolBlocks(calls, modelArray(frame["content"]), fmt.Sprintf("messages:%d", frameIndex))
+			if message, ok := frame["message"].(map[string]any); ok {
+				modelMessageToolBlocks(calls, modelArray(message["content"]), fmt.Sprintf("messages:%d:message", frameIndex))
+			}
+			if block, ok := frame["content_block"].(map[string]any); ok {
+				modelMessageToolBlock(calls, block, fmt.Sprintf("messages:block:%d", modelInteger(frame["index"], frameIndex)))
+			}
+		case "responses":
+			modelResponseOutputCalls(calls, modelArray(frame["output"]), fmt.Sprintf("responses:%d", frameIndex))
+			if response, ok := frame["response"].(map[string]any); ok {
+				modelResponseOutputCalls(calls, modelArray(response["output"]), fmt.Sprintf("responses:%d:response", frameIndex))
+			}
+			if item, ok := frame["item"].(map[string]any); ok {
+				modelResponseOutputCall(calls, item, fmt.Sprintf("responses:item:%d", frameIndex))
+			}
+		default:
+			return 0, errors.New("provider protocol is unsupported")
+		}
+	}
+	return len(calls), nil
+}
+
+func modelMessageToolBlocks(calls map[string]bool, blocks []any, prefix string) {
+	for index, value := range blocks {
+		block, _ := value.(map[string]any)
+		modelMessageToolBlock(calls, block, fmt.Sprintf("%s:%d", prefix, index))
+	}
+}
+
+func modelMessageToolBlock(calls map[string]bool, block map[string]any, fallback string) {
+	if block["type"] != "tool_use" {
+		return
+	}
+	calls[modelCallIdentity(block, fallback)] = true
+}
+
+func modelResponseOutputCalls(calls map[string]bool, output []any, prefix string) {
+	for index, value := range output {
+		item, _ := value.(map[string]any)
+		modelResponseOutputCall(calls, item, fmt.Sprintf("%s:%d", prefix, index))
+	}
+}
+
+func modelResponseOutputCall(calls map[string]bool, item map[string]any, fallback string) {
+	if item["type"] != "function_call" {
+		return
+	}
+	calls[modelCallIdentity(item, fallback)] = true
+}
+
+func modelCallIdentity(value map[string]any, fallback string) string {
+	for _, key := range []string{"call_id", "id"} {
+		if text, ok := value[key].(string); ok && text != "" {
+			return text
+		}
+	}
+	return fallback
+}
+
+func modelArray(value any) []any {
+	items, _ := value.([]any)
+	return items
+}
+
+func modelInteger(value any, fallback int) int {
+	switch typed := value.(type) {
+	case json.Number:
+		parsed, err := typed.Int64()
+		if err == nil && parsed >= 0 && parsed <= 1_000_000 {
+			return int(parsed)
+		}
+	case float64:
+		if typed >= 0 && typed <= 1_000_000 && typed == float64(int(typed)) {
+			return int(typed)
+		}
+	}
+	return fallback
 }
 
 func nonnegativeJSONInteger(values map[string]any, keys ...string) (int64, bool) {

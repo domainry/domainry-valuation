@@ -241,6 +241,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 			return CaseObservation{}, usageErr
 		}
 		observation.Usage.ModelCalls = observedUsage.ModelCalls
+		observation.Usage.ToolCalls = observedUsage.ToolCalls
 		observation.Usage.InputTokens = observedUsage.InputTokens
 		observation.Usage.OutputTokens = observedUsage.OutputTokens
 		observation.Usage.CacheReadTokens = observedUsage.CacheReadTokens

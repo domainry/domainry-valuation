@@ -374,7 +374,10 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		upstreamCalls.Add(1)
 		_, _ = io.Copy(io.Discard, request.Body)
 		_ = request.Body.Close()
-		writeTestJSON(writer, 200, map[string]any{"output": "done", "usage": map[string]any{"input_tokens": 11, "output_tokens": 7}})
+		writeTestJSON(writer, 200, map[string]any{
+			"output": []any{map[string]any{"id": "fc-1", "type": "function_call", "call_id": "call-1", "name": "governed_effect", "arguments": `{}`}},
+			"usage":  map[string]any{"input_tokens": 11, "output_tokens": 7},
+		})
 	}))
 	defer upstream.Close()
 
@@ -477,7 +480,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
 	}
 	for _, result := range recorded.Results {
-		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.ModelCalls != 2 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
+		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.ModelCalls != 2 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
 			t.Fatalf("invalid web observation: %+v", result)
 		}
 	}

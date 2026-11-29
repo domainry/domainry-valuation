@@ -99,18 +99,20 @@ also fail the run.
 
 In record mode, all model traffic passes through the evaluator-owned tape
 proxy. Declared transient failures are injected before the real provider and
-recorded in sequence. Model call count and token use are derived from the tape,
-overriding product self-reporting; their Web observation paths are therefore
-optional. Release gating re-derives those values from the sealed tape and
-rejects any mismatch.
+recorded in sequence. Model call count, model-issued tool-call count and token
+use are derived from JSON or SSE provider traffic in the tape, overriding
+product self-reporting. Release gating re-derives those values from the sealed
+tape and rejects any mismatch.
 
 Replay mode serves only the recorded sequence and rejects request drift,
 missing requests or extra requests. Replay is diagnostic evidence and cannot
 satisfy a live-model release gate.
 
-Tool-call count is currently read from the selected terminal Web observation;
-the independent verifier must therefore check effects and receipts. A future
-trace adapter may make tool-call count evaluator-owned as well.
+The selected terminal Web observation still declares a tool-call path so live
+development runs can fail closed without a tape. Record and replay runs replace
+that value with the evaluator-owned count. Independent verification remains
+responsible for actual business effects and receipts because a model-issued
+call is not proof that an effect committed.
 
 ## Required V01 categories
 

@@ -447,3 +447,20 @@ func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
 		t.Fatalf("silent asset drift was accepted: %v", err)
 	}
 }
+
+func TestReleaseUsageRequiresEvaluatorOwnedWebToolCalls(t *testing.T) {
+	observed := Usage{ModelCalls: 2, ToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
+	recorded := observed
+	recorded.ToolCalls = 2
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
+		t.Fatal("Web release accepted product-reported tool-call drift")
+	}
+	if !releaseUsageMatches(SurfaceWorkspace, observed, recorded) {
+		t.Fatal("workspace release incorrectly treated model-issued calls as executed tool calls")
+	}
+	recorded = observed
+	recorded.InputTokens++
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
+		t.Fatal("Web release accepted token drift")
+	}
+}

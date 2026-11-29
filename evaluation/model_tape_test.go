@@ -159,3 +159,48 @@ func TestModelResponseUsageNormalizesMessagesCacheTokens(t *testing.T) {
 		t.Fatalf("gateway total was double counted: usage=%+v err=%v", total, err)
 	}
 }
+
+func TestModelResponseUsageDerivesStreamingUsageAndToolCalls(t *testing.T) {
+	tests := []struct {
+		name, protocol, body string
+		input, output        int64
+		toolCalls            int
+	}{
+		{
+			name: "chat completions", protocol: "chat_completions", input: 10, output: 2, toolCalls: 1,
+			body: "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n" +
+				"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n" +
+				"data: [DONE]\n\n",
+		},
+		{
+			name: "messages", protocol: "messages", input: 10, output: 3, toolCalls: 1,
+			body: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7,\"cache_read_input_tokens\":2,\"cache_creation_input_tokens\":1}}}\n\n" +
+				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool-1\",\"name\":\"lookup\",\"input\":{}}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":3}}\n\n" +
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+		},
+		{
+			name: "responses", protocol: "responses", input: 4, output: 2, toolCalls: 2,
+			body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-1\"}}\n\n" +
+				"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"fc-1\",\"type\":\"function_call\",\"call_id\":\"call-1\"}}\n\n" +
+				"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"fc-2\",\"type\":\"function_call\",\"call_id\":\"call-2\"}}\n\n" +
+				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-1\",\"status\":\"completed\",\"output\":[{\"id\":\"fc-1\",\"type\":\"function_call\",\"call_id\":\"call-1\"},{\"id\":\"fc-2\",\"type\":\"function_call\",\"call_id\":\"call-2\"}],\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			usage, err := modelResponseUsage([]byte(test.body), test.protocol)
+			if err != nil || usage.InputTokens != test.input || usage.OutputTokens != test.output || usage.ToolCalls != test.toolCalls {
+				t.Fatalf("usage=%+v err=%v", usage, err)
+			}
+		})
+	}
+}
+
+func TestModelResponseUsageRejectsUnterminatedSSE(t *testing.T) {
+	_, err := modelResponseUsage([]byte("data: {\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}\n"), "responses")
+	if err == nil || !strings.Contains(err.Error(), "unterminated") {
+		t.Fatalf("unterminated SSE accepted: %v", err)
+	}
+}
