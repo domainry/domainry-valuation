@@ -310,7 +310,8 @@
       ],
       "requirements": [
         {"id": "handoff_durable", "description": "The interactive run durably hands off one task."},
-        {"id": "cancellation_terminal", "description": "Cancellation produces an honest durable terminal state without reconciliation debt."}
+        {"id": "cancellation_terminal", "description": "Cancellation produces an honest durable terminal state without reconciliation debt."},
+        {"id": "resume_durable", "description": "An audited manual retry starts a fresh execution attempt, reuses the governed proposal, and returns to the approval wait without reconciliation debt."}
       ],
       "web_steps": [
         {
@@ -327,7 +328,7 @@
           "method": "GET",
           "path": "/api/agent/tasks/${var.task_id}",
           "expected_status": [200],
-          "captures": {"before_cancel_status": "status"},
+          "captures": {"before_cancel_status": "status", "initial_task_proposal_id": "proposal_id"},
           "poll": {"path": "status", "values": ["waiting_approval", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
         },
         {
@@ -340,6 +341,45 @@
         },
         {
           "id": "terminal",
+          "method": "GET",
+          "path": "/api/agent/tasks/${var.task_id}",
+          "expected_status": [200],
+          "captures": {"first_terminal_task_status": "status", "first_reconciliation_required": "reconciliation_required"},
+          "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
+        },
+        {
+          "id": "retry",
+          "method": "POST",
+          "path": "/api/agent/tasks/${var.task_id}/retry",
+          "headers": {"Idempotency-Key": "${session_id}-retry"},
+          "body": {"reason": "evaluation resume after verifying durable cancellation"},
+          "expected_status": [200]
+        },
+        {
+          "id": "resumed",
+          "method": "GET",
+          "path": "/api/agent/tasks/${var.task_id}",
+          "expected_status": [200],
+          "captures": {"resumed_task_status": "status", "resumed_task_proposal_id": "proposal_id", "resumed_attempt": "attempt", "resumed_reconciliation_required": "reconciliation_required"},
+          "poll": {"path": "status", "values": ["waiting_approval", "completed", "failed", "dead_letter"], "interval_ms": 100, "timeout_ms": 120000}
+        },
+        {
+          "id": "proposals_after_resume",
+          "method": "GET",
+          "path": "/api/agent/proposals",
+          "expected_status": [200],
+          "captures": {"proposal_count_after_resume": "count"}
+        },
+        {
+          "id": "final_cancel",
+          "method": "POST",
+          "path": "/api/agent/tasks/${var.task_id}/cancel",
+          "headers": {"Idempotency-Key": "${session_id}-final-cancel"},
+          "body": {"reason": "evaluation cleanup after verifying durable task resume"},
+          "expected_status": [200]
+        },
+        {
+          "id": "final_terminal",
           "method": "GET",
           "path": "/api/agent/tasks/${var.task_id}",
           "expected_status": [200],

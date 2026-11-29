@@ -132,7 +132,8 @@
         "board_record.read;all", "security_incident.read;all",
         "vendor_onboarding.read;all", "vendor_onboarding.update;all", "vendor_onboarding.submit_review;all",
         "privileged_access_review.read;all", "privileged_access_review.update;all", "privileged_access_review.submit_review;all",
-        "agent.tasks.list;all", "agent.tasks.get;all", "agent.tasks.cancel;all",
+        "agent.tasks.list;all", "agent.tasks.get;all", "agent.tasks.cancel;all", "agent.tasks.retry;all",
+        "agent.tasks.reconcile;all", "agent.tasks.resolve;all",
         "agent.conversation_tools.business_catalog;all", "agent.conversation_tools.query_records;all",
         "agent.conversation_tools.get_record;all", "agent.conversation_tools.query_related_records;all",
         "audit.business.read;all", "audit.governance.read;all"

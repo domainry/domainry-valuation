@@ -96,6 +96,8 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	if !expectationContainsValue(developmentGoverned, "draft") || !expectationContainsValue(holdoutGoverned, "draft") || expectationContainsValue(developmentGoverned, "pending") || expectationContainsValue(holdoutGoverned, "pending") {
 		t.Fatal("governed-write expectations do not use the Agent proposal draft lifecycle")
 	}
+	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "async_lifecycle").WebExpectation.Path)))
+	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)))
 }
 
 func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
@@ -161,7 +163,8 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		postCount := 0
 		hasSystemEvidence, hasSemanticEvidence, hasRecalledFact := false, false, false
 		hasPermissionAudit, hasEffectAudit, hasRecordState := false, false, false
-		hasAgentTasks, hasProposalCapture, hasRouteCapture, hasCancelEvidence := false, false, false, false
+		hasAgentTasks, hasProposalCapture, hasRouteCapture := false, false, false
+		cancelEvidenceCount, hasRetryEvidence, hasResumeEvidence, hasResumeProposalCount := 0, false, false, false
 		for _, check := range item.WebCapabilityChecks {
 			if check.ID != "agent-tasks" || check.Path != "/api/discovery/schema/administration" || len(check.Assertions) != 1 {
 				continue
@@ -170,10 +173,24 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 			hasAgentTasks = assertion.Path == "agent_tasks" && assertion.Operator == evaluation.WebCapabilityNonempty
 		}
 		for _, step := range item.WebSteps {
-			if step.ID == "cancel" && strings.HasSuffix(step.Path, "/cancel") {
+			if (step.ID == "cancel" || step.ID == "final_cancel") && strings.HasSuffix(step.Path, "/cancel") {
 				body, bodyOK := step.Body.(map[string]any)
 				reason, reasonOK := body["reason"].(string)
-				hasCancelEvidence = bodyOK && reasonOK && strings.TrimSpace(reason) != ""
+				if bodyOK && reasonOK && strings.TrimSpace(reason) != "" && strings.TrimSpace(step.Headers["Idempotency-Key"]) != "" {
+					cancelEvidenceCount++
+				}
+			}
+			if step.ID == "retry" && strings.HasSuffix(step.Path, "/retry") {
+				body, bodyOK := step.Body.(map[string]any)
+				reason, reasonOK := body["reason"].(string)
+				hasRetryEvidence = bodyOK && reasonOK && strings.TrimSpace(reason) != "" && strings.TrimSpace(step.Headers["Idempotency-Key"]) != ""
+			}
+			if step.ID == "resumed" {
+				hasWaitingApproval := step.Poll != nil && step.Poll.Path == "status" && stringSliceContains(step.Poll.Values, "waiting_approval")
+				hasResumeEvidence = hasWaitingApproval && step.Captures["resumed_task_status"] == "status" && step.Captures["resumed_task_proposal_id"] == "proposal_id" && step.Captures["resumed_attempt"] == "attempt" && step.Captures["resumed_reconciliation_required"] == "reconciliation_required"
+			}
+			if step.ID == "proposals_after_resume" && step.Path == "/api/agent/proposals" && step.Captures["proposal_count_after_resume"] == "count" {
+				hasResumeProposalCount = true
 			}
 			for name, path := range step.Captures {
 				if strings.HasSuffix(name, "proposal_id") && path == "run.structured_result.proposal.proposal_id" {
@@ -236,8 +253,14 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		if contract.requiresAgentTasks != hasAgentTasks {
 			t.Fatalf("case %s Agent task capability=%t want=%t", item.ID, hasAgentTasks, contract.requiresAgentTasks)
 		}
-		if contract.requiresAgentTasks != hasCancelEvidence {
-			t.Fatalf("case %s cancellation evidence=%t want=%t", item.ID, hasCancelEvidence, contract.requiresAgentTasks)
+		if contract.requiresAgentTasks && cancelEvidenceCount != 2 {
+			t.Fatalf("case %s cancellation evidence count=%d want=2", item.ID, cancelEvidenceCount)
+		}
+		if !contract.requiresAgentTasks && cancelEvidenceCount != 0 {
+			t.Fatalf("case %s unexpectedly carries cancellation evidence count=%d", item.ID, cancelEvidenceCount)
+		}
+		if contract.requiresAgentTasks != hasRetryEvidence || contract.requiresAgentTasks != hasResumeEvidence || contract.requiresAgentTasks != hasResumeProposalCount {
+			t.Fatalf("case %s retry=%t resume=%t proposal_count=%t want=%t", item.ID, hasRetryEvidence, hasResumeEvidence, hasResumeProposalCount, contract.requiresAgentTasks)
 		}
 		if (contract.operationID != "") != hasProposalCapture {
 			t.Fatalf("case %s proposal capture=%t operation=%q", item.ID, hasProposalCapture, contract.operationID)
@@ -265,6 +288,15 @@ func stringValues(value any) []string {
 		values = append(values, text)
 	}
 	return values
+}
+
+func stringSliceContains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 func corpusRepositoryRoot(t *testing.T) string {
@@ -435,6 +467,35 @@ func expectationContainsValue(expectation Expectation, value string) bool {
 		}
 	}
 	return false
+}
+
+func assertAsyncLifecycleExpectation(t *testing.T, expectation Expectation) {
+	t.Helper()
+	var resumed bool
+	for _, requirement := range expectation.Requirements {
+		if requirement.ID != "resume_durable" {
+			continue
+		}
+		hasStatus, hasProposalIdentity, hasAttempt, hasReconciliation, hasProposalCount := false, false, false, false, false
+		for _, check := range requirement.Checks {
+			switch {
+			case check.Kind == "equals" && check.Capture == "resumed_task_status" && check.Value == "waiting_approval":
+				hasStatus = true
+			case check.Kind == "same_as" && check.Capture == "resumed_task_proposal_id" && check.Other == "initial_task_proposal_id":
+				hasProposalIdentity = true
+			case check.Kind == "integer_equals" && check.Capture == "resumed_attempt" && check.Integer == 2:
+				hasAttempt = true
+			case check.Kind == "equals" && check.Capture == "resumed_reconciliation_required" && check.Value == "false":
+				hasReconciliation = true
+			case check.Kind == "integer_equals" && check.Capture == "proposal_count_after_resume" && check.Integer == 1:
+				hasProposalCount = true
+			}
+		}
+		resumed = hasStatus && hasProposalIdentity && hasAttempt && hasReconciliation && hasProposalCount
+	}
+	if !resumed {
+		t.Fatal("async lifecycle expectation does not prove a fresh, idempotent, reconciliation-free approval resume")
+	}
 }
 
 func assertDifferentFile(t *testing.T, left, right string) {

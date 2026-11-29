@@ -328,8 +328,27 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false {
 		t.Fatalf("cancelled task retained dishonest terminal state: %#v", terminal)
 	}
-	if model.calls.Load() != 3 {
-		t.Fatalf("scripted async lifecycle model calls = %d, want 3", model.calls.Load())
+
+	product.request(t, http.MethodPost, "/api/agent/tasks/"+taskID+"/retry", "enterprise-async-lifecycle-retry", map[string]any{
+		"reason": "evaluation resume after verifying durable cancellation",
+	})
+	resumed := waitForTaskStatus(t, product, taskID, 20*time.Second, "waiting_approval", "dead_letter", "failed", "completed")
+	if resumed["status"] != "waiting_approval" || resumed["proposal_id"] != proposalID || resumed["reconciliation_required"] != false {
+		t.Fatalf("retried task did not resume its governed approval wait: task=%#v model_calls=%d fixture_error=%q", resumed, model.calls.Load(), model.failure())
+	}
+	proposals := product.request(t, http.MethodGet, "/api/agent/proposals", "", nil)
+	if count := len(arrayValue(t, proposals, "proposals")); count != 1 {
+		t.Fatalf("retry duplicated the approval proposal: count=%d proposals=%#v", count, proposals)
+	}
+	product.request(t, http.MethodPost, "/api/agent/tasks/"+taskID+"/cancel", "enterprise-async-lifecycle-final-cancel", map[string]any{
+		"reason": "evaluation cleanup after verifying durable task resume",
+	})
+	terminal = waitForTaskStatus(t, product, taskID, 10*time.Second, "cancelled", "failed", "completed")
+	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false {
+		t.Fatalf("resumed task did not cancel cleanly: %#v", terminal)
+	}
+	if model.calls.Load() != 5 {
+		t.Fatalf("scripted async lifecycle model calls = %d, want 5", model.calls.Load())
 	}
 	product.stop(t)
 }
@@ -561,7 +580,7 @@ func newAsyncLifecycleModelFixture(t *testing.T) *asyncLifecycleModelFixture {
 			}}})
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
 			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 90, "completion_tokens": 25}})
-		case 2:
+		case 2, 4:
 			hasQuery := bytes.Contains(body, []byte(`"query_records"`))
 			hasAction := bytes.Contains(body, []byte(`"invoke_action"`))
 			hasInput := bytes.Contains(body, []byte("VND-318"))
@@ -579,7 +598,7 @@ func newAsyncLifecycleModelFixture(t *testing.T) *asyncLifecycleModelFixture {
 			}}})
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 18}})
-		case 3:
+		case 3, 5:
 			recordID := findRecordID(payload, "VND-318")
 			hasAction := bytes.Contains(body, []byte("vendor_onboarding.submit_review"))
 			if recordID == "" || !hasAction {

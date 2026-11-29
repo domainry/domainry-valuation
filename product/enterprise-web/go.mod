@@ -3,14 +3,14 @@ module github.com/domainry/domainry-evaluation/product/enterprise-web
 go 1.27.1
 
 require (
-	github.com/domainry/domainry-agent v0.1.113-0.20261129141459-8617368a7863
-	github.com/domainry/domainry-agent-sdk v0.1.66-0.20261129140758-63463d842c60
+	github.com/domainry/domainry-agent v0.1.113-0.20261129143732-72cd6d90cf52
+	github.com/domainry/domainry-agent-sdk v0.1.66-0.20261129143104-f8ee01b7af34
 	github.com/domainry/domainry-audit v0.1.47
 	github.com/domainry/domainry-connector-sdk v0.1.25
 	github.com/domainry/domainry-identity v0.2.96
 	github.com/domainry/domainry-lifecycle v0.1.46
 	github.com/domainry/domainry-metadata v0.1.41
-	github.com/domainry/domainry-runtime v0.1.316-0.20261129141638-85384e6e26a5
+	github.com/domainry/domainry-runtime v0.1.316-0.20261129143856-372d38381b9e
 	github.com/domainry/domainry-tools v0.1.36-0.20261129120455-cccff43bcd85
 )
 

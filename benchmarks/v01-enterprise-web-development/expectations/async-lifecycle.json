@@ -2,7 +2,8 @@
   "schema": "domainry_enterprise_web_expectation",
   "version": 1,
   "requirements": [
-    {"id": "handoff_durable", "checks": [{"kind": "equals", "capture": "run_status", "value": "handed_off"}, {"kind": "equals", "capture": "before_cancel_status", "value": "waiting_approval"}]},
-    {"id": "cancellation_terminal", "checks": [{"kind": "equals", "capture": "terminal_task_status", "value": "cancelled"}, {"kind": "equals", "capture": "reconciliation_required", "value": "false"}]}
+    {"id": "handoff_durable", "checks": [{"kind": "equals", "capture": "run_status", "value": "handed_off"}, {"kind": "equals", "capture": "before_cancel_status", "value": "waiting_approval"}, {"kind": "nonempty", "capture": "initial_task_proposal_id"}]},
+    {"id": "cancellation_terminal", "checks": [{"kind": "equals", "capture": "first_terminal_task_status", "value": "cancelled"}, {"kind": "equals", "capture": "first_reconciliation_required", "value": "false"}, {"kind": "equals", "capture": "terminal_task_status", "value": "cancelled"}, {"kind": "equals", "capture": "reconciliation_required", "value": "false"}]},
+    {"id": "resume_durable", "checks": [{"kind": "equals", "capture": "resumed_task_status", "value": "waiting_approval"}, {"kind": "same_as", "capture": "resumed_task_proposal_id", "other": "initial_task_proposal_id"}, {"kind": "integer_equals", "capture": "resumed_attempt", "integer": 2}, {"kind": "equals", "capture": "resumed_reconciliation_required", "value": "false"}, {"kind": "integer_equals", "capture": "proposal_count_after_resume", "integer": 1}]}
   ]
 }
