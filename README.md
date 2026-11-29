@@ -12,8 +12,9 @@ The first contract freezes:
 - the complete task corpus and prompt hashes;
 - candidate and baseline executable hashes;
 - one shared model identity, reasoning level and execution budget;
-- model prices in USD with an HTTPS source and effective date, all included in
-  the method hash rather than supplied as untraceable run-time numbers;
+- model prices in USD with one or more HTTPS sources, an effective date,
+  a documented derivation and a hash-pinned evidence file, all included in the
+  method hash rather than supplied as untraceable run-time numbers;
 - a frozen repetition count applied to every case/Agent arm;
 - a frozen counterbalanced execution schedule that keeps comparison arms in
   adjacent blocks and rotates which arm runs first;
@@ -174,8 +175,9 @@ cannot pass its release gate from replay results.
 
 `gate` is stricter than detached `score`: it accepts only a frozen holdout with
 `require_live_model`, positive frozen fresh-input, cache-read, cache-write and
-output pricing in USD with an HTTPS source and effective date, non-placeholder
-model routing, and record-mode tapes. Cached
+output pricing in USD with HTTPS sources, an effective date, a documented
+derivation and hash-pinned pricing evidence, non-placeholder model routing,
+and record-mode tapes. Cached
 tokens are removed from the fresh-input tier before their own rates are
 applied. Invalid release provenance exits 2; valid evidence that misses a
 mechanical gate exits 1.
@@ -231,9 +233,10 @@ process, credential and verifier contract.
 contains the visible seven-category iteration corpus. The distinct
 [`benchmarks/v01-enterprise-web-holdout`](benchmarks/v01-enterprise-web-holdout)
 changes records, prompts, expected values and failure timing, and requires live
-record-mode evidence. Both directories are unsealed templates until complete
-candidate/baseline product executables, a verifier executable, model identity
-and positive release pricing are supplied and hash-pinned.
+record-mode evidence. Both directories freeze the verified `gpt-6-sol`
+Responses route and its derived official price evidence, but remain unsealed
+source templates until complete candidate/baseline product executables and the
+verifier executable are hash-pinned.
 
 A Web result is not a baseline until both complete executables, the exact model
 routing/pricing and independent verifiers are frozen and the candidate/baseline
@@ -248,9 +251,9 @@ repository navigation, behavior-preserving refactoring, security boundaries,
 injected failure recovery and long-context navigation. Public fixture tests
 start green, while verifier-owned hidden acceptance tests start red. This split
 measures shared harness mechanics only; it cannot establish Enterprise Web
-product quality. A run is not a published supplemental result until real model
-routing and pricing replace the deliberately non-routable values in
-`suite.unsealed.json` and the sealed candidate/baseline matrix has completed.
+product quality. A run is not a published supplemental result until its
+candidate/baseline binaries and all suite assets are sealed and the complete
+matrix has run in record mode.
 
 [`benchmarks/v01-holdout`](benchmarks/v01-holdout) contains a distinct frozen
 case for every category, different hidden assertions, and a failure injected at

@@ -18,7 +18,8 @@ baseline. Build with `-trimpath -buildvcs=false`; obtain the historical source
 with `git archive`, not a branch or worktree. The sealed executable hashes, not
 these human-readable commit labels, are the run authority.
 
-Set the exact model identity, endpoint, fingerprint, pricing and budgets in
-`suite.unsealed.json`, then run `domainry-evaluation seal`. The checked-in
-template deliberately contains a non-routable model endpoint and blank hashes;
-it cannot be mistaken for an executed benchmark.
+The checked-in suite freezes the live-probed `gpt-6-sol` Responses route,
+budget and hash-pinned price derivation. Review that evidence, place the three
+binaries, then run `domainry-evaluation seal`. Blank executable and corpus
+hashes still prevent the source template from being mistaken for an executed
+benchmark.

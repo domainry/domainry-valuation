@@ -4,10 +4,12 @@ This visible development corpus exercises a complete Enterprise Web Agent. It
 is not a Coding Agent benchmark. Every case starts a fresh product process and
 uses only its public HTTP boundary.
 
-`suite.unsealed.json` is intentionally not runnable as a release suite yet.
-Before sealing it, provide two complete product adapter executables under
-`bin/`, build `domainry-enterprise-web-verifier` into the same directory, pin a
-real model fingerprint and pricing, then run `domainry-evaluation seal`.
+`suite.unsealed.json` freezes the live-probed `gpt-6-sol` Responses route and
+its hash-pinned official price derivation, but it is not runnable until the
+complete product artifacts are present. Provide two product adapter
+executables under `bin/`, build `domainry-enterprise-web-verifier` into the
+same directory, review the pricing evidence, then run
+`domainry-evaluation seal`.
 
 The evaluation-owned implementation lives in `product/enterprise-web`. Run
 `product/enterprise-web/build-comparison.sh <bin-directory>` to build both arms

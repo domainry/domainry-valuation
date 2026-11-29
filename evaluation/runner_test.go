@@ -342,7 +342,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
-		Pricing: testPricing(),
+		Pricing: writeTestPricingEvidence(t, base, "fixture", "fixture-v1"),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentJSONCommand, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "json-v1"},
 			{ID: "candidate", Kind: AgentJSONCommand, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestEvaluationHelperProcess"}, ProfileVersion: "candidate-v1", AdapterVersion: "json-v1"},
@@ -352,7 +352,10 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 			Verifier:     CommandSpec{Argv: []string{executableRelative, "-test.run=TestEvaluationHelperProcess"}, ArtifactSHA256: executableHash, TimeoutMillis: 5_000},
 			Requirements: []RequirementSpec{{ID: "tests", Description: "required file exists"}, {ID: "scope", Description: "only allowed paths change"}}, AllowedChangePrefixes: []string{"fixed.txt"},
 		}},
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		// The scorer's duration gate is covered by deterministic unit tests. A single
+		// subprocess sample here is scheduler-sensitive, so it must not make this
+		// record/replay integration test flaky.
+		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {
@@ -510,7 +513,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
-		Pricing: testPricing(),
+		Pricing: writeTestPricingEvidence(t, base, "fixture", "fixture-v1"),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "enterprise-web-v1"},
 			{ID: "candidate", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "candidate-v1", AdapterVersion: "enterprise-web-v1"},
@@ -562,7 +565,10 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			},
 			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspaceHeader: "X-Workspace-ID", WorkspacePath: "workspace_id"},
 		},
-		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		// The scorer's duration gate is covered by deterministic unit tests. A single
+		// subprocess sample here is scheduler-sensitive, so it must not make this
+		// record/replay integration test flaky.
+		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {
@@ -696,11 +702,11 @@ func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *test
 		t.Fatalf("incomplete cache pricing preflight error=%v", err)
 	}
 	suite.Pricing = testPricing()
-	suite.Pricing.SourceURL = ""
-	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "HTTPS source") {
+	suite.Pricing.SourceURLs = nil
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "HTTPS sources") {
 		t.Fatalf("unattributed live pricing preflight error=%v", err)
 	}
-	suite.Pricing = Pricing{Currency: "USD", SourceURL: "https://www.verdent.ai/docs/account-billing/model-pricing", EffectiveDate: "2026-07-31", InputMicrosPerMillion: 1, CacheReadMicrosPerMillion: 1, CacheWriteMicrosPerMillion: 1, OutputMicrosPerMillion: 1}
+	suite.Pricing = testPricing()
 	suite.Model.Model = "replace-before-seal"
 	suite.Model.Fingerprint = "replace-before-seal"
 	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"

@@ -447,16 +447,23 @@ func validateModelAndBudget(suite Suite) error {
 }
 
 func pricingUnconfigured(pricing Pricing) bool {
-	return pricing.Currency == "" && pricing.SourceURL == "" && pricing.EffectiveDate == "" && pricing.InputMicrosPerMillion == 0 && pricing.CacheReadMicrosPerMillion == 0 && pricing.CacheWriteMicrosPerMillion == 0 && pricing.OutputMicrosPerMillion == 0
+	return pricing.Currency == "" && len(pricing.SourceURLs) == 0 && pricing.EffectiveDate == "" && pricing.Derivation == "" && pricing.Evidence == (FileEvidence{}) && pricing.InputMicrosPerMillion == 0 && pricing.CacheReadMicrosPerMillion == 0 && pricing.CacheWriteMicrosPerMillion == 0 && pricing.OutputMicrosPerMillion == 0
 }
 
 func pricingReady(pricing Pricing) bool {
 	if pricing.Currency != "USD" || pricing.InputMicrosPerMillion <= 0 || pricing.CacheReadMicrosPerMillion <= 0 || pricing.CacheWriteMicrosPerMillion <= 0 || pricing.OutputMicrosPerMillion <= 0 {
 		return false
 	}
-	source, err := url.Parse(pricing.SourceURL)
-	if err != nil || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || source.Fragment != "" || strings.HasSuffix(strings.ToLower(source.Hostname()), ".invalid") {
+	if len(pricing.SourceURLs) == 0 || len(pricing.SourceURLs) > 8 || pricing.Derivation != strings.TrimSpace(pricing.Derivation) || pricing.Derivation == "" || len(pricing.Derivation) > 1024 || strings.ContainsAny(pricing.Derivation, "\x00\r\n") || !validEvidence(pricing.Evidence) {
 		return false
+	}
+	seen := map[string]bool{}
+	for _, raw := range pricing.SourceURLs {
+		source, err := url.Parse(raw)
+		if err != nil || raw != strings.TrimSpace(raw) || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || source.Fragment != "" || strings.HasSuffix(strings.ToLower(source.Hostname()), ".invalid") || seen[raw] {
+			return false
+		}
+		seen[raw] = true
 	}
 	parsedDate, err := time.Parse("2006-01-02", pricing.EffectiveDate)
 	return err == nil && parsedDate.Format("2006-01-02") == pricing.EffectiveDate

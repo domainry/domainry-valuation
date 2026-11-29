@@ -55,8 +55,8 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true},
 		"holdout-async-access-review":     {objectKey: "privileged_access_review", requiresAgentTasks: true},
 	})
-	assertCorpusSuiteValidWithPlaceholderDigests(t, development)
-	assertCorpusSuiteValidWithPlaceholderDigests(t, holdout)
+	assertCorpusSuiteValidWithPlaceholderDigests(t, developmentRoot, development)
+	assertCorpusSuiteValidWithPlaceholderDigests(t, holdoutRoot, holdout)
 
 	developmentCases := map[string]bool{}
 	developmentPrompts := map[string]bool{}
@@ -435,9 +435,14 @@ func assertCorpusAssets(t *testing.T, root string, suite evaluation.Suite) {
 	}
 }
 
-func assertCorpusSuiteValidWithPlaceholderDigests(t *testing.T, suite evaluation.Suite) {
+func assertCorpusSuiteValidWithPlaceholderDigests(t *testing.T, root string, suite evaluation.Suite) {
 	t.Helper()
 	digest := strings.Repeat("0", 64)
+	pricingDigest, err := evaluation.FileSHA256(filepath.Join(root, filepath.FromSlash(suite.Pricing.Evidence.Path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	suite.Pricing.Evidence.SHA256 = pricingDigest
 	for index := range suite.Agents {
 		suite.Agents[index].ArtifactSHA256 = digest
 	}

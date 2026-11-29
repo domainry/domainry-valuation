@@ -13,9 +13,38 @@ import (
 
 func testPricing() Pricing {
 	return Pricing{
-		Currency: "USD", SourceURL: "https://www.verdent.ai/docs/account-billing/model-pricing", EffectiveDate: "2026-07-31",
+		Currency: "USD", SourceURLs: []string{"https://www.verdent.ai/changelog", "https://www.verdent.ai/docs/account-billing/model-pricing"}, EffectiveDate: "2026-09-23",
+		Derivation: "published GPT-5.6 Sol prices multiplied by the published GPT-6 Sol factor 0.5", Evidence: FileEvidence{Path: "pricing/evidence.json", SHA256: strings.Repeat("9", 64)},
 		InputMicrosPerMillion: 2_000_000, CacheReadMicrosPerMillion: 500_000, CacheWriteMicrosPerMillion: 3_000_000, OutputMicrosPerMillion: 8_000_000,
 	}
+}
+
+func writeTestPricingEvidence(t *testing.T, base, model, fingerprint string) Pricing {
+	t.Helper()
+	pricing := testPricing()
+	path := filepath.Join(base, filepath.FromSlash(pricing.Evidence.Path))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	evidence := pricingEvidenceDocument{
+		Schema: pricingEvidenceSchema, Version: pricingEvidenceVersion, Model: model, ModelFingerprint: fingerprint,
+		Currency: pricing.Currency, Unit: "per_1m_tokens", EffectiveDate: pricing.EffectiveDate, RetrievedDate: "2026-11-30",
+		Sources: []pricingEvidenceSource{
+			{URL: pricing.SourceURLs[0], Claim: map[string]string{"basis": "test"}},
+			{URL: pricing.SourceURLs[1], Claim: map[string]string{"factor": "test"}},
+		},
+		Derivation: pricingDerivation{
+			Formula: pricing.Derivation, Input: "2", CacheRead: "0.5", CacheWrite: "3", Output: "8",
+			InputMicrosPerMillion: pricing.InputMicrosPerMillion, CacheReadMicrosPerMillion: pricing.CacheReadMicrosPerMillion,
+			CacheWriteMicrosPerMillion: pricing.CacheWriteMicrosPerMillion, OutputMicrosPerMillion: pricing.OutputMicrosPerMillion,
+		},
+	}
+	raw, _ := json.MarshalIndent(evidence, "", "  ")
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pricing.Evidence.SHA256, _ = FileSHA256(path)
+	return pricing
 }
 
 func fixtureSuite(t *testing.T) Suite {
@@ -85,8 +114,11 @@ func TestValidateSuiteRequiresCompletePricingProvenance(t *testing.T) {
 	for _, mutate := range []func(*Pricing){
 		func(pricing *Pricing) { pricing.Currency = "" },
 		func(pricing *Pricing) { pricing.Currency = "EUR" },
-		func(pricing *Pricing) { pricing.SourceURL = "http://prices.example.test/model" },
-		func(pricing *Pricing) { pricing.SourceURL = "https://prices.invalid/model" },
+		func(pricing *Pricing) { pricing.SourceURLs = []string{"http://prices.example.test/model"} },
+		func(pricing *Pricing) { pricing.SourceURLs = []string{"https://prices.invalid/model"} },
+		func(pricing *Pricing) { pricing.SourceURLs = append(pricing.SourceURLs, pricing.SourceURLs[0]) },
+		func(pricing *Pricing) { pricing.Derivation = "" },
+		func(pricing *Pricing) { pricing.Evidence.SHA256 = "" },
 		func(pricing *Pricing) { pricing.EffectiveDate = "2026-7-31" },
 		func(pricing *Pricing) { pricing.CacheWriteMicrosPerMillion = 0 },
 	} {
@@ -101,6 +133,20 @@ func TestValidateSuiteRequiresCompletePricingProvenance(t *testing.T) {
 	suite, _ = SealSuite(suite)
 	if err := ValidateSuite(suite); err != nil {
 		t.Fatalf("unconfigured seal template pricing was rejected: %v", err)
+	}
+}
+
+func TestPricingEvidenceMustMatchFrozenSuite(t *testing.T) {
+	base := t.TempDir()
+	suite := fixtureSuite(t)
+	suite.Pricing = writeTestPricingEvidence(t, base, suite.Model.Model, suite.Model.Fingerprint)
+	path := filepath.Join(base, filepath.FromSlash(suite.Pricing.Evidence.Path))
+	if err := validatePricingEvidenceFile(path, suite); err != nil {
+		t.Fatalf("matching pricing evidence was rejected: %v", err)
+	}
+	suite.Pricing.OutputMicrosPerMillion++
+	if err := validatePricingEvidenceFile(path, suite); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("pricing evidence drift was accepted: %v", err)
 	}
 }
 
@@ -848,6 +894,7 @@ func webFixtureSuite(t *testing.T) Suite {
 
 func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
 	base := t.TempDir()
+	pricing := writeTestPricingEvidence(t, base, "frontier", "frontier-v1")
 	for _, path := range []string{"bin/control", "bin/domainry-agent-headless", "bin/verifier"} {
 		absolute := filepath.Join(base, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
@@ -873,6 +920,8 @@ func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
 	}
 
 	suite := fixtureSuite(t)
+	suite.Pricing = pricing
+	suite.Pricing.Evidence.SHA256 = ""
 	for index := range suite.Agents {
 		suite.Agents[index].ArtifactSHA256 = ""
 	}

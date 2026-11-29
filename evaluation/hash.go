@@ -83,6 +83,23 @@ func SealSuite(suite Suite) (Suite, error) {
 // hash is therefore the explicit act that authorizes freezing a changed
 // asset; ordinary resealing cannot silently bless drift.
 func FreezeSuiteAssets(suite Suite, base string) (Suite, error) {
+	if !pricingUnconfigured(suite.Pricing) {
+		if !safeRelative(suite.Pricing.Evidence.Path) {
+			return suite, fmt.Errorf("evaluation pricing evidence path is invalid")
+		}
+		path := resolvePath(base, suite.Pricing.Evidence.Path)
+		if err := validatePricingEvidenceFile(path, suite); err != nil {
+			return suite, err
+		}
+		digest, err := FileSHA256(path)
+		if err != nil {
+			return suite, fmt.Errorf("hash evaluation pricing evidence: %w", err)
+		}
+		if err = acceptFrozenDigest(suite.Pricing.Evidence.SHA256, digest, "pricing evidence"); err != nil {
+			return suite, err
+		}
+		suite.Pricing.Evidence.SHA256 = digest
+	}
 	for index := range suite.Agents {
 		agent := &suite.Agents[index]
 		if !safeRelative(agent.Executable) {

@@ -25,10 +25,10 @@ The gate sequence is:
    and baseline executables from the same adapter source with distinct pinned
    Harness dependencies, plus the independent verifier. The script builds with
    `-trimpath -buildvcs=false` and without vendored source.
-2. Replace the template's non-routable model identity and all four zero prices:
-   fresh input, cache read, cache write and output. Freeze `currency: USD`, the
-   HTTPS pricing source and its effective date in the same suite; a price with
-   no provenance is not release evidence.
+2. Review the frozen `gpt-6-sol` Responses route and its four prices: fresh
+   input, cache read, cache write and output. The suite pins both official HTTPS
+   sources, the effective date, the derivation and a local pricing-evidence
+   digest; changing any part requires an intentional reseal.
 3. Verify both products publish the suite's exact Agent step, tool-call and
    timeout limits through the declared Web execution-environment bindings.
 4. Seal the package once; asset drift after sealing is an error.

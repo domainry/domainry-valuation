@@ -199,7 +199,7 @@ func validateRunPreflight(suite Suite, modelMode string) error {
 		}
 	}
 	if suite.Gates.RequireLiveModel && !pricingReady(suite.Pricing) {
-		issues = append(issues, fmt.Errorf("live-model evaluation requires positive frozen model pricing in USD with an HTTPS source and effective date"))
+		issues = append(issues, fmt.Errorf("live-model evaluation requires positive frozen model pricing in USD with HTTPS sources, derivation evidence and an effective date"))
 	}
 	if suite.Surface == SurfaceWeb {
 		required := map[string]bool{suite.Web.Login.LoginIDEnv: true, suite.Web.Login.PasswordEnv: true}
@@ -222,6 +222,16 @@ func validateRunPreflight(suite Suite, modelMode string) error {
 }
 
 func verifyAssets(suite Suite, base string) error {
+	if !pricingUnconfigured(suite.Pricing) {
+		path := resolvePath(base, suite.Pricing.Evidence.Path)
+		digest, err := FileSHA256(path)
+		if err != nil || digest != suite.Pricing.Evidence.SHA256 {
+			return fmt.Errorf("evaluation pricing evidence hash is invalid")
+		}
+		if err = validatePricingEvidenceFile(path, suite); err != nil {
+			return err
+		}
+	}
 	for _, agent := range suite.Agents {
 		path := resolvePath(base, agent.Executable)
 		digest, err := FileSHA256(path)
