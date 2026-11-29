@@ -18,7 +18,7 @@ func fixtureSuite(t *testing.T) Suite {
 	t.Helper()
 	suite := Suite{
 		Schema: SuiteSchema, Version: ContractVersion, ID: "coding-core-v1", Split: SplitHoldout, Frozen: true,
-		ScorerVersion: CurrentScorer, Surface: SurfaceWorkspace, Repetitions: 1, Candidate: "domainry", Baseline: "control",
+		ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 1, Candidate: "domainry", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "frontier", Fingerprint: "frontier-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 200_000, OutputTokens: 32_000},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
 		Pricing: testPricing(),
@@ -479,6 +479,21 @@ func TestValidateSuiteRejectsHoldoutDriftAndCredentialArguments(t *testing.T) {
 	leaked, _ = SealSuite(leaked)
 	if err := ValidateSuite(leaked); err == nil || !strings.Contains(err.Error(), "credential") {
 		t.Fatalf("credential argument was accepted: %v", err)
+	}
+	wrongSchedule := suite
+	wrongSchedule.ExecutionSchedule = "baseline_then_candidate_v1"
+	wrongSchedule, _ = SealSuite(wrongSchedule)
+	if err := ValidateSuite(wrongSchedule); err == nil || !strings.Contains(err.Error(), "comparison identity") {
+		t.Fatalf("uncontrolled execution schedule was accepted: %v", err)
+	}
+	extraArm := suite
+	extraArm.Agents = append([]AgentSpec(nil), suite.Agents...)
+	observer := suite.Agents[0]
+	observer.ID, observer.ProfileVersion = "observer", "observer-v1"
+	extraArm.Agents = append(extraArm.Agents, observer)
+	extraArm, _ = SealSuite(extraArm)
+	if err := ValidateSuite(extraArm); err == nil || !strings.Contains(err.Error(), "exactly one candidate") {
+		t.Fatalf("unpaired comparison arm was accepted: %v", err)
 	}
 }
 

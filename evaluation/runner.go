@@ -124,9 +124,10 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 	}
 	observations := ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite}
 	observations.SuiteSHA256, _ = SuiteSHA256(suite)
-	for _, item := range suite.Cases {
-		for _, agent := range suite.Agents {
-			for repetition := 1; repetition <= suite.Repetitions; repetition++ {
+	for caseIndex, item := range suite.Cases {
+		for repetition := 1; repetition <= suite.Repetitions; repetition++ {
+			blockIndex := caseIndex*suite.Repetitions + repetition - 1
+			for _, agent := range counterbalancedAgents(suite.Agents, blockIndex) {
 				result, runErr := runCase(ctx, suite, item, agent, repetition, base, output, options)
 				if runErr != nil {
 					return ObservationSuite{}, runErr
@@ -144,6 +145,22 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 		}
 	}
 	return observations, nil
+}
+
+// counterbalancedAgents rotates the frozen Agent order once per execution
+// block. Across the complete case/repetition matrix every Agent occupies each
+// ordinal position equally, or differs by at most one block when the matrix is
+// not divisible by the number of Agents. Keeping each block adjacent reduces
+// time-dependent provider, load, quota and cache bias between comparison arms.
+func counterbalancedAgents(agents []AgentSpec, blockIndex int) []AgentSpec {
+	if len(agents) == 0 {
+		return nil
+	}
+	rotation := blockIndex % len(agents)
+	ordered := make([]AgentSpec, 0, len(agents))
+	ordered = append(ordered, agents[rotation:]...)
+	ordered = append(ordered, agents[:rotation]...)
+	return ordered
 }
 
 func validateRunPreflight(suite Suite, modelMode string) error {

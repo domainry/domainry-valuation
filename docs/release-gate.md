@@ -30,6 +30,9 @@ The gate sequence is:
    timeout limits through the declared Web execution-environment bindings.
 4. Seal the package once; asset drift after sealing is an error.
 5. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
+   The method-bound counterbalanced schedule keeps each case/repetition arm
+   block adjacent and rotates which frozen Agent runs first; do not split the
+   two arms into separate benchmark jobs.
 6. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
    Every required category is gated independently, and every declared transient
    failure must actually be injected before its recovery evidence can pass. The

@@ -13,6 +13,8 @@ The first contract freezes:
 - candidate and baseline executable hashes;
 - one shared model identity, reasoning level and execution budget;
 - a frozen repetition count applied to every case/Agent arm;
+- a frozen counterbalanced execution schedule that keeps comparison arms in
+  adjacent blocks and rotates which arm runs first;
 - independent verifier requirements and evidence;
 - every failed attempt in the denominator;
 - detached observations that can be mechanically rescored without a model;
@@ -66,6 +68,9 @@ For both surfaces the runner:
   matches in sequence;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
+- executes one case/repetition block at a time and rotates the frozen Agent
+  order across blocks, reducing time-dependent provider, load, quota and cache
+  bias without running two copies of a product concurrently;
 - records changed paths for workspace tasks, captures only suite-declared Web
   response scalars for Web tasks, seals each observation and evaluates the
   complete comparison matrix.
@@ -146,6 +151,10 @@ freeze the intentional change.
 `repetitions` is part of the sealed method identity. A value of `3` means that
 every case runs three times for every Agent arm; it never means "retry until a
 pass." All three observations are required, independently sealed and counted.
+`execution_schedule` is also method-bound. V01 requires
+`counterbalanced_rotation_v1`: every case/repetition forms an adjacent
+comparison block, and the first Agent position rotates deterministically across
+the complete matrix so one arm does not always inherit the earlier time window.
 
 ## V01 Enterprise Web surface
 

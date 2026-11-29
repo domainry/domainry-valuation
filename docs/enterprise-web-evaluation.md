@@ -40,8 +40,12 @@ case/Agent/repetition. That process receives:
 
 The process is stopped before its model tape is sealed. Candidate and baseline
 never share a database, fixture workspace, session ID, temporary directory or
-model tape. The evaluator runs arms sequentially so a package never creates a
-second copy of the same service by accident.
+model tape. The evaluator runs one case/repetition comparison block
+sequentially so a package never creates a second copy of the same service by
+accident. The frozen `counterbalanced_rotation_v1` schedule rotates the first
+Agent position across blocks instead of running every baseline repetition and
+then every candidate repetition. This reduces time-dependent provider, load,
+quota and cache bias while preserving single-service isolation.
 
 The executable remains responsible for starting the complete product. External
 dependencies are deployment concerns; a suite must not silently point both

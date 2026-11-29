@@ -306,7 +306,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	promptHash, _ := FileSHA256(promptPath)
 	executableHash, _ := FileSHA256(executable)
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, Surface: SurfaceWorkspace, Repetitions: 2,
+		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 2,
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
@@ -339,6 +339,16 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	}
 	if !report.Passed || report.Arms[0].Cases != 2 || report.Arms[0].Successes != 0 || report.Arms[1].Cases != 2 || report.Arms[1].Successes != 2 || len(observations.Results) != 4 {
 		t.Fatalf("unexpected evaluation: observations=%+v report=%+v", observations.Results, report)
+	}
+	wantOrder := []struct {
+		agent      string
+		repetition int
+	}{{"control", 1}, {"candidate", 1}, {"candidate", 2}, {"control", 2}}
+	for index, want := range wantOrder {
+		got := observations.Results[index]
+		if got.AgentID != want.agent || got.Repetition != want.repetition {
+			t.Fatalf("execution block %d was not counterbalanced: got=%s/%d want=%s/%d", index, got.AgentID, got.Repetition, want.agent, want.repetition)
+		}
 	}
 	for _, result := range observations.Results {
 		if result.ModelMode != ModelModeRecord || !sha256Text.MatchString(result.ModelTapeSHA256) || result.ModelExchanges != 0 {
@@ -455,7 +465,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	promptHash, _ := FileSHA256(filepath.Join(base, "prompts/web.txt"))
 	expectationHash, _ := FileSHA256(filepath.Join(base, "expectations/web.json"))
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer,
+		Schema: SuiteSchema, Version: ContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},

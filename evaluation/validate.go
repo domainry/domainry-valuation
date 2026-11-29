@@ -30,7 +30,7 @@ func ValidateSuite(suite Suite) error {
 	if suite.Split == SplitHoldout && !suite.Frozen {
 		return fmt.Errorf("holdout suite must be frozen")
 	}
-	if suite.ScorerVersion != CurrentScorer || (suite.Surface != SurfaceWorkspace && suite.Surface != SurfaceWeb) || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
+	if suite.ScorerVersion != CurrentScorer || suite.ExecutionSchedule != ScheduleCounterbalancedRotation || (suite.Surface != SurfaceWorkspace && suite.Surface != SurfaceWeb) || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
 		return fmt.Errorf("evaluation comparison identity is invalid")
 	}
 	if err := validateSurface(suite); err != nil {
@@ -56,8 +56,8 @@ func ValidateSuite(suite Suite) error {
 		}
 		agents[agent.ID] = true
 	}
-	if len(agents) < 2 || !agents[suite.Candidate] || !agents[suite.Baseline] {
-		return fmt.Errorf("evaluation suite requires candidate and baseline Agents")
+	if len(agents) != 2 || !agents[suite.Candidate] || !agents[suite.Baseline] {
+		return fmt.Errorf("evaluation suite requires exactly one candidate and one baseline Agent")
 	}
 	cases := map[string]bool{}
 	categories := map[string]bool{}
