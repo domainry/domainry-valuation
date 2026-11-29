@@ -87,17 +87,23 @@ absolute millisecond allowance. Each gate emits the underlying totals, ratio,
 positive excess, maximum excess and the two pass decisions for audit.
 
 Latency attribution is evaluator-owned in record mode. Every forwarded model
-exchange carries a monotonic wait interval in the sealed tape. The evaluator
-unions overlapping intervals, then records `end_to_end = model_wait + harness`
-for the attempt. Reports expose all three p95 values and ratios, but the frozen
-release ratio applies to Harness duration so one provider tail-latency outlier
-cannot masquerade as an Agent-loop regression. End-to-end latency remains a
-first-class diagnostic of user experience. Replay returns recorded responses
-immediately while preserving the original three timing values for mechanical
-rescoring; it never sleeps to imitate provider latency.
+exchange carries a monotonic wait interval in the sealed tape and must fall
+inside the sealed Agent task window. The evaluator records
+`task_end_to_end = model_wait + task_harness` and
+`attempt_end_to_end = task_end_to_end + evaluator_orchestration`. Enterprise Web
+defines the task as `executeWebSteps`; product startup/readiness, login,
+capability checks, verifier execution and shutdown are orchestration. The
+workspace surface defines the Agent process as the task; tree inspection and
+verification are orchestration. Reports expose p95 values and ratios for all
+five components, but the frozen release ratio applies only to task Harness
+duration. Provider latency and evaluator overhead therefore cannot masquerade
+as an Agent-loop regression, while task and attempt end-to-end latency remain
+first-class diagnostics. Replay returns recorded responses immediately while
+preserving the original five timing values for mechanical rescoring; it never
+sleeps to imitate provider latency.
 Direct `live` mode has no evaluator-owned model tape, so its Harness latency
-gate is explicitly `N/A`; it remains useful for end-to-end diagnostics but
-cannot supply release latency evidence.
+gate is explicitly `N/A`; it still records task and attempt end-to-end plus
+orchestration diagnostics but cannot supply release latency attribution.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can

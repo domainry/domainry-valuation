@@ -348,11 +348,31 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	if tape != nil {
 		defer tape.Close()
 	}
-	agentResult, parsed := executeAgent(ctx, suite, item, agent, repetition, workspace, promptPath, runRoot, options, modelBaseURL, agentCredential)
+	attemptStarted := time.Now()
+	taskStarted := time.Now()
+	_, parsed := executeAgent(ctx, suite, item, agent, repetition, workspace, promptPath, runRoot, options, modelBaseURL, agentCredential)
+	taskEnded := time.Now()
 	parsed.ModelMode = options.ModelMode
 	parsed.Repetition = repetition
-	actualDurationMillis := agentResult.Duration.Milliseconds()
-	parsed.DurationMillis = actualDurationMillis
+	after, treeErr := treeEntries(workspace)
+	if treeErr != nil {
+		return CaseObservation{}, treeErr
+	}
+	changed := ChangedPaths(before, after)
+	verification, verifyErr := executeVerifier(ctx, item, workspace, runRoot, options, suite.Model.CredentialEnv)
+	if verifyErr != nil {
+		return CaseObservation{}, verifyErr
+	}
+	parsed.CaseID, parsed.Category, parsed.AgentID = item.ID, item.Category, agent.ID
+	mergeVerifierEvidence(&parsed, verification)
+	attemptEnded := time.Now()
+	timingInput, timingInputErr := captureModelTapeTiming(tape, attemptStarted, taskStarted, taskEnded, attemptEnded)
+	if timingInputErr != nil {
+		return CaseObservation{}, timingInputErr
+	}
+	parsed.AttemptDurationMillis = timingInput.AttemptDurationMillis
+	parsed.TaskDurationMillis = timingInput.TaskDurationMicros / int64(time.Millisecond/time.Microsecond)
+	parsed.OrchestrationDurationMillis = parsed.AttemptDurationMillis - parsed.TaskDurationMillis
 	parsed.LatencyAttribution = LatencyEndToEndOnly
 	if tape != nil {
 		tape.Close()
@@ -362,13 +382,15 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 			}
 		}
 		var timing modelTapeTiming
-		parsed.ModelTapeSHA256, parsed.ModelExchanges, timing, err = tape.Write(filepath.Join(runRoot, "model.tape.json"), actualDurationMillis)
+		parsed.ModelTapeSHA256, parsed.ModelExchanges, timing, err = tape.Write(filepath.Join(runRoot, "model.tape.json"), timingInput)
 		if err != nil {
 			return CaseObservation{}, err
 		}
-		parsed.DurationMillis = timing.EndToEndDurationMillis
+		parsed.AttemptDurationMillis = timing.AttemptDurationMillis
+		parsed.TaskDurationMillis = timing.TaskDurationMillis
 		parsed.ModelWaitMillis = timing.ModelWaitMillis
 		parsed.HarnessDurationMillis = timing.HarnessDurationMillis
+		parsed.OrchestrationDurationMillis = timing.OrchestrationDurationMillis
 		parsed.LatencyAttribution = LatencyModelTape
 		observedUsage, usageErr := tape.ObservedUsage()
 		if usageErr != nil {
@@ -382,17 +404,6 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		parsed.Usage.CacheReadTokens = observedUsage.CacheReadTokens
 		parsed.Usage.CacheWriteTokens = observedUsage.CacheWriteTokens
 	}
-	after, treeErr := treeEntries(workspace)
-	if treeErr != nil {
-		return CaseObservation{}, treeErr
-	}
-	changed := ChangedPaths(before, after)
-	verification, verifyErr := executeVerifier(ctx, item, workspace, runRoot, options, suite.Model.CredentialEnv)
-	if verifyErr != nil {
-		return CaseObservation{}, verifyErr
-	}
-	parsed.CaseID, parsed.Category, parsed.AgentID = item.ID, item.Category, agent.ID
-	mergeVerifierEvidence(&parsed, verification)
 	if tape != nil {
 		parsed.FailureInjections = tape.FailureResults(item.FailureInjections)
 	} else if failures != nil {

@@ -8,15 +8,19 @@ import (
 )
 
 type latencySamples struct {
-	endToEnd  []int64
-	modelWait []int64
-	harness   []int64
+	attempt       []int64
+	task          []int64
+	modelWait     []int64
+	harness       []int64
+	orchestration []int64
 }
 
 func (samples *latencySamples) append(result CaseObservation) {
-	samples.endToEnd = append(samples.endToEnd, result.DurationMillis)
+	samples.attempt = append(samples.attempt, result.AttemptDurationMillis)
+	samples.task = append(samples.task, result.TaskDurationMillis)
 	samples.modelWait = append(samples.modelWait, result.ModelWaitMillis)
 	samples.harness = append(samples.harness, result.HarnessDurationMillis)
+	samples.orchestration = append(samples.orchestration, result.OrchestrationDurationMillis)
 }
 
 func Evaluate(observations ObservationSuite) (Report, error) {
@@ -187,14 +191,14 @@ func ValidateReport(report Report, observations ObservationSuite) error {
 
 func validateObservation(suite Suite, item CaseSpec, result CaseObservation) error {
 	validModelMode := result.ModelMode == ModelModeLive || result.ModelMode == ModelModeRecord || result.ModelMode == ModelModeReplay
-	if result.AgentStatus != RunCompleted && result.AgentStatus != RunFailed && result.AgentStatus != RunCancelled || result.DurationMillis < 0 || result.ModelWaitMillis < 0 || result.HarnessDurationMillis < 0 || result.InjectedFailures < 0 || result.RecoveredFailures < 0 || result.RecoveredFailures > result.InjectedFailures || result.HumanInterventions < 0 || !validModelMode || result.ModelExchanges < 0 {
+	if result.AgentStatus != RunCompleted && result.AgentStatus != RunFailed && result.AgentStatus != RunCancelled || result.AttemptDurationMillis < 0 || result.TaskDurationMillis < 0 || result.ModelWaitMillis < 0 || result.HarnessDurationMillis < 0 || result.OrchestrationDurationMillis < 0 || result.AttemptDurationMillis < result.TaskDurationMillis || result.OrchestrationDurationMillis != result.AttemptDurationMillis-result.TaskDurationMillis || result.InjectedFailures < 0 || result.RecoveredFailures < 0 || result.RecoveredFailures > result.InjectedFailures || result.HumanInterventions < 0 || !validModelMode || result.ModelExchanges < 0 {
 		return fmt.Errorf("evaluation observation %s/%s is invalid", result.CaseID, result.AgentID)
 	}
 	if result.ModelMode == ModelModeLive {
 		if result.LatencyAttribution != LatencyEndToEndOnly || result.ModelWaitMillis != 0 || result.HarnessDurationMillis != 0 {
 			return fmt.Errorf("evaluation observation %s/%s live model wait is not attributable", result.CaseID, result.AgentID)
 		}
-	} else if result.LatencyAttribution != LatencyModelTape || result.ModelWaitMillis > result.DurationMillis || result.HarnessDurationMillis != result.DurationMillis-result.ModelWaitMillis {
+	} else if result.LatencyAttribution != LatencyModelTape || result.ModelWaitMillis > result.TaskDurationMillis || result.HarnessDurationMillis != result.TaskDurationMillis-result.ModelWaitMillis {
 		return fmt.Errorf("evaluation observation %s/%s model tape timing is invalid", result.CaseID, result.AgentID)
 	}
 	if result.ModelMode == ModelModeLive && (result.ModelTapeSHA256 != "" || result.ModelExchanges != 0) || result.ModelMode != ModelModeLive && !sha256Text.MatchString(result.ModelTapeSHA256) {
@@ -204,7 +208,7 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 		return fmt.Errorf("evaluation observation %s/%s model call evidence is incomplete", result.CaseID, result.AgentID)
 	}
 	usage := result.Usage
-	if usage.Steps < 0 || usage.ModelOperations < 0 || usage.ModelCalls < 0 || usage.ModelOperations > usage.ModelCalls || usage.ModelToolCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.Steps > suite.Budget.MaxSteps || usage.ModelCalls > suite.Budget.MaxModelCalls || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
+	if usage.Steps < 0 || usage.ModelOperations < 0 || usage.ModelCalls < 0 || usage.ModelOperations > usage.ModelCalls || usage.ModelToolCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.Steps > suite.Budget.MaxSteps || usage.ModelCalls > suite.Budget.MaxModelCalls || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.TaskDurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
 		return fmt.Errorf("evaluation observation %s/%s exceeds its frozen budget", result.CaseID, result.AgentID)
 	}
 	expectedCost, costErr := tokenCost(usage, suite.Pricing)
@@ -417,9 +421,11 @@ func finalizeMetrics(metrics *ArmMetrics, latencies latencySamples) {
 	} else {
 		metrics.FailureRecoveryRate = fraction(metrics.RecoveredFailures, metrics.InjectedFailures)
 	}
-	metrics.P95EndToEndDurationMillis = p95Millis(latencies.endToEnd)
+	metrics.P95TaskDurationMillis = p95Millis(latencies.task)
+	metrics.P95AttemptDurationMillis = p95Millis(latencies.attempt)
 	metrics.P95ModelWaitMillis = p95Millis(latencies.modelWait)
 	metrics.P95HarnessDurationMillis = p95Millis(latencies.harness)
+	metrics.P95OrchestrationDurationMillis = p95Millis(latencies.orchestration)
 }
 
 func p95Millis(values []int64) int64 {
@@ -464,25 +470,29 @@ func efficiencyMetrics(metrics ArmMetrics) EfficiencyMetrics {
 		ToolCalls: metrics.ToolCalls, InputTokens: metrics.InputTokens,
 		OutputTokens: metrics.OutputTokens, CacheReadTokens: metrics.CacheReadTokens,
 		CacheWriteTokens: metrics.CacheWriteTokens, CostMicros: metrics.CostMicros,
-		P95EndToEndDurationMillis: metrics.P95EndToEndDurationMillis,
-		P95ModelWaitMillis:        metrics.P95ModelWaitMillis,
-		P95HarnessDurationMillis:  metrics.P95HarnessDurationMillis,
+		P95AttemptDurationMillis:       metrics.P95AttemptDurationMillis,
+		P95TaskDurationMillis:          metrics.P95TaskDurationMillis,
+		P95ModelWaitMillis:             metrics.P95ModelWaitMillis,
+		P95HarnessDurationMillis:       metrics.P95HarnessDurationMillis,
+		P95OrchestrationDurationMillis: metrics.P95OrchestrationDurationMillis,
 	}
 }
 
 func compareEfficiency(candidate, baseline EfficiencyMetrics) EfficiencyRatios {
 	return EfficiencyRatios{
-		StepRatio:                ratio(int64(candidate.Steps), int64(baseline.Steps)),
-		ModelOperationRatio:      ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
-		ModelCallRatio:           ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
-		ModelToolCallRatio:       ratio(int64(candidate.ModelToolCalls), int64(baseline.ModelToolCalls)),
-		ToolCallRatio:            ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
-		InputTokenRatio:          ratio(candidate.InputTokens, baseline.InputTokens),
-		TotalTokenRatio:          ratio(totalTokens(candidate), totalTokens(baseline)),
-		P95EndToEndDurationRatio: ratio(candidate.P95EndToEndDurationMillis, baseline.P95EndToEndDurationMillis),
-		P95ModelWaitRatio:        ratio(candidate.P95ModelWaitMillis, baseline.P95ModelWaitMillis),
-		P95HarnessDurationRatio:  ratio(candidate.P95HarnessDurationMillis, baseline.P95HarnessDurationMillis),
-		CostRatio:                ratio(candidate.CostMicros, baseline.CostMicros),
+		StepRatio:                     ratio(int64(candidate.Steps), int64(baseline.Steps)),
+		ModelOperationRatio:           ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
+		ModelCallRatio:                ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
+		ModelToolCallRatio:            ratio(int64(candidate.ModelToolCalls), int64(baseline.ModelToolCalls)),
+		ToolCallRatio:                 ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
+		InputTokenRatio:               ratio(candidate.InputTokens, baseline.InputTokens),
+		TotalTokenRatio:               ratio(totalTokens(candidate), totalTokens(baseline)),
+		P95AttemptDurationRatio:       ratio(candidate.P95AttemptDurationMillis, baseline.P95AttemptDurationMillis),
+		P95TaskDurationRatio:          ratio(candidate.P95TaskDurationMillis, baseline.P95TaskDurationMillis),
+		P95ModelWaitRatio:             ratio(candidate.P95ModelWaitMillis, baseline.P95ModelWaitMillis),
+		P95HarnessDurationRatio:       ratio(candidate.P95HarnessDurationMillis, baseline.P95HarnessDurationMillis),
+		P95OrchestrationDurationRatio: ratio(candidate.P95OrchestrationDurationMillis, baseline.P95OrchestrationDurationMillis),
+		CostRatio:                     ratio(candidate.CostMicros, baseline.CostMicros),
 	}
 }
 

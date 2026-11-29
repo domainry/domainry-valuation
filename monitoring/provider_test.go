@@ -16,12 +16,12 @@ func TestProviderExposesBoundedEvaluationPlanBudgetAndOutcomes(t *testing.T) {
 	state.RunStarted(evaluation.RunPlan{Attempts: 4, ExecutionSlots: 1, MaxModelCallsPerRun: 10, MaxCostMicrosPerRun: 100})
 	state.AttemptStarted(evaluation.AttemptRef{Ordinal: 1, Total: 4})
 	state.AttemptFinished(evaluation.AttemptRef{Ordinal: 1, Total: 4}, evaluation.CaseObservation{
-		AgentStatus: evaluation.RunCompleted, Accepted: true, VerifierPassed: true, DurationMillis: 2_000,
+		AgentStatus: evaluation.RunCompleted, Accepted: true, VerifierPassed: true, TaskDurationMillis: 2_000,
 		Usage: evaluation.Usage{ModelCalls: 5, CostMicros: 50},
 	}, nil)
 	state.AttemptStarted(evaluation.AttemptRef{Ordinal: 2, Total: 4})
 	state.AttemptFinished(evaluation.AttemptRef{Ordinal: 2, Total: 4}, evaluation.CaseObservation{
-		AgentStatus: evaluation.RunFailed, DurationMillis: 3_000, Usage: evaluation.Usage{ModelCalls: 6, CostMicros: 100},
+		AgentStatus: evaluation.RunFailed, TaskDurationMillis: 3_000, Usage: evaluation.Usage{ModelCalls: 6, CostMicros: 100},
 	}, nil)
 
 	provider, err := NewProvider(state, "module")

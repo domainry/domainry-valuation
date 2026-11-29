@@ -180,14 +180,20 @@ proves the exact requested model and reasoning level, not an undisclosed
 provider-side alias implementation.
 
 Each forwarded exchange also records its evaluator-owned model-wait start offset
-and duration. The scorer unions overlapping intervals before subtracting model
-wait from end-to-end duration, which keeps concurrent model requests from being
-counted twice. Every recorded or replayed observation therefore seals three consistent values:
-end-to-end duration, model-wait duration and provider-excluded Harness duration.
-The p95 release gate compares Harness duration; the other two remain visible in
-the report so provider instability and user-visible latency are not hidden.
-Replay preserves those recorded timing values but responds immediately instead
-of sleeping for the historical provider delay.
+and duration relative to the tape clock, plus the exact Agent task window. The
+task window begins immediately before `executeWebSteps` and ends immediately
+after it returns. Product startup, readiness, login, capability checks,
+independent verification and product shutdown belong to evaluator orchestration,
+not the Agent Harness. The scorer unions overlapping intervals before subtracting
+model wait from task end-to-end duration, which keeps concurrent model requests
+from being counted twice; an accepted model exchange outside the task window is
+invalid evidence. Every recorded or replayed observation therefore seals five
+consistent values: attempt end-to-end, task end-to-end, model wait, task Harness
+and evaluator orchestration (`attempt - task`). The p95 release gate compares
+task Harness duration; the other four remain visible so provider instability,
+user-visible latency and evaluator overhead are not hidden. Replay preserves
+those values but responds immediately instead of sleeping for historical
+provider delay.
 
 An injected failure is counted as recovered only when a later exchange for the
 same logical model operation returns a 2xx provider status. A second failed

@@ -148,14 +148,19 @@ For both surfaces the runner:
   anonymous replay could not deterministically associate later retries;
   replay preserves strict order between groups while allowing the same
   normalized requests within one concurrent group to arrive in either order;
-- records the evaluator-owned wait interval for every forwarded model exchange.
-  The observation and report retain end-to-end, model-wait and provider-excluded
-  Harness latency separately. Overlapping model intervals are unioned rather
-  than summed, so concurrent calls cannot be double-subtracted. Replay preserves
-  the sealed timing evidence without sleeping; the release latency gate uses
-  p95 Harness duration while end-to-end and model-wait ratios remain diagnostics.
-  Direct live mode is marked `end_to_end_only` and cannot claim attributed
-  Harness latency;
+- records the evaluator-owned task window and wait interval for every forwarded
+  model exchange. Observations separate attempt end-to-end time, task
+  end-to-end time, model wait inside that task, provider-excluded task Harness
+  time, and evaluator orchestration time (`attempt - task`). For Enterprise Web,
+  product startup, readiness, login, capability checks, verification and
+  shutdown are orchestration; only `executeWebSteps` is the Agent task. For the
+  workspace surface, only the Agent process is the task and tree inspection plus
+  verification are orchestration. Overlapping model intervals are unioned rather
+  than summed, and a model exchange outside the sealed task window invalidates
+  the tape. Replay preserves all five timing values without sleeping. The
+  release latency gate uses p95 task Harness duration; attempt, task end-to-end,
+  model-wait and orchestration ratios remain diagnostics. Direct live mode is
+  marked `task_end_to_end_only` and cannot claim attributed Harness latency;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
 - executes one case/repetition block at a time and rotates the frozen Agent

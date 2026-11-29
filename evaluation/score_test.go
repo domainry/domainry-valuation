@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testPricing() Pricing {
@@ -83,8 +84,8 @@ func observation(t *testing.T, agent string, status string, verifier bool, input
 	usage.CostMicros, _ = tokenCost(usage, testPricing())
 	result := CaseObservation{
 		CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
-		Requirements:   []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
-		DurationMillis: duration, LatencyAttribution: LatencyEndToEndOnly, ModelMode: ModelModeLive,
+		Requirements:          []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
+		AttemptDurationMillis: duration, TaskDurationMillis: duration, LatencyAttribution: LatencyEndToEndOnly, ModelMode: ModelModeLive,
 		Usage: usage,
 	}
 	if !verifier {
@@ -160,13 +161,15 @@ func TestEvaluateEfficiencyUsesOnlyJointSuccessPairs(t *testing.T) {
 
 func TestEvaluateGatesHarnessLatencyWithoutProviderTailNoise(t *testing.T) {
 	suite := fixtureSuite(t)
-	recorded := func(agent string, endToEnd, modelWait int64) CaseObservation {
-		result := observation(t, agent, RunCompleted, true, 1_000, endToEnd)
+	recorded := func(agent string, task, modelWait, orchestration int64) CaseObservation {
+		result := observation(t, agent, RunCompleted, true, 1_000, task)
 		result.ModelMode = ModelModeRecord
 		result.ModelTapeSHA256 = strings.Repeat("a", 64)
 		result.ModelExchanges = result.Usage.ModelCalls
+		result.AttemptDurationMillis = task + orchestration
 		result.ModelWaitMillis = modelWait
-		result.HarnessDurationMillis = endToEnd - modelWait
+		result.HarnessDurationMillis = task - modelWait
+		result.OrchestrationDurationMillis = orchestration
 		result.LatencyAttribution = LatencyModelTape
 		result, _ = SealObservation(result)
 		return result
@@ -174,13 +177,13 @@ func TestEvaluateGatesHarnessLatencyWithoutProviderTailNoise(t *testing.T) {
 	suiteHash, _ := SuiteSHA256(suite)
 	report, err := Evaluate(ObservationSuite{
 		Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash,
-		Results: []CaseObservation{recorded("control", 11_000, 9_000), recorded("domainry", 17_000, 15_000)},
+		Results: []CaseObservation{recorded("control", 11_000, 9_000, 1_000), recorded("domainry", 17_000, 15_000, 10_000)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ratio := report.Comparison.JointSuccessEfficiency.Ratios
-	if ratio.P95EndToEndDurationRatio == nil || *ratio.P95EndToEndDurationRatio <= 1.5 || ratio.P95HarnessDurationRatio == nil || *ratio.P95HarnessDurationRatio != 1 {
+	if ratio.P95AttemptDurationRatio == nil || *ratio.P95AttemptDurationRatio <= 2 || ratio.P95TaskDurationRatio == nil || *ratio.P95TaskDurationRatio <= 1.5 || ratio.P95HarnessDurationRatio == nil || *ratio.P95HarnessDurationRatio != 1 || ratio.P95OrchestrationDurationRatio == nil || *ratio.P95OrchestrationDurationRatio != 10 {
 		t.Fatalf("latency attribution was not preserved: %+v", ratio)
 	}
 	found := false
@@ -265,7 +268,7 @@ func TestValidateReportBindsExactObservationsAndScoringSemantics(t *testing.T) {
 	}
 	drifted := observations
 	drifted.Results = append([]CaseObservation(nil), observations.Results...)
-	drifted.Results[1].DurationMillis++
+	drifted.Results[1].TaskDurationMillis++
 	drifted.Results[1], _ = SealObservation(drifted.Results[1])
 	if err = ValidateReport(report, drifted); err == nil || !strings.Contains(err.Error(), "observations") {
 		t.Fatalf("report entered with different observations: %v", err)
@@ -612,7 +615,7 @@ func TestReplayCannotSatisfyLiveReleaseGate(t *testing.T) {
 	for index := range results {
 		results[index].ModelMode = ModelModeReplay
 		results[index].LatencyAttribution = LatencyModelTape
-		results[index].HarnessDurationMillis = results[index].DurationMillis
+		results[index].HarnessDurationMillis = results[index].TaskDurationMillis
 		results[index].ModelTapeSHA256 = strings.Repeat("a", 64)
 		results[index].ModelExchanges = results[index].Usage.ModelCalls
 		results[index], _ = SealObservation(results[index])
@@ -651,7 +654,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			results[index].ModelMode = mode
 			if mode != ModelModeLive {
 				results[index].LatencyAttribution = LatencyModelTape
-				results[index].HarnessDurationMillis = results[index].DurationMillis
+				results[index].HarnessDurationMillis = results[index].TaskDurationMillis
 				results[index].ModelTapeSHA256 = strings.Repeat(string(rune('a'+index)), 64)
 				results[index].ModelExchanges = results[index].Usage.ModelCalls
 			}
@@ -678,7 +681,8 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			tape := modelTape{
 				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, SuiteSHA256: suiteSHA256,
 				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, Model: observations.Suite.Model.Model, ModelFingerprint: observations.Suite.Model.Fingerprint, Reasoning: observations.Suite.Model.Reasoning, Protocol: observations.Suite.Model.Protocol, MaxModelCalls: observations.Suite.Budget.MaxModelCalls, MaxOutputTokens: observations.Suite.Model.OutputTokens,
-				EndToEndDurationMillis: result.DurationMillis, ModelWaitMillis: result.ModelWaitMillis, HarnessDurationMillis: result.HarnessDurationMillis,
+				AttemptDurationMillis: result.AttemptDurationMillis, TaskDurationMicros: result.TaskDurationMillis * int64(time.Millisecond/time.Microsecond), TaskDurationMillis: result.TaskDurationMillis,
+				ModelWaitMillis: result.ModelWaitMillis, HarnessDurationMillis: result.HarnessDurationMillis, OrchestrationDurationMillis: result.OrchestrationDurationMillis,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
 				input := result.Usage.InputTokens / int64(result.Usage.ModelCalls)
@@ -727,7 +731,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 	}
 	driftedObservation := recorded
 	driftedObservation.Results = append([]CaseObservation(nil), recorded.Results...)
-	driftedObservation.Results[1].DurationMillis++
+	driftedObservation.Results[1].TaskDurationMillis++
 	driftedObservation.Results[1], _ = SealObservation(driftedObservation.Results[1])
 	if _, err = GateRelease(driftedObservation, recordedRoot); err == nil || !strings.Contains(err.Error(), "release observation") {
 		t.Fatalf("detached observation drift entered the release gate: %v", err)

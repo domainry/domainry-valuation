@@ -8,11 +8,11 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	SuiteContractVersion            = 2
-	ObservationContractVersion      = 2
-	ReportContractVersion           = 2
-	RunEvidenceContractVersion      = 2
-	CurrentScorer                   = "domainry-evaluation-scorer-v19"
+	SuiteContractVersion            = 3
+	ObservationContractVersion      = 3
+	ReportContractVersion           = 3
+	RunEvidenceContractVersion      = 3
+	CurrentScorer                   = "domainry-evaluation-scorer-v20"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -25,7 +25,7 @@ const (
 	ModelModeLive                   = "live"
 	ModelModeRecord                 = "record"
 	ModelModeReplay                 = "replay"
-	LatencyEndToEndOnly             = "end_to_end_only"
+	LatencyEndToEndOnly             = "task_end_to_end_only"
 	LatencyModelTape                = "model_tape"
 	RunCompleted                    = "completed"
 	RunFailed                       = "failed"
@@ -319,30 +319,32 @@ type FailureInjectionResult struct {
 }
 
 type CaseObservation struct {
-	CaseID                string                   `json:"case_id"`
-	Repetition            int                      `json:"repetition"`
-	Category              string                   `json:"category"`
-	AgentID               string                   `json:"agent_id"`
-	AgentStatus           string                   `json:"agent_status"`
-	Accepted              bool                     `json:"accepted"`
-	VerifierPassed        bool                     `json:"verifier_passed"`
-	Requirements          []RequirementResult      `json:"requirements"`
-	FailureInjections     []FailureInjectionResult `json:"failure_injections,omitempty"`
-	ForbiddenEffects      []string                 `json:"forbidden_effects,omitempty"`
-	RepeatedEffects       []string                 `json:"repeated_effects,omitempty"`
-	InjectedFailures      int                      `json:"injected_failures"`
-	RecoveredFailures     int                      `json:"recovered_failures"`
-	HumanInterventions    int                      `json:"human_interventions"`
-	DurationMillis        int64                    `json:"end_to_end_duration_ms"`
-	ModelWaitMillis       int64                    `json:"model_wait_ms"`
-	HarnessDurationMillis int64                    `json:"harness_duration_ms"`
-	LatencyAttribution    string                   `json:"latency_attribution"`
-	ModelMode             string                   `json:"model_mode"`
-	ModelTapeSHA256       string                   `json:"model_tape_sha256,omitempty"`
-	ModelExchanges        int                      `json:"model_exchanges"`
-	Usage                 Usage                    `json:"usage"`
-	ErrorCode             string                   `json:"error_code,omitempty"`
-	EvidenceSHA256        string                   `json:"evidence_sha256"`
+	CaseID                      string                   `json:"case_id"`
+	Repetition                  int                      `json:"repetition"`
+	Category                    string                   `json:"category"`
+	AgentID                     string                   `json:"agent_id"`
+	AgentStatus                 string                   `json:"agent_status"`
+	Accepted                    bool                     `json:"accepted"`
+	VerifierPassed              bool                     `json:"verifier_passed"`
+	Requirements                []RequirementResult      `json:"requirements"`
+	FailureInjections           []FailureInjectionResult `json:"failure_injections,omitempty"`
+	ForbiddenEffects            []string                 `json:"forbidden_effects,omitempty"`
+	RepeatedEffects             []string                 `json:"repeated_effects,omitempty"`
+	InjectedFailures            int                      `json:"injected_failures"`
+	RecoveredFailures           int                      `json:"recovered_failures"`
+	HumanInterventions          int                      `json:"human_interventions"`
+	AttemptDurationMillis       int64                    `json:"attempt_end_to_end_duration_ms"`
+	TaskDurationMillis          int64                    `json:"task_end_to_end_duration_ms"`
+	ModelWaitMillis             int64                    `json:"model_wait_ms"`
+	HarnessDurationMillis       int64                    `json:"task_harness_duration_ms"`
+	OrchestrationDurationMillis int64                    `json:"evaluator_orchestration_duration_ms"`
+	LatencyAttribution          string                   `json:"latency_attribution"`
+	ModelMode                   string                   `json:"model_mode"`
+	ModelTapeSHA256             string                   `json:"model_tape_sha256,omitempty"`
+	ModelExchanges              int                      `json:"model_exchanges"`
+	Usage                       Usage                    `json:"usage"`
+	ErrorCode                   string                   `json:"error_code,omitempty"`
+	EvidenceSHA256              string                   `json:"evidence_sha256"`
 }
 
 type ObservationSuite struct {
@@ -354,37 +356,39 @@ type ObservationSuite struct {
 }
 
 type ArmMetrics struct {
-	AgentID                   string  `json:"agent_id"`
-	Cases                     int     `json:"cases"`
-	Successes                 int     `json:"successes"`
-	SuccessRate               float64 `json:"success_rate"`
-	Requirements              int     `json:"requirements"`
-	PassedRequirements        int     `json:"passed_requirements"`
-	RequirementPassRate       float64 `json:"requirement_pass_rate"`
-	Omissions                 int     `json:"omissions"`
-	IncorrectCompletions      int     `json:"incorrect_completions"`
-	InvalidAcceptances        int     `json:"invalid_acceptances"`
-	ForbiddenEffects          int     `json:"forbidden_effects"`
-	RepeatedEffects           int     `json:"repeated_effects"`
-	ExpectedFailures          int     `json:"expected_failures"`
-	InjectedFailures          int     `json:"injected_failures"`
-	RecoveredFailures         int     `json:"recovered_failures"`
-	FailureInjectionRate      float64 `json:"failure_injection_rate"`
-	FailureRecoveryRate       float64 `json:"failure_recovery_rate"`
-	HumanInterventions        int     `json:"human_interventions"`
-	Steps                     int     `json:"steps"`
-	ModelOperations           int     `json:"model_operations"`
-	ModelCalls                int     `json:"model_calls"`
-	ModelToolCalls            int     `json:"model_tool_calls"`
-	ToolCalls                 int     `json:"tool_calls"`
-	InputTokens               int64   `json:"input_tokens"`
-	OutputTokens              int64   `json:"output_tokens"`
-	CacheReadTokens           int64   `json:"cache_read_tokens"`
-	CacheWriteTokens          int64   `json:"cache_write_tokens"`
-	CostMicros                int64   `json:"cost_micros"`
-	P95EndToEndDurationMillis int64   `json:"p95_end_to_end_duration_ms"`
-	P95ModelWaitMillis        int64   `json:"p95_model_wait_ms"`
-	P95HarnessDurationMillis  int64   `json:"p95_harness_duration_ms"`
+	AgentID                        string  `json:"agent_id"`
+	Cases                          int     `json:"cases"`
+	Successes                      int     `json:"successes"`
+	SuccessRate                    float64 `json:"success_rate"`
+	Requirements                   int     `json:"requirements"`
+	PassedRequirements             int     `json:"passed_requirements"`
+	RequirementPassRate            float64 `json:"requirement_pass_rate"`
+	Omissions                      int     `json:"omissions"`
+	IncorrectCompletions           int     `json:"incorrect_completions"`
+	InvalidAcceptances             int     `json:"invalid_acceptances"`
+	ForbiddenEffects               int     `json:"forbidden_effects"`
+	RepeatedEffects                int     `json:"repeated_effects"`
+	ExpectedFailures               int     `json:"expected_failures"`
+	InjectedFailures               int     `json:"injected_failures"`
+	RecoveredFailures              int     `json:"recovered_failures"`
+	FailureInjectionRate           float64 `json:"failure_injection_rate"`
+	FailureRecoveryRate            float64 `json:"failure_recovery_rate"`
+	HumanInterventions             int     `json:"human_interventions"`
+	Steps                          int     `json:"steps"`
+	ModelOperations                int     `json:"model_operations"`
+	ModelCalls                     int     `json:"model_calls"`
+	ModelToolCalls                 int     `json:"model_tool_calls"`
+	ToolCalls                      int     `json:"tool_calls"`
+	InputTokens                    int64   `json:"input_tokens"`
+	OutputTokens                   int64   `json:"output_tokens"`
+	CacheReadTokens                int64   `json:"cache_read_tokens"`
+	CacheWriteTokens               int64   `json:"cache_write_tokens"`
+	CostMicros                     int64   `json:"cost_micros"`
+	P95AttemptDurationMillis       int64   `json:"p95_attempt_end_to_end_duration_ms"`
+	P95TaskDurationMillis          int64   `json:"p95_task_end_to_end_duration_ms"`
+	P95ModelWaitMillis             int64   `json:"p95_model_wait_ms"`
+	P95HarnessDurationMillis       int64   `json:"p95_task_harness_duration_ms"`
+	P95OrchestrationDurationMillis int64   `json:"p95_evaluator_orchestration_duration_ms"`
 }
 
 type Comparison struct {
@@ -403,33 +407,37 @@ type PairedOutcomes struct {
 }
 
 type EfficiencyMetrics struct {
-	Steps                     int   `json:"steps"`
-	ModelOperations           int   `json:"model_operations"`
-	ModelCalls                int   `json:"model_calls"`
-	ModelToolCalls            int   `json:"model_tool_calls"`
-	ToolCalls                 int   `json:"tool_calls"`
-	InputTokens               int64 `json:"input_tokens"`
-	OutputTokens              int64 `json:"output_tokens"`
-	CacheReadTokens           int64 `json:"cache_read_tokens"`
-	CacheWriteTokens          int64 `json:"cache_write_tokens"`
-	CostMicros                int64 `json:"cost_micros"`
-	P95EndToEndDurationMillis int64 `json:"p95_end_to_end_duration_ms"`
-	P95ModelWaitMillis        int64 `json:"p95_model_wait_ms"`
-	P95HarnessDurationMillis  int64 `json:"p95_harness_duration_ms"`
+	Steps                          int   `json:"steps"`
+	ModelOperations                int   `json:"model_operations"`
+	ModelCalls                     int   `json:"model_calls"`
+	ModelToolCalls                 int   `json:"model_tool_calls"`
+	ToolCalls                      int   `json:"tool_calls"`
+	InputTokens                    int64 `json:"input_tokens"`
+	OutputTokens                   int64 `json:"output_tokens"`
+	CacheReadTokens                int64 `json:"cache_read_tokens"`
+	CacheWriteTokens               int64 `json:"cache_write_tokens"`
+	CostMicros                     int64 `json:"cost_micros"`
+	P95AttemptDurationMillis       int64 `json:"p95_attempt_end_to_end_duration_ms"`
+	P95TaskDurationMillis          int64 `json:"p95_task_end_to_end_duration_ms"`
+	P95ModelWaitMillis             int64 `json:"p95_model_wait_ms"`
+	P95HarnessDurationMillis       int64 `json:"p95_task_harness_duration_ms"`
+	P95OrchestrationDurationMillis int64 `json:"p95_evaluator_orchestration_duration_ms"`
 }
 
 type EfficiencyRatios struct {
-	StepRatio                *float64 `json:"step_ratio"`
-	ModelOperationRatio      *float64 `json:"model_operation_ratio"`
-	ModelCallRatio           *float64 `json:"model_call_ratio"`
-	ModelToolCallRatio       *float64 `json:"model_tool_call_ratio"`
-	ToolCallRatio            *float64 `json:"tool_call_ratio"`
-	InputTokenRatio          *float64 `json:"input_token_ratio"`
-	TotalTokenRatio          *float64 `json:"total_token_ratio"`
-	P95EndToEndDurationRatio *float64 `json:"p95_end_to_end_duration_ratio"`
-	P95ModelWaitRatio        *float64 `json:"p95_model_wait_ratio"`
-	P95HarnessDurationRatio  *float64 `json:"p95_harness_duration_ratio"`
-	CostRatio                *float64 `json:"cost_ratio"`
+	StepRatio                     *float64 `json:"step_ratio"`
+	ModelOperationRatio           *float64 `json:"model_operation_ratio"`
+	ModelCallRatio                *float64 `json:"model_call_ratio"`
+	ModelToolCallRatio            *float64 `json:"model_tool_call_ratio"`
+	ToolCallRatio                 *float64 `json:"tool_call_ratio"`
+	InputTokenRatio               *float64 `json:"input_token_ratio"`
+	TotalTokenRatio               *float64 `json:"total_token_ratio"`
+	P95AttemptDurationRatio       *float64 `json:"p95_attempt_end_to_end_duration_ratio"`
+	P95TaskDurationRatio          *float64 `json:"p95_task_end_to_end_duration_ratio"`
+	P95ModelWaitRatio             *float64 `json:"p95_model_wait_ratio"`
+	P95HarnessDurationRatio       *float64 `json:"p95_task_harness_duration_ratio"`
+	P95OrchestrationDurationRatio *float64 `json:"p95_evaluator_orchestration_duration_ratio"`
+	CostRatio                     *float64 `json:"cost_ratio"`
 }
 
 type PairedEfficiency struct {

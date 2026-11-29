@@ -25,7 +25,7 @@ import (
 
 const (
 	modelTapeSchema      = "domainry_evaluation_model_tape"
-	modelTapeVersion     = 10
+	modelTapeVersion     = 11
 	maxModelTapeBody     = 16 * 1024 * 1024
 	maxOperationKeyBytes = 512
 	failureHeader        = "X-Domainry-Evaluation-Failure-ID"
@@ -45,25 +45,29 @@ const (
 )
 
 type modelTape struct {
-	Schema                 string              `json:"schema"`
-	Version                int                 `json:"version"`
-	DatasetSHA256          string              `json:"dataset_sha256"`
-	MethodSHA256           string              `json:"method_sha256"`
-	SuiteSHA256            string              `json:"suite_sha256"`
-	CaseID                 string              `json:"case_id"`
-	AgentID                string              `json:"agent_id"`
-	Repetition             int                 `json:"repetition"`
-	Model                  string              `json:"model"`
-	ModelFingerprint       string              `json:"model_fingerprint"`
-	Reasoning              string              `json:"reasoning_effort"`
-	Protocol               string              `json:"protocol"`
-	MaxModelCalls          int                 `json:"max_model_calls"`
-	MaxOutputTokens        int                 `json:"max_output_tokens"`
-	EndToEndDurationMillis int64               `json:"end_to_end_duration_ms"`
-	ModelWaitMillis        int64               `json:"model_wait_ms"`
-	HarnessDurationMillis  int64               `json:"harness_duration_ms"`
-	Exchanges              []modelTapeExchange `json:"exchanges"`
-	EvidenceSHA256         string              `json:"evidence_sha256"`
+	Schema                      string              `json:"schema"`
+	Version                     int                 `json:"version"`
+	DatasetSHA256               string              `json:"dataset_sha256"`
+	MethodSHA256                string              `json:"method_sha256"`
+	SuiteSHA256                 string              `json:"suite_sha256"`
+	CaseID                      string              `json:"case_id"`
+	AgentID                     string              `json:"agent_id"`
+	Repetition                  int                 `json:"repetition"`
+	Model                       string              `json:"model"`
+	ModelFingerprint            string              `json:"model_fingerprint"`
+	Reasoning                   string              `json:"reasoning_effort"`
+	Protocol                    string              `json:"protocol"`
+	MaxModelCalls               int                 `json:"max_model_calls"`
+	MaxOutputTokens             int                 `json:"max_output_tokens"`
+	AttemptDurationMillis       int64               `json:"attempt_end_to_end_duration_ms"`
+	TaskStartOffsetMicros       int64               `json:"task_start_offset_micros"`
+	TaskDurationMicros          int64               `json:"task_duration_micros"`
+	TaskDurationMillis          int64               `json:"task_end_to_end_duration_ms"`
+	ModelWaitMillis             int64               `json:"model_wait_ms"`
+	HarnessDurationMillis       int64               `json:"task_harness_duration_ms"`
+	OrchestrationDurationMillis int64               `json:"evaluator_orchestration_duration_ms"`
+	Exchanges                   []modelTapeExchange `json:"exchanges"`
+	EvidenceSHA256              string              `json:"evidence_sha256"`
 }
 
 type modelTapeExchange struct {
@@ -117,9 +121,36 @@ type modelTapeController struct {
 }
 
 type modelTapeTiming struct {
-	EndToEndDurationMillis int64
-	ModelWaitMillis        int64
-	HarnessDurationMillis  int64
+	AttemptDurationMillis       int64
+	TaskDurationMillis          int64
+	ModelWaitMillis             int64
+	HarnessDurationMillis       int64
+	OrchestrationDurationMillis int64
+}
+
+type modelTapeTimingInput struct {
+	AttemptDurationMillis int64
+	TaskStartOffsetMicros int64
+	TaskDurationMicros    int64
+}
+
+func captureModelTapeTiming(controller *modelTapeController, attemptStarted, taskStarted, taskEnded, attemptEnded time.Time) (modelTapeTimingInput, error) {
+	if attemptStarted.IsZero() || attemptEnded.Before(attemptStarted) || taskStarted.IsZero() != taskEnded.IsZero() ||
+		(!taskStarted.IsZero() && (taskStarted.Before(attemptStarted) || taskEnded.Before(taskStarted) || attemptEnded.Before(taskEnded))) {
+		return modelTapeTimingInput{}, fmt.Errorf("evaluation timing boundaries are invalid")
+	}
+	input := modelTapeTimingInput{AttemptDurationMillis: attemptEnded.Sub(attemptStarted).Milliseconds()}
+	if taskStarted.IsZero() {
+		return input, nil
+	}
+	input.TaskDurationMicros = taskEnded.Sub(taskStarted).Microseconds()
+	if controller != nil && controller.mode == ModelModeRecord {
+		input.TaskStartOffsetMicros = taskStarted.Sub(controller.recordEpoch).Microseconds()
+		if input.TaskStartOffsetMicros < 0 {
+			return modelTapeTimingInput{}, fmt.Errorf("evaluation task started before the model tape clock")
+		}
+	}
+	return input, nil
 }
 
 func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string, traceContexts ...context.Context) (*modelTapeController, error) {
@@ -738,9 +769,9 @@ func (controller *modelTapeController) AssertConsumed() error {
 	return nil
 }
 
-func (controller *modelTapeController) Write(path string, actualDurationMillis int64) (string, int, modelTapeTiming, error) {
+func (controller *modelTapeController) Write(path string, input modelTapeTimingInput) (string, int, modelTapeTiming, error) {
 	controller.mu.Lock()
-	timing, timingErr := controller.finalizeTimingLocked(actualDurationMillis)
+	timing, timingErr := controller.finalizeTimingLocked(input)
 	tape := controller.tape
 	firstErr := controller.firstErr
 	controller.mu.Unlock()
@@ -785,20 +816,27 @@ func (controller *modelTapeController) Write(path string, actualDurationMillis i
 	return digest, len(sealed.Exchanges), timing, err
 }
 
-func (controller *modelTapeController) finalizeTimingLocked(actualDurationMillis int64) (modelTapeTiming, error) {
+func (controller *modelTapeController) finalizeTimingLocked(input modelTapeTimingInput) (modelTapeTiming, error) {
 	if controller.mode == ModelModeRecord {
-		modelWaitMillis, err := modelWaitMillis(controller.tape.Exchanges)
-		if err != nil || actualDurationMillis < 0 || modelWaitMillis > actualDurationMillis {
+		taskDurationMillis := input.TaskDurationMicros / int64(time.Millisecond/time.Microsecond)
+		modelWaitMillis, err := modelWaitMillis(controller.tape.Exchanges, input.TaskStartOffsetMicros, input.TaskDurationMicros)
+		if err != nil || input.AttemptDurationMillis < 0 || input.TaskStartOffsetMicros < 0 || input.TaskDurationMicros < 0 || taskDurationMillis > input.AttemptDurationMillis || modelWaitMillis > taskDurationMillis {
 			return modelTapeTiming{}, fmt.Errorf("evaluation model tape timing is invalid")
 		}
-		controller.tape.EndToEndDurationMillis = actualDurationMillis
+		controller.tape.AttemptDurationMillis = input.AttemptDurationMillis
+		controller.tape.TaskStartOffsetMicros = input.TaskStartOffsetMicros
+		controller.tape.TaskDurationMicros = input.TaskDurationMicros
+		controller.tape.TaskDurationMillis = taskDurationMillis
 		controller.tape.ModelWaitMillis = modelWaitMillis
-		controller.tape.HarnessDurationMillis = actualDurationMillis - modelWaitMillis
+		controller.tape.HarnessDurationMillis = taskDurationMillis - modelWaitMillis
+		controller.tape.OrchestrationDurationMillis = input.AttemptDurationMillis - taskDurationMillis
 	}
 	timing := modelTapeTiming{
-		EndToEndDurationMillis: controller.tape.EndToEndDurationMillis,
-		ModelWaitMillis:        controller.tape.ModelWaitMillis,
-		HarnessDurationMillis:  controller.tape.HarnessDurationMillis,
+		AttemptDurationMillis:       controller.tape.AttemptDurationMillis,
+		TaskDurationMillis:          controller.tape.TaskDurationMillis,
+		ModelWaitMillis:             controller.tape.ModelWaitMillis,
+		HarnessDurationMillis:       controller.tape.HarnessDurationMillis,
+		OrchestrationDurationMillis: controller.tape.OrchestrationDurationMillis,
 	}
 	if !validModelTapeTiming(controller.tape) {
 		return modelTapeTiming{}, fmt.Errorf("evaluation model tape timing is invalid")
@@ -806,20 +844,31 @@ func (controller *modelTapeController) finalizeTimingLocked(actualDurationMillis
 	return timing, nil
 }
 
-func modelWaitMillis(exchanges []modelTapeExchange) (int64, error) {
+func modelWaitMillis(exchanges []modelTapeExchange, taskStartMicros, taskDurationMicros int64) (int64, error) {
 	type interval struct{ start, end int64 }
 	intervals := make([]interval, 0, len(exchanges))
+	if taskStartMicros < 0 || taskDurationMicros < 0 || taskStartMicros > math.MaxInt64-taskDurationMicros {
+		return 0, fmt.Errorf("evaluation task timing window is invalid")
+	}
+	taskEndMicros := taskStartMicros + taskDurationMicros
 	for _, exchange := range exchanges {
-		if !validModelWait(exchange) || exchange.ModelWaitDurationMicros == 0 {
-			if !validModelWait(exchange) {
-				return 0, fmt.Errorf("evaluation model wait interval is invalid")
-			}
+		if !validModelWait(exchange) {
+			return 0, fmt.Errorf("evaluation model wait interval is invalid")
+		}
+		if exchange.RejectionCode != "" {
 			continue
 		}
 		if exchange.ModelWaitStartMicros > math.MaxInt64-exchange.ModelWaitDurationMicros {
 			return 0, fmt.Errorf("evaluation model wait interval exceeds the supported range")
 		}
-		intervals = append(intervals, interval{start: exchange.ModelWaitStartMicros, end: exchange.ModelWaitStartMicros + exchange.ModelWaitDurationMicros})
+		end := exchange.ModelWaitStartMicros + exchange.ModelWaitDurationMicros
+		if exchange.ModelWaitStartMicros < taskStartMicros || end > taskEndMicros {
+			return 0, fmt.Errorf("evaluation model wait interval is outside the task timing window")
+		}
+		if exchange.ModelWaitDurationMicros == 0 {
+			continue
+		}
+		intervals = append(intervals, interval{start: exchange.ModelWaitStartMicros, end: end})
 	}
 	sort.Slice(intervals, func(i, j int) bool {
 		if intervals[i].start == intervals[j].start {
@@ -855,11 +904,11 @@ func modelWaitMillis(exchanges []modelTapeExchange) (int64, error) {
 }
 
 func validModelTapeTiming(tape modelTape) bool {
-	if tape.EndToEndDurationMillis < 0 || tape.ModelWaitMillis < 0 || tape.HarnessDurationMillis < 0 || tape.ModelWaitMillis > tape.EndToEndDurationMillis {
+	if tape.AttemptDurationMillis < 0 || tape.TaskStartOffsetMicros < 0 || tape.TaskDurationMicros < 0 || tape.TaskDurationMillis != tape.TaskDurationMicros/int64(time.Millisecond/time.Microsecond) || tape.TaskDurationMillis > tape.AttemptDurationMillis || tape.ModelWaitMillis < 0 || tape.HarnessDurationMillis < 0 || tape.ModelWaitMillis > tape.TaskDurationMillis || tape.OrchestrationDurationMillis != tape.AttemptDurationMillis-tape.TaskDurationMillis {
 		return false
 	}
-	observed, err := modelWaitMillis(tape.Exchanges)
-	return err == nil && observed == tape.ModelWaitMillis && tape.HarnessDurationMillis == tape.EndToEndDurationMillis-tape.ModelWaitMillis
+	observed, err := modelWaitMillis(tape.Exchanges, tape.TaskStartOffsetMicros, tape.TaskDurationMicros)
+	return err == nil && observed == tape.ModelWaitMillis && tape.HarnessDurationMillis == tape.TaskDurationMillis-tape.ModelWaitMillis
 }
 
 func validModelWait(exchange modelTapeExchange) bool {

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -358,8 +359,25 @@ type runningEnterpriseProduct struct {
 	client                      *http.Client
 	command                     *exec.Cmd
 	wait                        chan error
-	stdout, stderr              bytes.Buffer
+	stdout, stderr              synchronizedBuffer
 	stopped                     bool
+}
+
+type synchronizedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (buffer *synchronizedBuffer) Write(value []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.Write(value)
+}
+
+func (buffer *synchronizedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.String()
 }
 
 func startEnterpriseProduct(t *testing.T, fixtureName, actorLogin, actorPassword, modelURL string) *runningEnterpriseProduct {
@@ -374,7 +392,7 @@ func startEnterpriseProduct(t *testing.T, fixtureName, actorLogin, actorPassword
 	if err != nil {
 		t.Fatalf("resolve product fixture: %v", err)
 	}
-	product := &runningEnterpriseProduct{client: &http.Client{Timeout: 10 * time.Second}}
+	product := &runningEnterpriseProduct{client: &http.Client{Timeout: 60 * time.Second}}
 	product.baseURL = "http://" + net.JoinHostPort(address, port)
 	product.command = exec.Command(os.Args[0], "-test.run=^TestEnterpriseWebProductHelperProcess$")
 	product.command.Env = productHelperEnvironment(map[string]string{
@@ -958,7 +976,7 @@ func productHelperEnvironment(values map[string]string) []string {
 	return environment
 }
 
-func waitForProductReady(t *testing.T, baseURL string, wait <-chan error, stopped *bool, stderr *bytes.Buffer) {
+func waitForProductReady(t *testing.T, baseURL string, wait <-chan error, stopped *bool, stderr *synchronizedBuffer) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	client := &http.Client{Timeout: 500 * time.Millisecond}

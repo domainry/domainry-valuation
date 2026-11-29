@@ -35,7 +35,7 @@ principals; they do not replace that fixed administrator.
 
 Efficiency is gated on joint-success pairs rather than all attempts. The
 complete joint-success aggregate allows at most 5% growth in calls, tokens and
-cost and 10% in p95 latency. Each three-repetition category
+cost and 10% in p95 task-Harness latency. Each three-repetition category
 uses a predeclared 15% ceiling (20% for model-issued function calls and p95)
 plus a practical-significance allowance equivalent to at most one additional
 model/tool call, 5,000 input tokens, 5,500 total tokens, 5 seconds p95 or

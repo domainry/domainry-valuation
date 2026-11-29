@@ -96,7 +96,7 @@ func TestVerifyReportCommandRecomputesPublishedReport(t *testing.T) {
 	result := func(agent string) evaluation.CaseObservation {
 		observation, sealErr := evaluation.SealObservation(evaluation.CaseObservation{
 			CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: evaluation.RunCompleted, Accepted: true, VerifierPassed: true,
-			Requirements: []evaluation.RequirementResult{{ID: "verified", Passed: true, Evidence: []string{"fixture"}}}, DurationMillis: 1, LatencyAttribution: evaluation.LatencyEndToEndOnly, ModelMode: evaluation.ModelModeLive,
+			Requirements: []evaluation.RequirementResult{{ID: "verified", Passed: true, Evidence: []string{"fixture"}}}, AttemptDurationMillis: 1, TaskDurationMillis: 1, LatencyAttribution: evaluation.LatencyEndToEndOnly, ModelMode: evaluation.ModelModeLive,
 		})
 		if sealErr != nil {
 			t.Fatal(sealErr)

@@ -398,7 +398,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		}
 	}
 	for _, result := range observations.Results {
-		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || !sha256Text.MatchString(result.ModelTapeSHA256) || result.ModelExchanges != 0 || result.ModelWaitMillis != 0 || result.HarnessDurationMillis != result.DurationMillis {
+		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || !sha256Text.MatchString(result.ModelTapeSHA256) || result.ModelExchanges != 0 || result.ModelWaitMillis != 0 || result.HarnessDurationMillis != result.TaskDurationMillis {
 			t.Fatalf("record observation has invalid tape evidence: %+v", result)
 		}
 	}
@@ -610,7 +610,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
 	}
 	for _, result := range recorded.Results {
-		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed || result.ModelWaitMillis+result.HarnessDurationMillis != result.DurationMillis {
+		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed || result.ModelWaitMillis+result.HarnessDurationMillis != result.TaskDurationMillis {
 			t.Fatalf("invalid web observation: %+v", result)
 		}
 	}
@@ -647,7 +647,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	}
 	for index := range replayed.Results {
 		got, want := replayed.Results[index], recorded.Results[index]
-		if got.DurationMillis != want.DurationMillis || got.ModelWaitMillis != want.ModelWaitMillis || got.HarnessDurationMillis != want.HarnessDurationMillis {
+		if got.TaskDurationMillis != want.TaskDurationMillis || got.ModelWaitMillis != want.ModelWaitMillis || got.HarnessDurationMillis != want.HarnessDurationMillis {
 			t.Fatalf("replay changed recorded timing for %s/%s: got=%+v want=%+v", got.CaseID, got.AgentID, got, want)
 		}
 	}

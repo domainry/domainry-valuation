@@ -15,21 +15,21 @@ const (
 )
 
 type Snapshot struct {
-	PlannedAttempts   int64
-	ExecutionSlots    int64
-	ActiveAttempts    int64
-	CompletedAttempts int64
-	FailedAttempts    int64
-	ModelCalls        int64
-	ModelCallLimit    int64
-	CostMicros        int64
-	CostLimitMicros   int64
-	DurationMillis    int64
-	RecentCompleted   int64
-	RecentFailures    int64
-	StartedAt         time.Time
-	Finished          bool
-	Aborted           bool
+	PlannedAttempts    int64
+	ExecutionSlots     int64
+	ActiveAttempts     int64
+	CompletedAttempts  int64
+	FailedAttempts     int64
+	ModelCalls         int64
+	ModelCallLimit     int64
+	CostMicros         int64
+	CostLimitMicros    int64
+	TaskDurationMillis int64
+	RecentCompleted    int64
+	RecentFailures     int64
+	StartedAt          time.Time
+	Finished           bool
+	Aborted            bool
 }
 
 type completionBucket struct {
@@ -90,7 +90,7 @@ func (state *State) AttemptFinished(_ evaluation.AttemptRef, observation evaluat
 	}
 	state.snapshot.ModelCalls = addSaturated(state.snapshot.ModelCalls, int64(observation.Usage.ModelCalls))
 	state.snapshot.CostMicros = addSaturated(state.snapshot.CostMicros, observation.Usage.CostMicros)
-	state.snapshot.DurationMillis = addSaturated(state.snapshot.DurationMillis, observation.DurationMillis)
+	state.snapshot.TaskDurationMillis = addSaturated(state.snapshot.TaskDurationMillis, observation.TaskDurationMillis)
 	slot := now.UnixNano() / int64(bucketWidth)
 	index := int(slot % int64(bucketCount))
 	bucket := &state.buckets[index]

@@ -146,7 +146,7 @@ func runOutcomesDependency(snapshot Snapshot, observedAt time.Time) monitoringco
 	}
 	if snapshot.CompletedAttempts > 0 {
 		out.ErrorRatio = monitoringcontract.Number(float64(snapshot.FailedAttempts) / float64(snapshot.CompletedAttempts))
-		out.LatencySeconds = monitoringcontract.Number(float64(snapshot.DurationMillis) / float64(snapshot.CompletedAttempts) / 1000)
+		out.LatencySeconds = monitoringcontract.Number(float64(snapshot.TaskDurationMillis) / float64(snapshot.CompletedAttempts) / 1000)
 	}
 	return out
 }

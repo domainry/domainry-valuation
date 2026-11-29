@@ -148,7 +148,8 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		defer tape.Close()
 	}
 
-	started := time.Now()
+	attemptStarted := time.Now()
+	var taskStarted, taskEnded time.Time
 	var product *webProductProcess
 	artifactSecrets := []string{upstreamCredential, agentCredential, defaultLoginPassword, loginPassword}
 	defer func() {
@@ -207,7 +208,9 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 					if capabilityFailure != "" {
 						fail(capabilityFailure)
 					} else {
+						taskStarted = time.Now()
 						responses, captures, trace, stepsErr := executeWebSteps(ctx, session, suite, item, agent, repetition, string(prompt))
+						taskEnded = time.Now()
 						if traceErr := writeWebTrace(filepath.Join(runRoot, "web.trace.json"), trace); traceErr != nil {
 							return CaseObservation{}, traceErr
 						}
@@ -245,8 +248,14 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		product.Stop()
 		product = nil
 	}
-	actualDurationMillis := time.Since(started).Milliseconds()
-	observation.DurationMillis = actualDurationMillis
+	attemptEnded := time.Now()
+	timingInput, timingInputErr := captureModelTapeTiming(tape, attemptStarted, taskStarted, taskEnded, attemptEnded)
+	if timingInputErr != nil {
+		return CaseObservation{}, timingInputErr
+	}
+	observation.AttemptDurationMillis = timingInput.AttemptDurationMillis
+	observation.TaskDurationMillis = timingInput.TaskDurationMicros / int64(time.Millisecond/time.Microsecond)
+	observation.OrchestrationDurationMillis = observation.AttemptDurationMillis - observation.TaskDurationMillis
 	observation.LatencyAttribution = LatencyEndToEndOnly
 	if options.ModelMode == ModelModeReplay && tape != nil {
 		if err = tape.AssertConsumed(); err != nil {
@@ -256,13 +265,15 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	if tape != nil {
 		tape.Close()
 		var timing modelTapeTiming
-		observation.ModelTapeSHA256, observation.ModelExchanges, timing, err = tape.Write(filepath.Join(runRoot, "model.tape.json"), actualDurationMillis)
+		observation.ModelTapeSHA256, observation.ModelExchanges, timing, err = tape.Write(filepath.Join(runRoot, "model.tape.json"), timingInput)
 		if err != nil {
 			return CaseObservation{}, err
 		}
-		observation.DurationMillis = timing.EndToEndDurationMillis
+		observation.AttemptDurationMillis = timing.AttemptDurationMillis
+		observation.TaskDurationMillis = timing.TaskDurationMillis
 		observation.ModelWaitMillis = timing.ModelWaitMillis
 		observation.HarnessDurationMillis = timing.HarnessDurationMillis
+		observation.OrchestrationDurationMillis = timing.OrchestrationDurationMillis
 		observation.LatencyAttribution = LatencyModelTape
 		observedUsage, usageErr := tape.ObservedUsage()
 		if usageErr != nil {
