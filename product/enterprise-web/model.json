@@ -135,7 +135,7 @@
         "agent.tasks.list;all", "agent.tasks.get;all", "agent.tasks.cancel;all",
         "agent.conversation_tools.business_catalog;all", "agent.conversation_tools.query_records;all",
         "agent.conversation_tools.get_record;all", "agent.conversation_tools.query_related_records;all",
-        "audit.governance.read;all"
+        "audit.business.read;all", "audit.governance.read;all"
       ],
       "audience": "user",
       "assignment_mode": "manual",

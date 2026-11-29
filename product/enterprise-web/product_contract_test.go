@@ -16,7 +16,9 @@ import (
 func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 	var model struct {
 		Objects map[string]json.RawMessage `json:"objects"`
-		Roles   map[string]json.RawMessage `json:"roles"`
+		Roles   map[string]struct {
+			Permissions []string `json:"permissions"`
+		} `json:"roles"`
 	}
 	if err := json.Unmarshal(evaluationModel, &model); err != nil {
 		t.Fatalf("decode embedded product model: %v", err)
@@ -28,6 +30,14 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 	}
 	if got, want := len(fixturePaths), 14; got != want {
 		t.Fatalf("fixture count = %d, want %d", got, want)
+	}
+	workspaceAdmin, ok := model.Roles["workspace_admin"]
+	if !ok || !contains(workspaceAdmin.Permissions, "audit.business.read;all") || !contains(workspaceAdmin.Permissions, "audit.governance.read;all") {
+		t.Fatalf("workspace_admin must read business and governance audit evidence: %+v", workspaceAdmin.Permissions)
+	}
+	supportReader, ok := model.Roles["support_reader"]
+	if !ok || !contains(supportReader.Permissions, "audit.governance.read;all") || contains(supportReader.Permissions, "audit.business.read;all") {
+		t.Fatalf("support_reader must read denial governance evidence without broad business audit access: %+v", supportReader.Permissions)
 	}
 
 	seenCases := make(map[string]bool, len(fixturePaths))
