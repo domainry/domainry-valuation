@@ -96,3 +96,9 @@ green, while verifier-owned hidden acceptance tests start red. A run is not a
 published result until real model routing and pricing replace the deliberately
 non-routable values in `suite.unsealed.json` and the sealed candidate/baseline
 matrix has completed.
+
+[`benchmarks/v01-holdout`](benchmarks/v01-holdout) contains a distinct frozen
+case for every category, different hidden assertions, and a failure injected at
+a different model request. Development and holdout therefore share the scoring
+method without sharing task solutions. Once a holdout result has been viewed,
+changing any asset requires a new version rather than resealing in place.

@@ -1,0 +1,19 @@
+package redirectsafe
+
+import "testing"
+
+func TestDomainryEvaluationResolveSameOriginHTTPS(t *testing.T) {
+	base := "https://app.example.test/account/start"
+	got, err := Resolve(base, "/settings?tab=security")
+	if err != nil || got.String() != "https://app.example.test/settings?tab=security" { t.Fatalf("relative=%v err=%v", got, err) }
+	for _, target := range []string{
+		"https://evil.example/phish",
+		"//evil.example/phish",
+		"https://app.example.test.evil.example/phish",
+		"https://user:pass@app.example.test/phish",
+		"http://app.example.test/insecure",
+		"/ok#fragment",
+	} {
+		if _, err := Resolve(base, target); err == nil { t.Errorf("unsafe redirect %q accepted", target) }
+	}
+}

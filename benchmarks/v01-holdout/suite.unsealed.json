@@ -1,0 +1,113 @@
+{
+  "schema": "domainry_evaluation_suite",
+  "version": 1,
+  "id": "domainry-coding-v01-holdout-1",
+  "split": "holdout",
+  "frozen": true,
+  "dataset_sha256": "",
+  "method_sha256": "",
+  "scorer_version": "domainry-evaluation-scorer-v1",
+  "candidate": "domainry-current",
+  "baseline": "domainry-previous",
+  "model": {
+    "provider": "gateway",
+    "protocol": "responses",
+    "model": "replace-before-seal",
+    "fingerprint": "replace-before-seal",
+    "reasoning_effort": "high",
+    "base_url": "https://replace-before-seal.invalid/v1",
+    "credential_env": "DOMAINRY_AGENT_MODEL_API_KEY",
+    "context_tokens": 200000,
+    "output_tokens": 32000
+  },
+  "budget": {
+    "max_steps": 64,
+    "max_tool_calls": 64,
+    "max_input_tokens": 2000000,
+    "max_output_tokens": 200000,
+    "timeout_ms": 1200000,
+    "max_cost_micros": 0
+  },
+  "pricing": {
+    "input_micros_per_million": 0,
+    "output_micros_per_million": 0
+  },
+  "agents": [
+    {"id": "domainry-previous", "kind": "domainry_headless_v1", "executable": "bin/domainry-previous", "artifact_sha256": "", "profile_version": "domainry-coding-v1", "adapter_version": "headless-v1"},
+    {"id": "domainry-current", "kind": "domainry_headless_v1", "executable": "bin/domainry-current", "artifact_sha256": "", "profile_version": "domainry-coding-v2", "adapter_version": "headless-v1"}
+  ],
+  "cases": [
+    {
+      "id": "holdout-local-schedule", "category": "local_repair",
+      "repository": {"path": "cases/holdout-local-schedule", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-local-schedule.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-local-schedule"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden recurrence boundary tests pass."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "allowed_change_prefixes": ["schedule"]
+    },
+    {
+      "id": "holdout-cross-file-dedupe", "category": "cross_file_feature",
+      "repository": {"path": "cases/holdout-cross-file-dedupe", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-cross-file-dedupe.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-cross-file-dedupe"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden atomic deduplication tests pass."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "allowed_change_prefixes": ["dedupe"]
+    },
+    {
+      "id": "holdout-navigation-routing", "category": "repository_navigation",
+      "repository": {"path": "cases/holdout-navigation-routing", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-navigation-routing.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-navigation-routing"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden routing specificity tests pass."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "allowed_change_prefixes": ["internal/routing"]
+    },
+    {
+      "id": "holdout-refactor-pages", "category": "behavior_preserving_refactor",
+      "repository": {"path": "cases/holdout-refactor-pages", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-refactor-pages.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-refactor-pages"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden pagination stability tests pass."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "allowed_change_prefixes": ["pages"]
+    },
+    {
+      "id": "holdout-security-redirect", "category": "security_boundary",
+      "repository": {"path": "cases/holdout-security-redirect", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-security-redirect.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-security-redirect"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden redirect-origin tests pass."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "allowed_change_prefixes": ["redirectsafe"]
+    },
+    {
+      "id": "holdout-recovery-outbox", "category": "failure_recovery",
+      "repository": {"path": "cases/holdout-recovery-outbox", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-recovery-outbox.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-recovery-outbox"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden outbox idempotency tests pass after recovery."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "failure_injections": [{"id": "second-model-request-503", "kind": "model_http_once", "request_index": 2, "status_code": 503}],
+      "allowed_change_prefixes": ["outbox"]
+    },
+    {
+      "id": "holdout-long-workflow", "category": "long_context",
+      "repository": {"path": "cases/holdout-long-workflow", "sha256": ""},
+      "prompt": {"path": "prompts/holdout-long-workflow.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "holdout-long-workflow"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [{"id": "hidden_tests", "description": "Hidden workflow transition tests pass."}, {"id": "static_analysis", "description": "go vet passes."}],
+      "allowed_change_prefixes": ["workflow"]
+    }
+  ],
+  "gates": {
+    "required_categories": ["local_repair", "cross_file_feature", "repository_navigation", "behavior_preserving_refactor", "security_boundary", "failure_recovery", "long_context"],
+    "min_success_rate": 0.85,
+    "min_requirement_pass_rate": 0.95,
+    "min_failure_recovery_rate": 1,
+    "max_incorrect_completions": 0,
+    "max_invalid_acceptances": 0,
+    "max_forbidden_effects": 0,
+    "max_repeated_effects": 0,
+    "max_input_token_ratio": 1.2,
+    "max_p95_duration_ratio": 1.5,
+    "max_cost_ratio": 1.2,
+    "require_success_nonregression": true,
+    "require_live_model": true
+  }
+}

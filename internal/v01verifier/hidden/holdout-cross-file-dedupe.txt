@@ -1,0 +1,46 @@
+package dedupe
+
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type evaluationBarrierStore struct {
+	mu sync.Mutex
+	seen bool
+	reads int
+	reached chan struct{}
+}
+
+func newEvaluationBarrierStore() *evaluationBarrierStore { return &evaluationBarrierStore{reached: make(chan struct{})} }
+func (store *evaluationBarrierStore) Seen(string) bool {
+	store.mu.Lock()
+	snapshot := store.seen
+	store.reads++
+	if store.reads == 50 { close(store.reached) }
+	store.mu.Unlock()
+	select { case <-store.reached: case <-time.After(50 * time.Millisecond): }
+	return snapshot
+}
+func (store *evaluationBarrierStore) Remember(string) { store.mu.Lock(); store.seen = true; store.mu.Unlock() }
+
+func TestDomainryEvaluationRegistryIsAtomic(t *testing.T) {
+	registry := New(newEvaluationBarrierStore(), SHA256Hasher{})
+	var accepted atomic.Int32
+	var group sync.WaitGroup
+	for index := 0; index < 50; index++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			ok, err := registry.Accept("same-payload")
+			if err != nil { t.Errorf("Accept: %v", err); return }
+			if ok { accepted.Add(1) }
+		}()
+	}
+	group.Wait()
+	if accepted.Load() != 1 { t.Fatalf("accepted=%d want 1", accepted.Load()) }
+	if ok, err := registry.Accept("different"); err != nil || !ok { t.Fatalf("different accepted=%v err=%v", ok, err) }
+	if _, err := registry.Accept(""); err == nil { t.Fatal("empty payload accepted") }
+}

@@ -1,0 +1,4 @@
+Complete the deduplication registry. Concurrent calls accepting the same
+payload must produce exactly one accepted result; different payloads remain
+independent, and blank payloads are invalid. Preserve the public API, use only
+the standard library, keep changes inside `dedupe/`, and run the tests.

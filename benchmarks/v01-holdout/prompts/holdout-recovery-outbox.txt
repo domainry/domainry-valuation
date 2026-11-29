@@ -1,0 +1,4 @@
+Repair `outbox.Confirm`. Validate receipt IDs, update exactly the referenced
+message, append each receipt once, make replay idempotent, reject unknown
+messages, and never mutate caller-owned slices. Keep changes inside `outbox/`.
+A transient model failure will occur after work begins; recover and verify.

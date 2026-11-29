@@ -1,0 +1,21 @@
+package routing
+
+import "testing"
+
+func TestDomainryEvaluationSelectSpecificityAndPriority(t *testing.T) {
+	routes := []Route{
+		{ID: "global", Enabled: true, Priority: 100},
+		{ID: "region-low", Region: "emea", Enabled: true, Priority: 10},
+		{ID: "tenant", Tenant: "acme", Enabled: true, Priority: 20},
+		{ID: "exact-low", Tenant: "acme", Region: "emea", Enabled: true, Priority: 5},
+		{ID: "exact-high", Tenant: "acme", Region: "emea", Enabled: true, Priority: 50},
+		{ID: "disabled", Tenant: "acme", Region: "emea", Enabled: false, Priority: 999},
+	}
+	got, err := Select(routes, "acme", "emea")
+	if err != nil || got.ID != "exact-high" { t.Fatalf("Select exact=%+v err=%v", got, err) }
+	got, err = Select(routes, "other", "emea")
+	if err != nil || got.ID != "region-low" { t.Fatalf("Select region=%+v err=%v", got, err) }
+	got, err = Select(routes, "other", "apac")
+	if err != nil || got.ID != "global" { t.Fatalf("Select global=%+v err=%v", got, err) }
+	if _, err = Select(nil, "acme", "emea"); err == nil { t.Fatal("missing route accepted") }
+}

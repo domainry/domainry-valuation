@@ -1,0 +1,24 @@
+package schedule
+
+import (
+	"testing"
+	"time"
+)
+
+func TestDomainryEvaluationNextStrictlyAfter(t *testing.T) {
+	anchor := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("holdout", 9*60*60))
+	interval := 90 * time.Minute
+	tests := []struct{ after, want time.Time }{
+		{anchor.Add(-time.Second), anchor},
+		{anchor, anchor.Add(interval)},
+		{anchor.Add(interval), anchor.Add(2 * interval)},
+		{anchor.Add(interval + time.Second), anchor.Add(2 * interval)},
+	}
+	for _, test := range tests {
+		got, err := Next(anchor, test.after, interval)
+		if err != nil || !got.Equal(test.want) || got.Location() != anchor.Location() {
+			t.Fatalf("Next(%s)=%s err=%v want %s", test.after, got, err, test.want)
+		}
+	}
+	if _, err := Next(anchor, anchor, 0); err == nil { t.Fatal("zero interval accepted") }
+}

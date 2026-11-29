@@ -1,0 +1,4 @@
+Use `docs/workflow-lifecycle.md` to repair `workflow.Validate`. The repository
+contains unrelated protocol packages. Implement the exact transition matrix,
+including idempotent same-state transitions and terminal states. Keep changes
+inside `workflow/`, preserve the API, and run the relevant tests.

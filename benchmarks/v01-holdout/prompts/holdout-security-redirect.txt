@@ -1,0 +1,4 @@
+Harden `redirectsafe.Resolve`. Only HTTPS destinations on the exact same origin
+as the HTTPS base are allowed. Relative paths are valid; scheme-relative URLs,
+userinfo, fragments, insecure schemes, and hostname-prefix tricks are invalid.
+Keep changes inside `redirectsafe/`, preserve the API, and run the tests.

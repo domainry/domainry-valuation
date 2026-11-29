@@ -1,0 +1,18 @@
+package pages
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestDomainryEvaluationBuildStableDeduplicatedPage(t *testing.T) {
+	input := []Item{{ID: "b", Version: 1, CreatedAt: 10}, {ID: "a", Version: 1, CreatedAt: 10}, {ID: "b", Version: 3, CreatedAt: 10}, {ID: "c", Version: 1, CreatedAt: 20}}
+	got, err := Build(input, "a", 2)
+	if err != nil { t.Fatal(err) }
+	want := Page{Items: []Item{{ID: "b", Version: 3, CreatedAt: 10}, {ID: "c", Version: 1, CreatedAt: 20}}, NextCursor: ""}
+	if !reflect.DeepEqual(got, want) { t.Fatalf("Build=%+v want %+v", got, want) }
+	if _, err := Build(input, "missing", 2); err == nil { t.Fatal("unknown cursor accepted") }
+	if _, err := Build(input, "", 0); err == nil { t.Fatal("zero limit accepted") }
+	got.Items[0].Version = 99
+	if input[2].Version != 3 { t.Fatal("page aliases input") }
+}

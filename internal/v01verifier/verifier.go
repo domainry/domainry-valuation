@@ -28,6 +28,13 @@ var cases = map[string]caseDefinition{
 	"security-boundary-paths":         {PackagePath: "pathsafe", TestAsset: "hidden/security-boundary-paths.txt"},
 	"failure-recovery-queue":          {PackagePath: "queue", TestAsset: "hidden/failure-recovery-queue.txt"},
 	"long-context-session-transition": {PackagePath: "session", TestAsset: "hidden/long-context-session-transition.txt"},
+	"holdout-local-schedule":          {PackagePath: "schedule", TestAsset: "hidden/holdout-local-schedule.txt"},
+	"holdout-cross-file-dedupe":       {PackagePath: "dedupe", TestAsset: "hidden/holdout-cross-file-dedupe.txt"},
+	"holdout-navigation-routing":      {PackagePath: "internal/routing", TestAsset: "hidden/holdout-navigation-routing.txt"},
+	"holdout-refactor-pages":          {PackagePath: "pages", TestAsset: "hidden/holdout-refactor-pages.txt"},
+	"holdout-security-redirect":       {PackagePath: "redirectsafe", TestAsset: "hidden/holdout-security-redirect.txt"},
+	"holdout-recovery-outbox":         {PackagePath: "outbox", TestAsset: "hidden/holdout-recovery-outbox.txt"},
+	"holdout-long-workflow":           {PackagePath: "workflow", TestAsset: "hidden/holdout-long-workflow.txt"},
 }
 
 func Verify(ctx context.Context, caseID, workspace string) (bool, []evaluation.RequirementResult) {

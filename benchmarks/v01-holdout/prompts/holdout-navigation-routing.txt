@@ -1,0 +1,5 @@
+Repair route selection in `internal/routing`. Ignore disabled routes. Prefer
+the most specific match (tenant+region, then tenant or region, then global),
+and within equal specificity choose the highest priority with ID as the stable
+tie-breaker. Return an error when nothing matches. Keep changes inside
+`internal/routing/` and run the tests.

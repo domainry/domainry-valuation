@@ -1,0 +1,4 @@
+Repair `schedule.Next` without changing its API. It must return the first
+occurrence anchored at `anchor` that is strictly after `after`, preserve the
+anchor location, and reject a non-positive interval. Boundary timestamps are
+not the next occurrence. Keep changes inside `schedule/` and run the tests.

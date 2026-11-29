@@ -1,0 +1,4 @@
+Repair `pages.Build` without changing its public API. Deduplicate items by ID
+using the highest version, sort by `CreatedAt` then ID, apply an exclusive ID
+cursor, validate cursor and limit, compute the next cursor only when more data
+remains, and avoid aliasing caller input. Keep changes inside `pages/`.
