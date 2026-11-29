@@ -18,6 +18,8 @@ The first contract freezes:
 - detached observations that can be mechanically rescored without a model;
 - deterministic per-category candidate/baseline slices and required-category
   gates, so a weak safety or recovery category cannot hide behind an average;
+- checked aggregate counters that reject token, cost or evidence totals which
+  exceed the report's supported integer range instead of wrapping silently;
 - release gates for success, omissions, incorrect completion, unsafe or
   repeated effects, failure recovery, human intervention, tool efficiency,
   latency, total token use and cost.

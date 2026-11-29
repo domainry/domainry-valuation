@@ -8,7 +8,7 @@ const (
 	ObservationSchema = "domainry_evaluation_observations"
 	ReportSchema      = "domainry_evaluation_report"
 	ContractVersion   = 1
-	CurrentScorer     = "domainry-evaluation-scorer-v4"
+	CurrentScorer     = "domainry-evaluation-scorer-v5"
 	SplitDevelopment  = "development"
 	SplitHoldout      = "holdout"
 	SurfaceWorkspace  = "workspace_command_v1"

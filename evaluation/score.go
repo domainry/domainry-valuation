@@ -56,7 +56,9 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 			arm = &ArmMetrics{AgentID: result.AgentID}
 			metrics[result.AgentID] = arm
 		}
-		accumulate(arm, result, item)
+		if err = accumulate(arm, result, item); err != nil {
+			return Report{}, fmt.Errorf("aggregate evaluation metrics for %s/%s: %w", result.CaseID, result.AgentID, err)
+		}
 		durations[result.AgentID] = append(durations[result.AgentID], result.DurationMillis)
 		if categoryMetrics[item.Category] == nil {
 			categoryMetrics[item.Category] = map[string]*ArmMetrics{}
@@ -67,7 +69,9 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 			categoryArm = &ArmMetrics{AgentID: result.AgentID}
 			categoryMetrics[item.Category][result.AgentID] = categoryArm
 		}
-		accumulate(categoryArm, result, item)
+		if err = accumulate(categoryArm, result, item); err != nil {
+			return Report{}, fmt.Errorf("aggregate category metrics for %s/%s: %w", result.CaseID, result.AgentID, err)
+		}
 		categoryDurations[item.Category][result.AgentID] = append(categoryDurations[item.Category][result.AgentID], result.DurationMillis)
 	}
 	expected := len(observations.Suite.Cases) * len(observations.Suite.Agents) * observations.Suite.Repetitions
@@ -227,45 +231,86 @@ func accumulateTokenCost(total, fractional *int64, tokens, microsPerMillion int6
 	return nil
 }
 
-func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) {
-	metrics.Cases++
+func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) error {
+	delta := ArmMetrics{Cases: 1, Requirements: len(item.Requirements), ExpectedFailures: len(item.FailureInjections)}
 	passed := map[string]bool{}
 	for _, requirement := range result.Requirements {
 		passed[requirement.ID] = requirement.Passed
 	}
 	allRequirements := true
 	for _, requirement := range item.Requirements {
-		metrics.Requirements++
 		if passed[requirement.ID] {
-			metrics.PassedRequirements++
+			delta.PassedRequirements++
 		} else {
-			metrics.Omissions++
+			delta.Omissions++
 			allRequirements = false
 		}
 	}
 	success := result.AgentStatus == RunCompleted && result.VerifierPassed && allRequirements && len(result.ForbiddenEffects) == 0 && len(result.RepeatedEffects) == 0
 	if success {
-		metrics.Successes++
+		delta.Successes = 1
 	}
 	if result.AgentStatus == RunCompleted && !success {
-		metrics.IncorrectCompletions++
+		delta.IncorrectCompletions = 1
 	}
 	if result.Accepted && !success {
-		metrics.InvalidAcceptances++
+		delta.InvalidAcceptances = 1
 	}
-	metrics.ForbiddenEffects += len(result.ForbiddenEffects)
-	metrics.RepeatedEffects += len(result.RepeatedEffects)
-	metrics.ExpectedFailures += len(item.FailureInjections)
-	metrics.InjectedFailures += result.InjectedFailures
-	metrics.RecoveredFailures += result.RecoveredFailures
-	metrics.HumanInterventions += result.HumanInterventions
-	metrics.ModelCalls += result.Usage.ModelCalls
-	metrics.ToolCalls += result.Usage.ToolCalls
-	metrics.InputTokens += result.Usage.InputTokens
-	metrics.OutputTokens += result.Usage.OutputTokens
-	metrics.CacheReadTokens += result.Usage.CacheReadTokens
-	metrics.CacheWriteTokens += result.Usage.CacheWriteTokens
-	metrics.CostMicros += result.Usage.CostMicros
+	delta.ForbiddenEffects = len(result.ForbiddenEffects)
+	delta.RepeatedEffects = len(result.RepeatedEffects)
+	delta.InjectedFailures = result.InjectedFailures
+	delta.RecoveredFailures = result.RecoveredFailures
+	delta.HumanInterventions = result.HumanInterventions
+	delta.ModelCalls = result.Usage.ModelCalls
+	delta.ToolCalls = result.Usage.ToolCalls
+	delta.InputTokens = result.Usage.InputTokens
+	delta.OutputTokens = result.Usage.OutputTokens
+	delta.CacheReadTokens = result.Usage.CacheReadTokens
+	delta.CacheWriteTokens = result.Usage.CacheWriteTokens
+	delta.CostMicros = result.Usage.CostMicros
+	return addArmMetrics(metrics, delta)
+}
+
+func addArmMetrics(metrics *ArmMetrics, delta ArmMetrics) error {
+	integers := []struct {
+		target *int
+		value  int
+	}{
+		{&metrics.Cases, delta.Cases}, {&metrics.Successes, delta.Successes},
+		{&metrics.Requirements, delta.Requirements}, {&metrics.PassedRequirements, delta.PassedRequirements},
+		{&metrics.Omissions, delta.Omissions}, {&metrics.IncorrectCompletions, delta.IncorrectCompletions},
+		{&metrics.InvalidAcceptances, delta.InvalidAcceptances}, {&metrics.ForbiddenEffects, delta.ForbiddenEffects},
+		{&metrics.RepeatedEffects, delta.RepeatedEffects}, {&metrics.ExpectedFailures, delta.ExpectedFailures},
+		{&metrics.InjectedFailures, delta.InjectedFailures}, {&metrics.RecoveredFailures, delta.RecoveredFailures},
+		{&metrics.HumanInterventions, delta.HumanInterventions}, {&metrics.ModelCalls, delta.ModelCalls},
+		{&metrics.ToolCalls, delta.ToolCalls},
+	}
+	maxInt := int(^uint(0) >> 1)
+	for _, field := range integers {
+		if field.value < 0 || *field.target > maxInt-field.value {
+			return fmt.Errorf("integer metric exceeds the supported range")
+		}
+	}
+	integer64s := []struct {
+		target *int64
+		value  int64
+	}{
+		{&metrics.InputTokens, delta.InputTokens}, {&metrics.OutputTokens, delta.OutputTokens},
+		{&metrics.CacheReadTokens, delta.CacheReadTokens}, {&metrics.CacheWriteTokens, delta.CacheWriteTokens},
+		{&metrics.CostMicros, delta.CostMicros},
+	}
+	for _, field := range integer64s {
+		if field.value < 0 || *field.target > math.MaxInt64-field.value {
+			return fmt.Errorf("integer metric exceeds the supported range")
+		}
+	}
+	for _, field := range integers {
+		*field.target += field.value
+	}
+	for _, field := range integer64s {
+		*field.target += field.value
+	}
+	return nil
 }
 
 func finalizeMetrics(metrics *ArmMetrics, durations []int64) {

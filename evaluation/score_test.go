@@ -179,6 +179,34 @@ func TestTokenCostUsesCacheSpecificPricing(t *testing.T) {
 	}
 }
 
+func TestEvaluateRejectsAggregateMetricOverflow(t *testing.T) {
+	suite := fixtureSuite(t)
+	suite.Repetitions = 2
+	suite.Budget.MaxInputTokens = math.MaxInt64
+	suite.Pricing = Pricing{}
+	suite.Gates.MaxCostRatio = 2
+	suite, _ = SealSuite(suite)
+	results := make([]CaseObservation, 0, 4)
+	for _, agent := range []string{"control", "domainry"} {
+		for repetition := 1; repetition <= 2; repetition++ {
+			input := int64(1)
+			status, verifier := RunFailed, false
+			if agent == "domainry" {
+				input, status, verifier = math.MaxInt64, RunCompleted, true
+			}
+			result := observation(t, agent, status, verifier, input, 1_000)
+			result.Repetition = repetition
+			result.Usage.CostMicros = 0
+			result, _ = SealObservation(result)
+			results = append(results, result)
+		}
+	}
+	suiteHash, _ := SuiteSHA256(suite)
+	if _, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results}); err == nil || !strings.Contains(err.Error(), "exceeds the supported range") {
+		t.Fatalf("aggregate overflow was accepted: %v", err)
+	}
+}
+
 func TestEvaluateRejectsMissingTamperedAndOverBudgetEvidence(t *testing.T) {
 	suite := fixtureSuite(t)
 	suiteHash, _ := SuiteSHA256(suite)
