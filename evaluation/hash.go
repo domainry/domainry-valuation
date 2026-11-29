@@ -168,3 +168,13 @@ func SealObservation(observation CaseObservation) (CaseObservation, error) {
 	observation.EvidenceSHA256 = digest
 	return observation, nil
 }
+
+func sealReport(report Report) (Report, error) {
+	report.EvidenceSHA256 = ""
+	digest, err := hashJSON(report)
+	if err != nil {
+		return report, err
+	}
+	report.EvidenceSHA256 = digest
+	return report, nil
+}

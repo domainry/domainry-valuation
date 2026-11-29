@@ -77,6 +77,41 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	}
 }
 
+func TestValidateReportBindsExactObservationsAndScoringSemantics(t *testing.T) {
+	suite := fixtureSuite(t)
+	suiteHash, _ := SuiteSHA256(suite)
+	observations := ObservationSuite{
+		Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash,
+		Results: []CaseObservation{
+			observation(t, "control", RunFailed, false, 1_000, 2_000),
+			observation(t, "domainry", RunCompleted, true, 900, 1_500),
+		},
+	}
+	report, err := Evaluate(observations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sha256Text.MatchString(report.ObservationsSHA256) || !sha256Text.MatchString(report.EvidenceSHA256) {
+		t.Fatalf("report provenance is incomplete: %+v", report)
+	}
+	if err = ValidateReport(report, observations); err != nil {
+		t.Fatalf("valid report was rejected: %v", err)
+	}
+	tampered := report
+	tampered.Passed = !tampered.Passed
+	tampered, _ = sealReport(tampered)
+	if err = ValidateReport(tampered, observations); err == nil || !strings.Contains(err.Error(), "scoring semantics") {
+		t.Fatalf("re-sealed semantic report tampering was accepted: %v", err)
+	}
+	drifted := observations
+	drifted.Results = append([]CaseObservation(nil), observations.Results...)
+	drifted.Results[1].DurationMillis++
+	drifted.Results[1], _ = SealObservation(drifted.Results[1])
+	if err = ValidateReport(report, drifted); err == nil || !strings.Contains(err.Error(), "observations") {
+		t.Fatalf("report entered with different observations: %v", err)
+	}
+}
+
 func TestEvaluateRequiredCategoryCannotHideBehindAggregate(t *testing.T) {
 	suite := fixtureSuite(t)
 	second := suite.Cases[0]

@@ -111,11 +111,44 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	for _, gate := range gates {
 		passed = passed && gate.Passed
 	}
-	return Report{
+	observationsSHA256, err := hashJSON(observations)
+	if err != nil {
+		return Report{}, fmt.Errorf("hash evaluation observations: %w", err)
+	}
+	report := Report{
 		Schema: ReportSchema, Version: ContractVersion, SuiteID: observations.Suite.ID, SuiteSHA256: suiteHash,
-		DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256,
+		DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, ObservationsSHA256: observationsSHA256,
 		ScorerVersion: observations.Suite.ScorerVersion, ModelMode: modelMode, Passed: passed, Arms: arms, Comparison: comparison, Categories: categories, Gates: gates,
-	}, nil
+	}
+	return sealReport(report)
+}
+
+// ValidateReport proves both byte-independent report integrity and scoring
+// semantics. A caller cannot make a changed report valid merely by recomputing
+// its self-digest: the expected report is rebuilt from the exact sealed
+// observations and compared canonically.
+func ValidateReport(report Report, observations ObservationSuite) error {
+	if report.Schema != ReportSchema || report.Version != ContractVersion {
+		return fmt.Errorf("evaluation report contract is invalid")
+	}
+	observationsSHA256, err := hashJSON(observations)
+	if err != nil || report.ObservationsSHA256 != observationsSHA256 {
+		return fmt.Errorf("evaluation report observations are invalid")
+	}
+	sealed, err := sealReport(report)
+	if err != nil || sealed.EvidenceSHA256 != report.EvidenceSHA256 {
+		return fmt.Errorf("evaluation report evidence is invalid")
+	}
+	expected, err := Evaluate(observations)
+	if err != nil {
+		return err
+	}
+	expectedSHA256, expectedErr := hashJSON(expected)
+	actualSHA256, actualErr := hashJSON(report)
+	if expectedErr != nil || actualErr != nil || expectedSHA256 != actualSHA256 {
+		return fmt.Errorf("evaluation report scoring semantics are invalid")
+	}
+	return nil
 }
 
 func validateObservation(suite Suite, item CaseSpec, result CaseObservation) error {

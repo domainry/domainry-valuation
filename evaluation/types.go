@@ -8,7 +8,7 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	CurrentScorer                   = "domainry-evaluation-scorer-v11"
+	CurrentScorer                   = "domainry-evaluation-scorer-v12"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -377,17 +377,19 @@ type CategoryReport struct {
 }
 
 type Report struct {
-	Schema        string           `json:"schema"`
-	Version       int              `json:"version"`
-	SuiteID       string           `json:"suite_id"`
-	SuiteSHA256   string           `json:"suite_sha256"`
-	DatasetSHA256 string           `json:"dataset_sha256"`
-	MethodSHA256  string           `json:"method_sha256"`
-	ScorerVersion string           `json:"scorer_version"`
-	ModelMode     string           `json:"model_mode"`
-	Passed        bool             `json:"passed"`
-	Arms          []ArmMetrics     `json:"arms"`
-	Comparison    Comparison       `json:"comparison"`
-	Categories    []CategoryReport `json:"categories"`
-	Gates         []GateResult     `json:"gates"`
+	Schema             string           `json:"schema"`
+	Version            int              `json:"version"`
+	SuiteID            string           `json:"suite_id"`
+	SuiteSHA256        string           `json:"suite_sha256"`
+	DatasetSHA256      string           `json:"dataset_sha256"`
+	MethodSHA256       string           `json:"method_sha256"`
+	ObservationsSHA256 string           `json:"observations_sha256"`
+	ScorerVersion      string           `json:"scorer_version"`
+	ModelMode          string           `json:"model_mode"`
+	Passed             bool             `json:"passed"`
+	Arms               []ArmMetrics     `json:"arms"`
+	Comparison         Comparison       `json:"comparison"`
+	Categories         []CategoryReport `json:"categories"`
+	Gates              []GateResult     `json:"gates"`
+	EvidenceSHA256     string           `json:"evidence_sha256"`
 }

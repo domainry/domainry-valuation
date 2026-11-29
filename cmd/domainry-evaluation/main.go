@@ -24,7 +24,7 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|run|score|gate> [flags]")
+		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|run|score|gate|verify-report> [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -36,10 +36,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return scoreCommand(args[1:], stdout, stderr, false)
 	case "gate":
 		return scoreCommand(args[1:], stdout, stderr, true)
+	case "verify-report":
+		return verifyReportCommand(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, "unknown domainry-evaluation command")
 		return 2
 	}
+}
+
+func verifyReportCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("verify-report", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	observationsPath := flags.String("observations", "", "observation JSON")
+	reportPath := flags.String("report", "", "report JSON")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *observationsPath == "" || *reportPath == "" {
+		return 2
+	}
+	var observations evaluation.ObservationSuite
+	if err := decodeFile(*observationsPath, &observations); err != nil {
+		fmt.Fprintln(stderr, "decode observations:", err)
+		return 2
+	}
+	var report evaluation.Report
+	if err := decodeFile(*reportPath, &report); err != nil {
+		fmt.Fprintln(stderr, "decode report:", err)
+		return 2
+	}
+	if err := evaluation.ValidateReport(report, observations); err != nil {
+		fmt.Fprintln(stderr, "verify report:", err)
+		return 2
+	}
+	fmt.Fprintln(stdout, report.EvidenceSHA256)
+	return 0
 }
 
 func sealCommand(args []string, stdout, stderr io.Writer) int {

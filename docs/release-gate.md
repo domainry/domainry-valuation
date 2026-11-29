@@ -41,7 +41,10 @@ The gate sequence is:
    remains a scored failure and may omit the verifier artifact only when it
    claims no verifier-owned evidence. Every observation must still match the
    sealed `observation.evidence.json` in its own run directory.
-7. Publish the sealed suite, observations, report and artifact hashes together.
+7. Run `verify-report` against the retained observations and report, then
+   publish the sealed suite, observations, report evidence digest and artifact
+   hashes together. The digest is an integrity anchor and must be placed in the
+   external release record if organizational authenticity is required.
 
 The mechanical gate rejects regressions in success or requirements, category
 failures hidden by aggregate averages, missing failure injection, incorrect

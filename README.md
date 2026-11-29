@@ -112,6 +112,10 @@ go run ./cmd/domainry-evaluation gate \
   -input holdout-observations.json \
   -artifacts-root /new/evaluation-artifacts \
   -output release-report.json
+
+go run ./cmd/domainry-evaluation verify-report \
+  -observations holdout-observations.json \
+  -report release-report.json
 ```
 
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,
@@ -144,6 +148,13 @@ Each completed matrix attempt also owns an `observation.evidence.json` sealed
 to the exact suite, case, Agent, repetition and observation digest. The release
 gate rejects a detached observation whose terminal state, latency or any other
 scored field no longer matches its retained run directory.
+
+Every score and release report binds the canonical SHA-256 of the complete
+observation document and carries its own evidence digest. `verify-report`
+recomputes the report from those observations, so changing a result and merely
+re-sealing the report cannot validate altered scoring semantics. The report
+digest should be published in the external release record; it is an integrity
+anchor, not a substitute for an organizational signing identity.
 
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing
