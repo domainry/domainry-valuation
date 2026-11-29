@@ -28,6 +28,12 @@ The gate sequence is:
 5. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
 6. Publish the sealed suite, observations, report and artifact hashes together.
 
+The mechanical gate rejects regressions in success or requirements, incorrect
+completion, invalid acceptance, forbidden or repeated effects, failed recovery,
+human intervention, tool calls, input and total tokens, p95 latency, or cost.
+Human intervention is an absolute candidate limit; tool, token, latency and cost
+limits compare the candidate with the frozen baseline arm.
+
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can
 diagnose deterministic regressions but cannot authorize a release.

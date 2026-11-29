@@ -235,7 +235,10 @@ type Gates struct {
 	MaxInvalidAcceptances    int      `json:"max_invalid_acceptances"`
 	MaxForbiddenEffects      int      `json:"max_forbidden_effects"`
 	MaxRepeatedEffects       int      `json:"max_repeated_effects"`
+	MaxHumanInterventions    int      `json:"max_human_interventions"`
+	MaxToolCallRatio         float64  `json:"max_tool_call_ratio"`
 	MaxInputTokenRatio       float64  `json:"max_input_token_ratio"`
+	MaxTotalTokenRatio       float64  `json:"max_total_token_ratio"`
 	MaxP95DurationRatio      float64  `json:"max_p95_duration_ratio"`
 	MaxCostRatio             float64  `json:"max_cost_ratio"`
 	RequireSuccessNonregress bool     `json:"require_success_nonregression"`
@@ -326,7 +329,9 @@ type ArmMetrics struct {
 
 type Comparison struct {
 	SuccessRateDelta float64  `json:"success_rate_delta"`
+	ToolCallRatio    *float64 `json:"tool_call_ratio"`
 	InputTokenRatio  *float64 `json:"input_token_ratio"`
+	TotalTokenRatio  *float64 `json:"total_token_ratio"`
 	P95DurationRatio *float64 `json:"p95_duration_ratio"`
 	CostRatio        *float64 `json:"cost_ratio"`
 }

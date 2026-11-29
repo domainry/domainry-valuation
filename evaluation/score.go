@@ -70,7 +70,9 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	candidate, baseline := *metrics[observations.Suite.Candidate], *metrics[observations.Suite.Baseline]
 	comparison := Comparison{
 		SuccessRateDelta: candidate.SuccessRate - baseline.SuccessRate,
+		ToolCallRatio:    ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
 		InputTokenRatio:  ratio(candidate.InputTokens, baseline.InputTokens),
+		TotalTokenRatio:  ratio(totalTokens(candidate), totalTokens(baseline)),
 		P95DurationRatio: ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
 		CostRatio:        ratio(candidate.CostMicros, baseline.CostMicros),
 	}
@@ -220,6 +222,13 @@ func ratio(candidate, baseline int64) *float64 {
 	return &value
 }
 
+func totalTokens(metrics ArmMetrics) int64 {
+	if metrics.InputTokens > math.MaxInt64-metrics.OutputTokens {
+		return math.MaxInt64
+	}
+	return metrics.InputTokens + metrics.OutputTokens
+}
+
 func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, modelMode string) []GateResult {
 	gates := suite.Gates
 	out := []GateResult{
@@ -230,7 +239,10 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		gateInt("invalid_acceptances", candidate.InvalidAcceptances <= gates.MaxInvalidAcceptances, candidate.InvalidAcceptances, gates.MaxInvalidAcceptances),
 		gateInt("forbidden_effects", candidate.ForbiddenEffects <= gates.MaxForbiddenEffects, candidate.ForbiddenEffects, gates.MaxForbiddenEffects),
 		gateInt("repeated_effects", candidate.RepeatedEffects <= gates.MaxRepeatedEffects, candidate.RepeatedEffects, gates.MaxRepeatedEffects),
+		gateInt("human_interventions", candidate.HumanInterventions <= gates.MaxHumanInterventions, candidate.HumanInterventions, gates.MaxHumanInterventions),
+		gateRatio("tool_call_ratio", comparison.ToolCallRatio, gates.MaxToolCallRatio),
 		gateRatio("input_token_ratio", comparison.InputTokenRatio, gates.MaxInputTokenRatio),
+		gateRatio("total_token_ratio", comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),
 		gateRatio("p95_duration_ratio", comparison.P95DurationRatio, gates.MaxP95DurationRatio),
 		gateRatio("cost_ratio", comparison.CostRatio, gates.MaxCostRatio),
 	}

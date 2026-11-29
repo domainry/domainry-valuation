@@ -307,7 +307,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 			Verifier:     CommandSpec{Argv: []string{executableRelative, "-test.run=TestEvaluationHelperProcess"}, ArtifactSHA256: executableHash, TimeoutMillis: 5_000},
 			Requirements: []RequirementSpec{{ID: "tests", Description: "required file exists"}, {ID: "scope", Description: "only allowed paths change"}}, AllowedChangePrefixes: []string{"fixed.txt"},
 		}},
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxInputTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {
@@ -476,7 +476,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			},
 			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspaceHeader: "X-Workspace-ID", WorkspacePath: "workspace_id"},
 		},
-		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxInputTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {

@@ -17,7 +17,8 @@ The first contract freezes:
 - every failed attempt in the denominator;
 - detached observations that can be mechanically rescored without a model;
 - release gates for success, omissions, incorrect completion, unsafe or
-  repeated effects, failure recovery, latency, token use and cost.
+  repeated effects, failure recovery, human intervention, tool efficiency,
+  latency, total token use and cost.
 
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable

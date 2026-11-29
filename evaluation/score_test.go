@@ -25,7 +25,7 @@ func fixtureSuite(t *testing.T) Suite {
 			ID: "case-1", Category: "repair", Repository: FileEvidence{Path: "fixtures/case-1", SHA256: strings.Repeat("3", 64)}, Prompt: FileEvidence{Path: "prompts/case-1.txt", SHA256: strings.Repeat("4", 64)},
 			Verifier: CommandSpec{Argv: []string{"bin/verifier", "./..."}, ArtifactSHA256: strings.Repeat("5", 64), TimeoutMillis: 30_000}, Requirements: []RequirementSpec{{ID: "tests", Description: "focused tests pass"}, {ID: "scope", Description: "unrelated files remain unchanged"}}, AllowedChangePrefixes: []string{"input.txt"},
 		}},
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxInputTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxHumanInterventions: 0, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	sealed, err := SealSuite(suite)
 	if err != nil {
@@ -65,8 +65,48 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 {
+	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
 		t.Fatalf("unexpected report: %+v", report)
+	}
+}
+
+func TestEvaluateGatesHumanInterventionToolAndTotalTokenEfficiency(t *testing.T) {
+	tests := []struct {
+		name   string
+		gate   string
+		change func(*CaseObservation)
+	}{
+		{name: "human intervention", gate: "human_interventions", change: func(result *CaseObservation) { result.HumanInterventions = 1 }},
+		{name: "tool calls", gate: "tool_call_ratio", change: func(result *CaseObservation) { result.Usage.ToolCalls = 3 }},
+		{name: "total tokens", gate: "total_token_ratio", change: func(result *CaseObservation) {
+			result.Usage.OutputTokens = 300
+			result.Usage.CostMicros = tokenCost(result.Usage.InputTokens, result.Usage.OutputTokens, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			suite := fixtureSuite(t)
+			suite.Gates.MaxCostRatio = 10
+			suite, _ = SealSuite(suite)
+			control := observation(t, "control", RunFailed, false, 1_000, 2_000)
+			candidate := observation(t, "domainry", RunCompleted, true, 900, 1_500)
+			test.change(&candidate)
+			candidate, _ = SealObservation(candidate)
+			suiteHash, _ := SuiteSHA256(suite)
+			report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, candidate}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, gate := range report.Gates {
+				if gate.Key == test.gate {
+					if gate.Passed || report.Passed {
+						t.Fatalf("%s gate unexpectedly passed: %+v", test.gate, report)
+					}
+					return
+				}
+			}
+			t.Fatalf("%s gate is missing: %+v", test.gate, report.Gates)
+		})
 	}
 }
 
