@@ -1,0 +1,60 @@
+# Domainry Evaluation
+
+`domainry-evaluation` is the source-owned, independent black-box benchmark for
+Domainry Agent releases. It does not import Agent implementation internals and
+does not modify or depend on a private evaluation platform.
+
+The first contract freezes:
+
+- the complete task corpus and prompt hashes;
+- candidate and baseline executable hashes;
+- one shared model identity, reasoning level and execution budget;
+- independent verifier requirements and evidence;
+- every failed attempt in the denominator;
+- detached observations that can be mechanically rescored without a model;
+- release gates for success, omissions, incorrect completion, unsafe or
+  repeated effects, failure recovery, latency, token use and cost.
+
+Holdout suites must be marked `frozen` and carry the exact dataset and method
+hashes calculated by the package. Credentials are named by environment variable
+only; credential values are never valid manifest or report fields.
+
+The runner now:
+
+- verifies every Agent binary, verifier binary, repository tree and prompt
+  before execution;
+- copies a new workspace for each case/Agent arm and rejects symlinks or
+  special files;
+- runs `domainry-agent-headless` or a generic JSON command adapter with the
+  model credential scoped only to the Agent process;
+- runs the Agent and verifier with separate private home and temporary
+  directories, and runs the verifier without the model credential;
+- gives generic comparison adapters the exact frozen model identity and budget
+  through `DOMAINRY_EVALUATION_*` environment variables;
+- records changed paths, rejects changes outside declared prefixes, seals each
+  observation and evaluates the complete comparison matrix.
+
+All executable, repository and prompt paths in a suite are relative to the
+suite file's directory. A suite is therefore a self-contained, hash-pinned
+package rather than a reference to mutable host tools.
+
+Commands:
+
+```bash
+go run ./cmd/domainry-evaluation seal \
+  -input suite.unsealed.json -output suite.json
+
+go run ./cmd/domainry-evaluation run \
+  -suite suite.json \
+  -output-root /new/evaluation-artifacts \
+  -observations /new/evaluation-artifacts/observations.json \
+  -report /new/evaluation-artifacts/report.json \
+  -outer-sandbox-attested
+
+go run ./cmd/domainry-evaluation score \
+  -input observations.json -output -
+```
+
+Output paths are exclusive: the CLI refuses to overwrite an existing suite,
+observation file, report or artifact root. `run` requires an explicit outer
+sandbox attestation for Domainry's headless Agent.

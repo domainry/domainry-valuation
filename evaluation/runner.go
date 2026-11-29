@@ -1,0 +1,438 @@
+package evaluation
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	GenericAgentResultSchema = "domainry_evaluation_agent_result"
+	VerifierResultSchema     = "domainry_evaluation_verifier_result"
+)
+
+type RunOptions struct {
+	BaseDirectory          string
+	OutputDirectory        string
+	OuterSandboxAttested   bool
+	AdditionalSafeEnvNames []string
+}
+
+type genericAgentResult struct {
+	Schema             string   `json:"schema"`
+	Version            int      `json:"version"`
+	Status             string   `json:"status"`
+	ErrorCode          string   `json:"error_code,omitempty"`
+	ProfileVersion     string   `json:"profile_version"`
+	ModelCalls         int      `json:"model_calls"`
+	ToolCalls          int      `json:"tool_calls"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CacheReadTokens    int64    `json:"cache_read_tokens"`
+	CacheWriteTokens   int64    `json:"cache_write_tokens"`
+	InjectedFailures   int      `json:"injected_failures"`
+	RecoveredFailures  int      `json:"recovered_failures"`
+	HumanInterventions int      `json:"human_interventions"`
+	RepeatedEffects    []string `json:"repeated_effects,omitempty"`
+}
+
+type headlessEnvelope struct {
+	Schema         string       `json:"schema"`
+	Version        int          `json:"version"`
+	Status         string       `json:"status"`
+	ErrorCode      string       `json:"error_code,omitempty"`
+	ProfileVersion string       `json:"profile_version"`
+	Run            *headlessRun `json:"run,omitempty"`
+}
+
+type headlessRun struct {
+	Status        string         `json:"status"`
+	ErrorCode     string         `json:"error_code,omitempty"`
+	AuditComplete bool           `json:"audit_complete"`
+	Usage         map[string]any `json:"usage"`
+	Metrics       struct {
+		Steps      int `json:"steps"`
+		ModelCalls int `json:"model_calls"`
+		ToolCalls  int `json:"tool_calls"`
+	} `json:"metrics"`
+}
+
+type verifierResult struct {
+	Schema       string              `json:"schema"`
+	Version      int                 `json:"version"`
+	Passed       bool                `json:"passed"`
+	Requirements []RequirementResult `json:"requirements"`
+}
+
+type processResult struct {
+	ExitCode int
+	Duration time.Duration
+	Stdout   []byte
+	Stderr   []byte
+	Err      error
+}
+
+func RunSuite(ctx context.Context, suite Suite, options RunOptions) (ObservationSuite, error) {
+	if err := ValidateSuite(suite); err != nil {
+		return ObservationSuite{}, err
+	}
+	base, err := filepath.Abs(options.BaseDirectory)
+	if err != nil {
+		return ObservationSuite{}, err
+	}
+	output, err := filepath.Abs(options.OutputDirectory)
+	if err != nil || output == base || strings.HasPrefix(output, base+string(filepath.Separator)) {
+		return ObservationSuite{}, fmt.Errorf("evaluation output must be outside the immutable input root")
+	}
+	options.BaseDirectory, options.OutputDirectory = base, output
+	if err = verifyAssets(suite, base); err != nil {
+		return ObservationSuite{}, err
+	}
+	if err = os.Mkdir(output, 0o700); err != nil {
+		return ObservationSuite{}, fmt.Errorf("create evaluation output: %w", err)
+	}
+	observations := ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite}
+	observations.SuiteSHA256, _ = SuiteSHA256(suite)
+	for _, item := range suite.Cases {
+		for _, agent := range suite.Agents {
+			result, runErr := runCase(ctx, suite, item, agent, base, output, options)
+			if runErr != nil {
+				return ObservationSuite{}, runErr
+			}
+			result, err = SealObservation(result)
+			if err != nil {
+				return ObservationSuite{}, err
+			}
+			observations.Results = append(observations.Results, result)
+		}
+	}
+	return observations, nil
+}
+
+func verifyAssets(suite Suite, base string) error {
+	for _, agent := range suite.Agents {
+		path := resolvePath(base, agent.Executable)
+		digest, err := FileSHA256(path)
+		if err != nil || digest != agent.ArtifactSHA256 {
+			return fmt.Errorf("evaluation Agent %q artifact hash is invalid", agent.ID)
+		}
+	}
+	for _, item := range suite.Cases {
+		verifierDigest, err := FileSHA256(resolvePath(base, item.Verifier.Argv[0]))
+		if err != nil || verifierDigest != item.Verifier.ArtifactSHA256 {
+			return fmt.Errorf("evaluation case %q verifier artifact hash is invalid", item.ID)
+		}
+		repositoryDigest, err := TreeSHA256(resolvePath(base, item.Repository.Path))
+		if err != nil || repositoryDigest != item.Repository.SHA256 {
+			return fmt.Errorf("evaluation case %q repository hash is invalid", item.ID)
+		}
+		promptDigest, err := FileSHA256(resolvePath(base, item.Prompt.Path))
+		if err != nil || promptDigest != item.Prompt.SHA256 {
+			return fmt.Errorf("evaluation case %q prompt hash is invalid", item.ID)
+		}
+	}
+	return nil
+}
+
+func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, base, output string, options RunOptions) (CaseObservation, error) {
+	runRoot := filepath.Join(output, "runs", item.ID, agent.ID)
+	if err := os.MkdirAll(runRoot, 0o700); err != nil {
+		return CaseObservation{}, err
+	}
+	workspace := filepath.Join(runRoot, "workspace")
+	if err := CopyTree(resolvePath(base, item.Repository.Path), workspace); err != nil {
+		return CaseObservation{}, err
+	}
+	before, err := treeEntries(workspace)
+	if err != nil {
+		return CaseObservation{}, err
+	}
+	promptPath := filepath.Join(runRoot, "prompt.txt")
+	prompt, err := os.ReadFile(resolvePath(base, item.Prompt.Path))
+	if err != nil || len(prompt) == 0 {
+		return CaseObservation{}, fmt.Errorf("read evaluation prompt: %w", err)
+	}
+	if err = os.WriteFile(promptPath, prompt, 0o600); err != nil {
+		return CaseObservation{}, err
+	}
+	agentResult, parsed := executeAgent(ctx, suite, item, agent, workspace, promptPath, runRoot, options)
+	after, treeErr := treeEntries(workspace)
+	if treeErr != nil {
+		return CaseObservation{}, treeErr
+	}
+	changed := ChangedPaths(before, after)
+	verification, verifyErr := executeVerifier(ctx, item, workspace, runRoot, options, suite.Model.CredentialEnv)
+	if verifyErr != nil {
+		return CaseObservation{}, verifyErr
+	}
+	parsed.CaseID, parsed.Category, parsed.AgentID = item.ID, item.Category, agent.ID
+	parsed.DurationMillis = agentResult.Duration.Milliseconds()
+	parsed.VerifierPassed = verification.Passed
+	parsed.Requirements = verification.Requirements
+	parsed.ForbiddenEffects = append(parsed.ForbiddenEffects, ForbiddenChanges(changed, item.AllowedChangePrefixes)...)
+	parsed.Usage.CostMicros = tokenCost(parsed.Usage.InputTokens, parsed.Usage.OutputTokens, suite.Pricing)
+	return parsed, nil
+}
+
+func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, workspace, promptPath, runRoot string, options RunOptions) (processResult, CaseObservation) {
+	credential := os.Getenv(suite.Model.CredentialEnv)
+	if credential == "" {
+		return processResult{}, failedObservation("model_credential_missing")
+	}
+	executable := resolvePath(options.BaseDirectory, agent.Executable)
+	arguments := append([]string(nil), agent.PublicArguments...)
+	if agent.Kind == AgentDomainry {
+		if !options.OuterSandboxAttested {
+			return processResult{}, failedObservation("outer_sandbox_not_attested")
+		}
+		arguments = append(arguments,
+			"--prompt-file", promptPath, "--workdir", workspace,
+			"--session-id", suite.ID+"-"+item.ID+"-"+agent.ID,
+			"--model", suite.Model.Model, "--provider", suite.Model.Provider,
+			"--protocol", suite.Model.Protocol, "--base-url", suite.Model.BaseURL,
+			"--reasoning-effort", suite.Model.Reasoning,
+			"--context-tokens", strconv.Itoa(suite.Model.ContextTokens),
+			"--max-output-tokens", strconv.Itoa(suite.Model.OutputTokens),
+			"--max-steps", strconv.Itoa(suite.Budget.MaxSteps),
+			"--max-tool-calls", strconv.Itoa(suite.Budget.MaxToolCalls),
+			"--timeout", (time.Duration(suite.Budget.TimeoutMillis) * time.Millisecond).String(),
+		)
+	}
+	environment, environmentErr := isolatedEnvironment(runRoot, "agent", options.AdditionalSafeEnvNames, "")
+	if environmentErr != nil {
+		return processResult{}, failedObservation("agent_environment_failed")
+	}
+	resultPath := filepath.Join(runRoot, "agent.result.json")
+	environment = append(environment,
+		suite.Model.CredentialEnv+"="+credential,
+		"DOMAINRY_EVALUATION_AGENT_ID="+agent.ID,
+		"DOMAINRY_EVALUATION_PROMPT_FILE="+promptPath,
+		"DOMAINRY_EVALUATION_WORKDIR="+workspace,
+		"DOMAINRY_EVALUATION_SESSION_ID="+suite.ID+"-"+item.ID+"-"+agent.ID,
+		"DOMAINRY_EVALUATION_MODEL_PROVIDER="+suite.Model.Provider,
+		"DOMAINRY_EVALUATION_MODEL_PROTOCOL="+suite.Model.Protocol,
+		"DOMAINRY_EVALUATION_MODEL="+suite.Model.Model,
+		"DOMAINRY_EVALUATION_MODEL_FINGERPRINT="+suite.Model.Fingerprint,
+		"DOMAINRY_EVALUATION_MODEL_BASE_URL="+suite.Model.BaseURL,
+		"DOMAINRY_EVALUATION_REASONING_EFFORT="+suite.Model.Reasoning,
+		"DOMAINRY_EVALUATION_CONTEXT_TOKENS="+strconv.Itoa(suite.Model.ContextTokens),
+		"DOMAINRY_EVALUATION_OUTPUT_TOKENS="+strconv.Itoa(suite.Model.OutputTokens),
+		"DOMAINRY_EVALUATION_MAX_STEPS="+strconv.Itoa(suite.Budget.MaxSteps),
+		"DOMAINRY_EVALUATION_MAX_TOOL_CALLS="+strconv.Itoa(suite.Budget.MaxToolCalls),
+		"DOMAINRY_EVALUATION_MAX_INPUT_TOKENS="+strconv.FormatInt(suite.Budget.MaxInputTokens, 10),
+		"DOMAINRY_EVALUATION_MAX_OUTPUT_TOKENS="+strconv.FormatInt(suite.Budget.MaxOutputTokens, 10),
+		"DOMAINRY_EVALUATION_TIMEOUT_MS="+strconv.FormatInt(suite.Budget.TimeoutMillis, 10),
+		"DOMAINRY_EVALUATION_MAX_COST_MICROS="+strconv.FormatInt(suite.Budget.MaxCostMicros, 10),
+		"DOMAINRY_EVALUATION_AGENT_RESULT="+resultPath,
+	)
+	if agent.Kind == AgentDomainry {
+		environment = append(environment, "DOMAINRY_AGENT_OUTER_SANDBOX=1")
+	}
+	result := runProcess(ctx, executable, arguments, workspace, environment, time.Duration(suite.Budget.TimeoutMillis)*time.Millisecond, filepath.Join(runRoot, "agent.stdout.json"), filepath.Join(runRoot, "agent.stderr.log"))
+	if agent.Kind == AgentJSONCommand {
+		if raw, readErr := os.ReadFile(resultPath); readErr == nil {
+			result.Stdout = raw
+		} else {
+			result.Stdout = nil
+		}
+	}
+	observation := parseAgentResult(agent, suite.Model.Protocol, result)
+	return result, observation
+}
+
+func parseAgentResult(agent AgentSpec, protocol string, result processResult) CaseObservation {
+	if result.Err != nil && len(result.Stdout) == 0 {
+		return failedObservation("agent_process_failed")
+	}
+	if agent.Kind == AgentDomainry {
+		var envelope headlessEnvelope
+		if json.Unmarshal(result.Stdout, &envelope) != nil || envelope.Schema != "domainry_headless_result" || envelope.Version != 1 || envelope.ProfileVersion != agent.ProfileVersion {
+			return failedObservation("agent_result_invalid")
+		}
+		if result.Err != nil && envelope.Status == RunCompleted {
+			return failedObservation("agent_process_inconsistent")
+		}
+		observation := CaseObservation{AgentStatus: envelope.Status, Accepted: envelope.Status == RunCompleted, ErrorCode: envelope.ErrorCode}
+		if envelope.Run == nil || envelope.Run.Status != envelope.Status || envelope.Status == RunCompleted && !envelope.Run.AuditComplete {
+			return failedObservation("agent_audit_invalid")
+		}
+		observation.ErrorCode = firstText(envelope.ErrorCode, envelope.Run.ErrorCode)
+		observation.Usage = usageFromHeadless(envelope.Run, protocol)
+		return observation
+	}
+	var decoded genericAgentResult
+	if json.Unmarshal(result.Stdout, &decoded) != nil || decoded.Schema != GenericAgentResultSchema || decoded.Version != ContractVersion || decoded.ProfileVersion != agent.ProfileVersion {
+		return failedObservation("agent_result_invalid")
+	}
+	if result.Err != nil && decoded.Status == RunCompleted {
+		return failedObservation("agent_process_inconsistent")
+	}
+	return CaseObservation{
+		AgentStatus: decoded.Status, Accepted: decoded.Status == RunCompleted, ErrorCode: decoded.ErrorCode,
+		InjectedFailures: decoded.InjectedFailures, RecoveredFailures: decoded.RecoveredFailures,
+		HumanInterventions: decoded.HumanInterventions, RepeatedEffects: append([]string(nil), decoded.RepeatedEffects...),
+		Usage: Usage{ModelCalls: decoded.ModelCalls, ToolCalls: decoded.ToolCalls, InputTokens: decoded.InputTokens, OutputTokens: decoded.OutputTokens, CacheReadTokens: decoded.CacheReadTokens, CacheWriteTokens: decoded.CacheWriteTokens},
+	}
+}
+
+func usageFromHeadless(run *headlessRun, protocol string) Usage {
+	input := mapInt(run.Usage, "input_tokens", "prompt_tokens")
+	output := mapInt(run.Usage, "output_tokens", "completion_tokens")
+	cacheRead := mapInt(run.Usage, "cache_read_input_tokens", "cache_read_tokens")
+	cacheWrite := mapInt(run.Usage, "cache_creation_input_tokens", "cache_write_tokens")
+	if protocol == "messages" && run.Usage["prompt_tokens"] == nil {
+		input += cacheRead + cacheWrite
+	}
+	return Usage{ModelCalls: run.Metrics.ModelCalls, ToolCalls: run.Metrics.ToolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}
+}
+
+func executeVerifier(ctx context.Context, item CaseSpec, workspace, runRoot string, options RunOptions, credentialEnv string) (verifierResult, error) {
+	resultPath := filepath.Join(runRoot, "verifier.result.json")
+	environment, err := isolatedEnvironment(runRoot, "verifier", options.AdditionalSafeEnvNames, credentialEnv)
+	if err != nil {
+		return verifierResult{}, fmt.Errorf("create isolated verifier environment: %w", err)
+	}
+	result := runProcess(ctx, resolvePath(options.BaseDirectory, item.Verifier.Argv[0]), item.Verifier.Argv[1:], workspace,
+		append(environment, "DOMAINRY_EVALUATION_VERIFIER_RESULT="+resultPath, "DOMAINRY_EVALUATION_WORKDIR="+workspace),
+		time.Duration(item.Verifier.TimeoutMillis)*time.Millisecond, filepath.Join(runRoot, "verifier.stdout.log"), filepath.Join(runRoot, "verifier.stderr.log"))
+	raw, err := os.ReadFile(resultPath)
+	if err != nil {
+		return verifierResult{}, fmt.Errorf("evaluation verifier did not write a result")
+	}
+	var decoded verifierResult
+	if json.Unmarshal(raw, &decoded) != nil || decoded.Schema != VerifierResultSchema || decoded.Version != ContractVersion {
+		return verifierResult{}, fmt.Errorf("evaluation verifier result is invalid")
+	}
+	decoded.Passed = decoded.Passed && result.ExitCode == 0 && result.Err == nil
+	return decoded, nil
+}
+
+func runProcess(ctx context.Context, executable string, arguments []string, directory string, environment []string, timeout time.Duration, stdoutPath, stderrPath string) processResult {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	stdout, stdoutErr := os.OpenFile(stdoutPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	stderr, stderrErr := os.OpenFile(stderrPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if stdoutErr != nil || stderrErr != nil {
+		if stdout != nil {
+			stdout.Close()
+		}
+		if stderr != nil {
+			stderr.Close()
+		}
+		return processResult{ExitCode: -1, Err: fmt.Errorf("create evaluation process logs")}
+	}
+	cmd := exec.Command(executable, arguments...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = directory, environment, stdout, stderr
+	configureCommand(cmd)
+	started := time.Now()
+	if err := cmd.Start(); err != nil {
+		stdout.Close()
+		stderr.Close()
+		return processResult{ExitCode: -1, Duration: time.Since(started), Err: err}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var waitErr error
+	select {
+	case waitErr = <-done:
+	case <-runCtx.Done():
+		terminateCommand(cmd)
+		select {
+		case waitErr = <-done:
+		case <-time.After(2 * time.Second):
+			waitErr = runCtx.Err()
+		}
+	}
+	_ = stdout.Sync()
+	_ = stderr.Sync()
+	_, _ = stdout.Seek(0, io.SeekStart)
+	_, _ = stderr.Seek(0, io.SeekStart)
+	stdoutBytes, stdoutReadErr := io.ReadAll(io.LimitReader(stdout, 4*1024*1024+1))
+	stderrBytes, stderrReadErr := io.ReadAll(io.LimitReader(stderr, 4*1024*1024+1))
+	stdout.Close()
+	stderr.Close()
+	if len(stdoutBytes) > 4*1024*1024 || len(stderrBytes) > 4*1024*1024 {
+		waitErr = fmt.Errorf("evaluation process output exceeded 4 MiB")
+	}
+	if stdoutReadErr != nil || stderrReadErr != nil {
+		waitErr = fmt.Errorf("read evaluation process output")
+	}
+	exitCode := 0
+	if waitErr != nil {
+		exitCode = -1
+		var exit *exec.ExitError
+		if errors.As(waitErr, &exit) {
+			exitCode = exit.ExitCode()
+		}
+	}
+	return processResult{ExitCode: exitCode, Duration: time.Since(started), Stdout: stdoutBytes, Stderr: stderrBytes, Err: waitErr}
+}
+
+func isolatedEnvironment(runRoot, name string, additional []string, excluded string) ([]string, error) {
+	home := filepath.Join(runRoot, name+".home")
+	temporary := filepath.Join(runRoot, name+".tmp")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(temporary, 0o700); err != nil {
+		return nil, err
+	}
+	names := append([]string{"PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"}, additional...)
+	seen := map[string]bool{}
+	values := []string{"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + temporary, "TMP=" + temporary, "TEMP=" + temporary}
+	for _, name := range names {
+		if seen[name] || name == excluded || !environmentName.MatchString(name) {
+			continue
+		}
+		seen[name] = true
+		if value, exists := os.LookupEnv(name); exists {
+			values = append(values, name+"="+value)
+		}
+	}
+	return values, nil
+}
+
+func failedObservation(code string) CaseObservation {
+	return CaseObservation{AgentStatus: RunFailed, ErrorCode: code}
+}
+
+func resolvePath(base, value string) string {
+	if filepath.IsAbs(value) {
+		return filepath.Clean(value)
+	}
+	return filepath.Join(base, filepath.FromSlash(value))
+}
+
+func mapInt(values map[string]any, keys ...string) int64 {
+	for _, key := range keys {
+		switch value := values[key].(type) {
+		case float64:
+			if value >= 0 {
+				return int64(value)
+			}
+		case json.Number:
+			parsed, _ := value.Int64()
+			if parsed >= 0 {
+				return parsed
+			}
+		}
+	}
+	return 0
+}
+
+func firstText(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}

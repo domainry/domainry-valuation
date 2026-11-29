@@ -1,0 +1,186 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/domainry/domainry-evaluation/evaluation"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|run|score> [flags]")
+		return 2
+	}
+	switch args[0] {
+	case "seal":
+		return sealCommand(args[1:], stdout, stderr)
+	case "run":
+		return runCommand(ctx, args[1:], stdout, stderr)
+	case "score":
+		return scoreCommand(args[1:], stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, "unknown domainry-evaluation command")
+		return 2
+	}
+}
+
+func sealCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("seal", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	input := flags.String("input", "", "unsealed suite JSON")
+	output := flags.String("output", "", "exclusive output path or -")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *input == "" || *output == "" {
+		return 2
+	}
+	var suite evaluation.Suite
+	if err := decodeFile(*input, &suite); err != nil {
+		fmt.Fprintln(stderr, "decode suite:", err)
+		return 2
+	}
+	sealed, err := evaluation.SealSuite(suite)
+	if err == nil {
+		err = evaluation.ValidateSuite(sealed)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "seal suite:", err)
+		return 2
+	}
+	if err = writeJSON(*output, sealed, stdout); err != nil {
+		fmt.Fprintln(stderr, "write suite:", err)
+		return 2
+	}
+	return 0
+}
+
+func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	suitePath := flags.String("suite", "", "sealed suite JSON")
+	outputRoot := flags.String("output-root", "", "new isolated artifact directory")
+	observationsPath := flags.String("observations", "", "exclusive observation JSON path")
+	reportPath := flags.String("report", "", "exclusive report JSON path or -")
+	outerSandbox := flags.Bool("outer-sandbox-attested", false, "attest that this process already runs inside the task sandbox")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *suitePath == "" || *outputRoot == "" || *observationsPath == "" || *reportPath == "" {
+		return 2
+	}
+	var suite evaluation.Suite
+	if err := decodeFile(*suitePath, &suite); err != nil {
+		fmt.Fprintln(stderr, "decode suite:", err)
+		return 2
+	}
+	absSuite, err := filepath.Abs(*suitePath)
+	if err != nil {
+		fmt.Fprintln(stderr, "resolve suite:", err)
+		return 2
+	}
+	observations, err := evaluation.RunSuite(ctx, suite, evaluation.RunOptions{
+		BaseDirectory: filepath.Dir(absSuite), OutputDirectory: *outputRoot, OuterSandboxAttested: *outerSandbox,
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "run suite:", err)
+		return 2
+	}
+	if err = writeJSON(*observationsPath, observations, stdout); err != nil {
+		fmt.Fprintln(stderr, "write observations:", err)
+		return 2
+	}
+	report, err := evaluation.Evaluate(observations)
+	if err != nil {
+		fmt.Fprintln(stderr, "score observations:", err)
+		return 2
+	}
+	if err = writeJSON(*reportPath, report, stdout); err != nil {
+		fmt.Fprintln(stderr, "write report:", err)
+		return 2
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func scoreCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("score", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	input := flags.String("input", "", "observation JSON")
+	output := flags.String("output", "-", "exclusive report JSON path or -")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *input == "" {
+		return 2
+	}
+	var observations evaluation.ObservationSuite
+	if err := decodeFile(*input, &observations); err != nil {
+		fmt.Fprintln(stderr, "decode observations:", err)
+		return 2
+	}
+	report, err := evaluation.Evaluate(observations)
+	if err != nil {
+		fmt.Fprintln(stderr, "score observations:", err)
+		return 2
+	}
+	if err = writeJSON(*output, report, stdout); err != nil {
+		fmt.Fprintln(stderr, "write report:", err)
+		return 2
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func decodeFile(path string, target any) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(target); err != nil {
+		return err
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("JSON document has trailing content")
+	}
+	return nil
+}
+
+func writeJSON(path string, value any, stdout io.Writer) error {
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	if path == "-" {
+		_, err = stdout.Write(raw)
+		return err
+	}
+	parent := filepath.Dir(path)
+	if err = os.MkdirAll(parent, 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(raw); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
