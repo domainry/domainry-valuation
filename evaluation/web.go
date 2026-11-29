@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -84,15 +83,8 @@ type webSession struct {
 type webProductProcess struct {
 	cmd    *exec.Cmd
 	done   chan error
-	stdout *boundedWebLog
-	stderr *boundedWebLog
-}
-
-type boundedWebLog struct {
-	mu        sync.Mutex
-	file      *os.File
-	written   int64
-	truncated bool
+	stdout *boundedLog
+	stderr *boundedLog
 }
 
 func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, repetition int, base, output string, options RunOptions) (CaseObservation, error) {
@@ -367,11 +359,11 @@ func reserveWebAddress() (string, error) {
 }
 
 func startWebProduct(executable string, arguments []string, directory string, environment []string, runRoot string) (*webProductProcess, error) {
-	stdout, err := newBoundedWebLog(filepath.Join(runRoot, "agent.stdout.log"))
+	stdout, err := newBoundedLog(filepath.Join(runRoot, "agent.stdout.log"), maxWebLogBytes)
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := newBoundedWebLog(filepath.Join(runRoot, "agent.stderr.log"))
+	stderr, err := newBoundedLog(filepath.Join(runRoot, "agent.stderr.log"), maxWebLogBytes)
 	if err != nil {
 		stdout.Close()
 		return nil, err
@@ -387,52 +379,6 @@ func startWebProduct(executable string, arguments []string, directory string, en
 	process := &webProductProcess{cmd: cmd, done: make(chan error, 1), stdout: stdout, stderr: stderr}
 	go func() { process.done <- cmd.Wait() }()
 	return process, nil
-}
-
-func newBoundedWebLog(path string) (*boundedWebLog, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	return &boundedWebLog{file: file}, nil
-}
-
-func (log *boundedWebLog) Write(value []byte) (int, error) {
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	want := len(value)
-	remaining := maxWebLogBytes - log.written
-	if remaining <= 0 {
-		log.truncated = true
-		return want, nil
-	}
-	write := value
-	if int64(len(write)) > remaining {
-		write = write[:remaining]
-		log.truncated = true
-	}
-	written, err := log.file.Write(write)
-	log.written += int64(written)
-	if err != nil {
-		return written, err
-	}
-	if written != len(write) {
-		return written, io.ErrShortWrite
-	}
-	return want, nil
-}
-
-func (log *boundedWebLog) Close() error {
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	if log.truncated {
-		_, _ = log.file.WriteString("\n[domainry-evaluation: log truncated]\n")
-	}
-	if err := log.file.Sync(); err != nil {
-		_ = log.file.Close()
-		return err
-	}
-	return log.file.Close()
 }
 
 func (process *webProductProcess) exited() (bool, error) {

@@ -24,6 +24,15 @@ const verifierEvidenceEnvironment = "DOMAINRY_EVALUATION_TEST_VERIFIER_EVIDENCE"
 
 const credentialLeakEnvironment = "DOMAINRY_EVALUATION_TEST_LEAK_CREDENTIAL"
 
+const processLogFloodEnvironment = "DOMAINRY_EVALUATION_TEST_LOG_FLOOD"
+
+func TestProcessLogFloodHelper(t *testing.T) {
+	if os.Getenv(processLogFloodEnvironment) != "1" {
+		return
+	}
+	_, _ = os.Stdout.Write(bytes.Repeat([]byte("x"), maxProcessLogBytes+1024))
+}
+
 func TestWebEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv(webHelperEnvironment) != "1" {
 		return
@@ -711,7 +720,7 @@ func TestFileSHA256RejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
+func TestArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
 	root := t.TempDir()
 	secret := "sentinel-web-login-secret"
 	path := filepath.Join(root, "product.log")
@@ -724,7 +733,7 @@ func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	log, err := newBoundedWebLog(path)
+	log, err := newBoundedLog(path, maxWebLogBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,6 +753,27 @@ func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
 	}
 	if err = verifyEvaluationArtifactsNoSecrets(root, []string{secret}); err != nil {
 		t.Fatalf("clean bounded artifact rejected: %v", err)
+	}
+}
+
+func TestRunProcessBoundsLogsWhileChildIsWriting(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	stdoutPath, stderrPath := filepath.Join(root, "stdout.log"), filepath.Join(root, "stderr.log")
+	t.Setenv(processLogFloodEnvironment, "1")
+	result := runProcess(t.Context(), executable, []string{"-test.run=TestProcessLogFloodHelper"}, root, os.Environ(), 10*time.Second, stdoutPath, stderrPath)
+	if result.Err == nil || !strings.Contains(result.Err.Error(), "exceeded 4 MiB") || len(result.Stdout) != maxProcessLogBytes {
+		t.Fatalf("unbounded process output was accepted: stdout=%d result=%+v", len(result.Stdout), result)
+	}
+	info, err := os.Stat(stdoutPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() <= maxProcessLogBytes || info.Size() > maxProcessLogBytes+128 {
+		t.Fatalf("bounded process log size=%d", info.Size())
 	}
 }
 

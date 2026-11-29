@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -517,8 +516,8 @@ func mergeVerifierEvidence(observation *CaseObservation, verification verifierRe
 func runProcess(ctx context.Context, executable string, arguments []string, directory string, environment []string, timeout time.Duration, stdoutPath, stderrPath string) processResult {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	stdout, stdoutErr := os.OpenFile(stdoutPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	stderr, stderrErr := os.OpenFile(stderrPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	stdout, stdoutErr := newBoundedLog(stdoutPath, maxProcessLogBytes)
+	stderr, stderrErr := newBoundedLog(stderrPath, maxProcessLogBytes)
 	if stdoutErr != nil || stderrErr != nil {
 		if stdout != nil {
 			stdout.Close()
@@ -550,18 +549,14 @@ func runProcess(ctx context.Context, executable string, arguments []string, dire
 			waitErr = runCtx.Err()
 		}
 	}
-	_ = stdout.Sync()
-	_ = stderr.Sync()
-	_, _ = stdout.Seek(0, io.SeekStart)
-	_, _ = stderr.Seek(0, io.SeekStart)
-	stdoutBytes, stdoutReadErr := io.ReadAll(io.LimitReader(stdout, 4*1024*1024+1))
-	stderrBytes, stderrReadErr := io.ReadAll(io.LimitReader(stderr, 4*1024*1024+1))
-	stdout.Close()
-	stderr.Close()
-	if len(stdoutBytes) > 4*1024*1024 || len(stderrBytes) > 4*1024*1024 {
+	stdoutBytes, stdoutReadErr := stdout.Bytes()
+	stderrBytes, stderrReadErr := stderr.Bytes()
+	stdoutTruncated, stderrTruncated := stdout.Truncated(), stderr.Truncated()
+	stdoutCloseErr, stderrCloseErr := stdout.Close(), stderr.Close()
+	if stdoutTruncated || stderrTruncated {
 		waitErr = fmt.Errorf("evaluation process output exceeded 4 MiB")
 	}
-	if stdoutReadErr != nil || stderrReadErr != nil {
+	if stdoutReadErr != nil || stderrReadErr != nil || stdoutCloseErr != nil || stderrCloseErr != nil {
 		waitErr = fmt.Errorf("read evaluation process output")
 	}
 	exitCode := 0

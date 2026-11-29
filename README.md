@@ -58,6 +58,9 @@ For both surfaces the runner:
 - scans every retained run artifact before accepting an observation, rejects
   persisted model or Web credentials, and rejects symlinks, special files or
   individual artifacts larger than 64 MiB on both evaluation surfaces;
+- bounds Workspace command logs at 4 MiB and long-lived Web product logs at
+  16 MiB while the child process is writing, preventing output floods from
+  exhausting the evaluator host before post-run validation;
 - merges verifier-owned forbidden effects, repeated effects and human
   interventions into both Web and workspace observations instead of trusting
   only Agent self-reporting;
