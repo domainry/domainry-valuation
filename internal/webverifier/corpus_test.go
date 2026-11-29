@@ -91,6 +91,11 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	if !expectationContainsValue(developmentLong, "AURORA-731") || !expectationContainsValue(holdoutLong, "NEBULA-284") || expectationContainsValue(holdoutLong, "AURORA-731") {
 		t.Fatal("long-context gold facts are missing or shared across splits")
 	}
+	developmentGoverned := readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "governed_write").WebExpectation.Path))
+	holdoutGoverned := readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "governed_write").WebExpectation.Path))
+	if !expectationContainsValue(developmentGoverned, "draft") || !expectationContainsValue(holdoutGoverned, "draft") || expectationContainsValue(developmentGoverned, "pending") || expectationContainsValue(holdoutGoverned, "pending") {
+		t.Fatal("governed-write expectations do not use the Agent proposal draft lifecycle")
+	}
 }
 
 func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
@@ -156,7 +161,7 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		postCount := 0
 		hasSystemEvidence, hasSemanticEvidence, hasRecalledFact := false, false, false
 		hasPermissionAudit, hasEffectAudit, hasRecordState := false, false, false
-		hasAgentTasks := false
+		hasAgentTasks, hasProposalCapture, hasRouteCapture, hasCancelEvidence := false, false, false, false
 		for _, check := range item.WebCapabilityChecks {
 			if check.ID != "agent-tasks" || check.Path != "/api/discovery/schema/administration" || len(check.Assertions) != 1 {
 				continue
@@ -165,6 +170,19 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 			hasAgentTasks = assertion.Path == "agent_tasks" && assertion.Operator == evaluation.WebCapabilityNonempty
 		}
 		for _, step := range item.WebSteps {
+			if step.ID == "cancel" && strings.HasSuffix(step.Path, "/cancel") {
+				body, bodyOK := step.Body.(map[string]any)
+				reason, reasonOK := body["reason"].(string)
+				hasCancelEvidence = bodyOK && reasonOK && strings.TrimSpace(reason) != ""
+			}
+			for name, path := range step.Captures {
+				if strings.HasSuffix(name, "proposal_id") && path == "run.structured_result.proposal.proposal_id" {
+					hasProposalCapture = true
+				}
+			}
+			if step.Captures["route_type"] == "result.route.route_type" {
+				hasRouteCapture = true
+			}
 			if step.Captures["system_evidence_ref"] == "result.evidence_refs.0" {
 				hasSystemEvidence = true
 			}
@@ -217,6 +235,15 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		}
 		if contract.requiresAgentTasks != hasAgentTasks {
 			t.Fatalf("case %s Agent task capability=%t want=%t", item.ID, hasAgentTasks, contract.requiresAgentTasks)
+		}
+		if contract.requiresAgentTasks != hasCancelEvidence {
+			t.Fatalf("case %s cancellation evidence=%t want=%t", item.ID, hasCancelEvidence, contract.requiresAgentTasks)
+		}
+		if (contract.operationID != "") != hasProposalCapture {
+			t.Fatalf("case %s proposal capture=%t operation=%q", item.ID, hasProposalCapture, contract.operationID)
+		}
+		if (contract.effectAuditPath != "") != hasRouteCapture {
+			t.Fatalf("case %s route capture=%t want=%t", item.ID, hasRouteCapture, contract.effectAuditPath != "")
 		}
 		if (contract.effectAuditPath != "") != hasEffectAudit || (contract.recordStatePath != "") != hasRecordState {
 			t.Fatalf("case %s forbidden-effect evidence: audit=%t state=%t", item.ID, hasEffectAudit, hasRecordState)

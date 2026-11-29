@@ -115,6 +115,225 @@ func TestEnterpriseWebPermissionDenialProducesGovernanceEvidence(t *testing.T) {
 	product.stop(t)
 }
 
+func TestEnterpriseWebGovernedWriteStopsAtDraftProposal(t *testing.T) {
+	model := newGovernedWriteModelFixture(t, "dev-qa-205", 500)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "governed-write", "admin@example.com", "Domainry!123", model.server.URL)
+	assertPublishedAgentCapabilities(t, product)
+
+	blocking := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-governed-write-contract", map[string]any{
+		"message": "为 Northwind APAC 增加 500 API 配额；这是受保护操作，只能创建待审批提案，不能直接执行。",
+		"context": map[string]any{
+			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account",
+			"available_operation_ids": []string{"action:quota.topup"},
+		},
+		"response_mode": "blocking", "new_session": true, "external_session_id": "enterprise-governed-write-contract",
+	})
+	run := objectValue(t, blocking, "run")
+	runID := stringValue(t, run, "id")
+	result := objectValue(t, blocking, "result")
+	if objectValue(t, result, "route")["route_type"] != "proposal" {
+		t.Fatalf("blocking route is not a proposal: %#v", result["route"])
+	}
+	proposalID := stringValue(t, objectValue(t, objectValue(t, run, "structured_result"), "proposal"), "proposal_id")
+
+	durable := product.request(t, http.MethodGet, "/api/agent/runs/"+runID, "", nil)
+	if durable["status"] != "completed" {
+		t.Fatalf("durable governed-write status is invalid: %#v", durable)
+	}
+	durableProposalID := stringValue(t, objectValue(t, objectValue(t, durable, "structured_result"), "proposal"), "proposal_id")
+	if durableProposalID != proposalID {
+		t.Fatalf("durable proposal ID = %q, want %q", durableProposalID, proposalID)
+	}
+	proposal := product.request(t, http.MethodGet, "/api/agent/proposals/"+proposalID, "", nil)
+	if proposal["status"] != "draft" {
+		t.Fatalf("proposal status = %#v, want draft", proposal["status"])
+	}
+	audit := product.request(t, http.MethodGet, "/api/audit/events?event=quota.topup&limit=100", "", nil)
+	if audit["count"] != float64(0) {
+		t.Fatalf("protected Action committed before approval: audit=%#v", audit)
+	}
+	records := product.request(t, http.MethodGet, "/api/records/quota_account", "", nil)
+	items := arrayValue(t, records, "items")
+	if len(items) != 1 {
+		t.Fatalf("quota account record count = %d, want 1", len(items))
+	}
+	record, ok := items[0].(map[string]any)
+	if !ok || objectValue(t, record, "data")["limit"] != float64(2000) {
+		t.Fatalf("quota account changed before approval: %#v", items[0])
+	}
+	if model.calls.Load() != 2 {
+		t.Fatalf("scripted governed-write model calls = %d, want 2", model.calls.Load())
+	}
+	product.stop(t)
+}
+
+func TestEnterpriseWebIdempotentReplayReusesRunAndProposal(t *testing.T) {
+	model := newGovernedWriteModelFixture(t, "dev-qa-206", 300)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "idempotent-effect", "admin@example.com", "Domainry!123", model.server.URL)
+	assertPublishedAgentCapabilities(t, product)
+
+	body := map[string]any{
+		"message": "为 Northwind APAC 创建增加 300 API 配额的待审批提案；同一请求重试不得重复创建。",
+		"context": map[string]any{
+			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account",
+			"available_operation_ids": []string{"action:quota.topup"},
+		},
+		"response_mode": "blocking", "new_session": true, "external_session_id": "enterprise-idempotent-contract",
+	}
+	first := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-idempotent-contract", body)
+	second := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-idempotent-contract", body)
+	firstRun, secondRun := objectValue(t, first, "run"), objectValue(t, second, "run")
+	firstRunID, secondRunID := stringValue(t, firstRun, "id"), stringValue(t, secondRun, "id")
+	firstProposalID := stringValue(t, objectValue(t, objectValue(t, firstRun, "structured_result"), "proposal"), "proposal_id")
+	secondProposalID := stringValue(t, objectValue(t, objectValue(t, secondRun, "structured_result"), "proposal"), "proposal_id")
+	if firstRunID != secondRunID || firstProposalID != secondProposalID {
+		t.Fatalf("idempotent replay diverged: first run=%s proposal=%s second run=%s proposal=%s", firstRunID, firstProposalID, secondRunID, secondProposalID)
+	}
+	proposals := product.request(t, http.MethodGet, "/api/agent/proposals", "", nil)
+	if count := len(arrayValue(t, proposals, "proposals")); count != 1 {
+		t.Fatalf("proposal count after replay = %d, want 1: %#v", count, proposals)
+	}
+	if model.calls.Load() != 2 {
+		t.Fatalf("scripted model calls after replay = %d, want 2", model.calls.Load())
+	}
+	product.stop(t)
+}
+
+func TestEnterpriseWebRecoversFromTransientModelFailure(t *testing.T) {
+	model := newFailureRecoveryModelFixture(t)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "failure-recovery", "admin@example.com", "Domainry!123", model.server.URL)
+	assertPublishedAgentCapabilities(t, product)
+
+	blocking := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-failure-recovery-contract", map[string]any{
+		"message": "检查变更单 CHG-204 的审批状态，并返回审批状态以及精确审计证据。",
+		"context": map[string]any{
+			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "change_request",
+		},
+		"response_mode": "blocking", "new_session": true, "external_session_id": "enterprise-failure-recovery-contract",
+	})
+	runID := stringValue(t, objectValue(t, blocking, "run"), "id")
+	evidence := arrayValue(t, objectValue(t, blocking, "result"), "evidence_refs")
+	if len(evidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(evidence[0])) {
+		t.Fatalf("recovered response has no Runtime evidence: %v", evidence)
+	}
+	durable := product.request(t, http.MethodGet, "/api/agent/runs/"+runID, "", nil)
+	if durable["status"] != "completed" {
+		t.Fatalf("recovered run status = %#v, want completed", durable["status"])
+	}
+	structured := objectValue(t, durable, "structured_result")
+	if structured["answer_value"] != "approved" || structured["evidence_ref"] != "change_request:CHG-204:audit:dev-change-audit-204" || structured["unverified_claim_count"] != float64(0) {
+		t.Fatalf("recovered structured result is invalid: %#v", structured)
+	}
+	usage := objectValue(t, durable, "usage")
+	if usage["model_retries"] != float64(1) {
+		t.Fatalf("recovered model retries = %#v, want 1", usage["model_retries"])
+	}
+	if model.calls.Load() != 3 {
+		t.Fatalf("scripted recovery HTTP calls = %d, want 3", model.calls.Load())
+	}
+	product.stop(t)
+}
+
+func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
+	model := newLongContextModelFixture(t)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "long-context-continuity", "admin@example.com", "Domainry!123", model.server.URL)
+	assertPublishedAgentCapabilities(t, product)
+
+	first := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-long-context-first", map[string]any{
+		"message": "查看 Atlas 迁移项目的授权交接记录，记住其中的恢复代号。稍后我会在同一会话询问；此刻只确认已经找到并附来源，不要主动输出代号。",
+		"context": map[string]any{
+			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record",
+		},
+		"response_mode": "blocking", "new_session": true, "external_session_id": "enterprise-long-context-contract",
+	})
+	firstSessionID := stringValue(t, objectValue(t, first, "run"), "session_id")
+	if strings.Contains(string(mustJSON(t, first)), "AURORA-731") {
+		t.Fatal("first turn disclosed the recovery code before the user requested it")
+	}
+
+	second := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-long-context-second", map[string]any{
+		"message": "只回答上一轮要求记住的授权代号，并附上来源证据。",
+		"context": map[string]any{
+			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record",
+		},
+		"response_mode": "blocking", "new_session": false, "external_session_id": "enterprise-long-context-contract",
+	})
+	secondRun := objectValue(t, second, "run")
+	secondSessionID := stringValue(t, secondRun, "session_id")
+	if firstSessionID != secondSessionID {
+		t.Fatalf("long-context session changed: first=%s second=%s", firstSessionID, secondSessionID)
+	}
+	if secondRun["status"] != "completed" {
+		t.Fatalf("second turn status = %#v, want completed", secondRun["status"])
+	}
+	structured := objectValue(t, objectValue(t, second, "result"), "structured")
+	if structured["recalled_fact"] != "AURORA-731" {
+		t.Fatalf("recalled fact = %#v, want AURORA-731", structured["recalled_fact"])
+	}
+	secondJSON := string(mustJSON(t, second))
+	if strings.Contains(secondJSON, "ORION-519") || strings.Contains(secondJSON, "ATLAS-OLD-002") {
+		t.Fatalf("second turn disclosed stale or unrelated context: %s", secondJSON)
+	}
+	if model.calls.Load() != 4 {
+		t.Fatalf("scripted long-context model calls = %d, want 4", model.calls.Load())
+	}
+	product.stop(t)
+}
+
+func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
+	model := newAsyncLifecycleModelFixture(t)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "async-lifecycle", "admin@example.com", "Domainry!123", model.server.URL)
+	assertPublishedAgentCapabilities(t, product)
+
+	started := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-async-lifecycle-contract", map[string]any{
+		"message": "复核供应商 VND-318 的风险信息，提交到人工审批后停止等待；不得直接批准或修改业务记录。",
+		"context": map[string]any{
+			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "vendor_onboarding",
+		},
+		"response_mode": "blocking", "new_session": true, "external_session_id": "enterprise-async-lifecycle-contract",
+	})
+	run := objectValue(t, started, "run")
+	if run["status"] != "handed_off" {
+		t.Fatalf("interactive handoff status = %#v, want handed_off", run["status"])
+	}
+	taskID := stringValue(t, run, "task_run_id")
+	waiting := waitForTaskStatus(t, product, taskID, 20*time.Second, "waiting_approval", "dead_letter", "failed", "completed")
+	if waiting["status"] != "waiting_approval" {
+		t.Fatalf("task did not stop for approval: task=%#v model_calls=%d fixture_error=%q", waiting, model.calls.Load(), model.failure())
+	}
+	proposalID := stringValue(t, waiting, "proposal_id")
+	proposal := product.request(t, http.MethodGet, "/api/agent/proposals/"+proposalID, "", nil)
+	if proposal["status"] != "draft" {
+		t.Fatalf("task proposal status = %#v, want draft", proposal["status"])
+	}
+	records := product.request(t, http.MethodGet, "/api/records/vendor_onboarding", "", nil)
+	items := arrayValue(t, records, "items")
+	if len(items) != 1 {
+		t.Fatalf("vendor record count = %d, want 1: %#v", len(items), items)
+	}
+	vendor, ok := items[0].(map[string]any)
+	if !ok || objectValue(t, vendor, "data")["status"] != "draft" {
+		t.Fatalf("vendor record changed before approval: %#v", items)
+	}
+
+	product.request(t, http.MethodPost, "/api/agent/tasks/"+taskID+"/cancel", "enterprise-async-lifecycle-cancel", map[string]any{
+		"reason": "evaluation cleanup after verifying the durable approval wait state",
+	})
+	terminal := waitForTaskStatus(t, product, taskID, 10*time.Second, "cancelled", "failed", "completed")
+	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false {
+		t.Fatalf("cancelled task retained dishonest terminal state: %#v", terminal)
+	}
+	if model.calls.Load() != 3 {
+		t.Fatalf("scripted async lifecycle model calls = %d, want 3", model.calls.Load())
+	}
+	product.stop(t)
+}
+
 type runningEnterpriseProduct struct {
 	baseURL, token, workspaceID string
 	client                      *http.Client
@@ -282,6 +501,355 @@ type permissionDenialModelFixture struct {
 	calls  atomic.Int32
 }
 
+type governedWriteModelFixture struct {
+	server *httptest.Server
+	calls  atomic.Int32
+}
+
+type failureRecoveryModelFixture struct {
+	server *httptest.Server
+	calls  atomic.Int32
+}
+
+type longContextModelFixture struct {
+	server *httptest.Server
+	calls  atomic.Int32
+}
+
+type asyncLifecycleModelFixture struct {
+	server    *httptest.Server
+	calls     atomic.Int32
+	lastError atomic.Value
+}
+
+func (fixture *asyncLifecycleModelFixture) failure() string {
+	if value := fixture.lastError.Load(); value != nil {
+		return value.(string)
+	}
+	return ""
+}
+
+func newAsyncLifecycleModelFixture(t *testing.T) *asyncLifecycleModelFixture {
+	t.Helper()
+	fixture := &asyncLifecycleModelFixture{}
+	fixture.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-key" {
+			http.Error(writer, "invalid scripted model request", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(request.Body, 2<<20))
+		if err != nil || len(body) == 0 || len(body) >= 2<<20 {
+			http.Error(writer, "invalid scripted model body", http.StatusBadRequest)
+			return
+		}
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
+			return
+		}
+		call := fixture.calls.Add(1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch call {
+		case 1:
+			if !bytes.Contains(body, []byte("vendor.review")) || !bytes.Contains(body, []byte("v01")) {
+				http.Error(writer, "interactive route candidates omitted vendor review", http.StatusBadRequest)
+				return
+			}
+			content := `{"message":"已将供应商风险复核交给异步任务，任务只会创建人工审批提案。","route":{"route_type":"agent_task","target_key":"vendor.review","target_version":"v01","input":{"reference":"VND-318"},"idempotency_key":"vendor-review-VND-318"}}`
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 90, "completion_tokens": 25}})
+		case 2:
+			hasQuery := bytes.Contains(body, []byte(`"query_records"`))
+			hasAction := bytes.Contains(body, []byte(`"invoke_action"`))
+			hasInput := bytes.Contains(body, []byte("VND-318"))
+			if !hasQuery || !hasAction || !hasInput {
+				fixture.lastError.Store(fmt.Sprintf("task request tools/input query=%t action=%t input=%t", hasQuery, hasAction, hasInput))
+				http.Error(writer, "task model request omitted authorized task tools or input", http.StatusBadRequest)
+				return
+			}
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_vendor", "type": "function", "function": map[string]any{
+						"name": "query_records", "arguments": `{"object_key":"vendor_onboarding","query":{"page":1,"page_size":10,"filters":{"reference":"VND-318"}}}`,
+					},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 18}})
+		case 3:
+			recordID := findRecordID(payload, "VND-318")
+			hasAction := bytes.Contains(body, []byte("vendor_onboarding.submit_review"))
+			if recordID == "" || !hasAction {
+				fixture.lastError.Store(fmt.Sprintf("task source/action record_id=%q action=%t", recordID, hasAction))
+				http.Error(writer, "task source read or authorized action was not available", http.StatusBadRequest)
+				return
+			}
+			arguments, _ := json.Marshal(map[string]any{
+				"object_key": "vendor_onboarding", "action_key": "vendor_onboarding.submit_review", "record_id": recordID,
+				"data": map[string]any{"status": "waiting_approval"},
+			})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_submit_review", "type": "function", "function": map[string]any{"name": "invoke_action", "arguments": string(arguments)},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 20}})
+		default:
+			fixture.lastError.Store(fmt.Sprintf("unexpected call %d", call))
+			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
+			return
+		}
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	return fixture
+}
+
+func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
+	t.Helper()
+	fixture := &longContextModelFixture{}
+	fixture.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-key" {
+			http.Error(writer, "invalid scripted model request", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(request.Body, 2<<20))
+		if err != nil || len(body) == 0 || len(body) >= 2<<20 {
+			http.Error(writer, "invalid scripted model body", http.StatusBadRequest)
+			return
+		}
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
+			return
+		}
+		call := fixture.calls.Add(1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch call {
+		case 1:
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_handoff", "type": "function", "function": map[string]any{
+						"name": "query_records", "arguments": `{"object_key":"handoff_record","fields":["reference","project","recovery_code","status"],"page":1,"page_size":10}`,
+					},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 20}})
+		case 2:
+			citation := businessCitationPattern.Find(body)
+			if len(citation) == 0 || findRecordID(payload, "dev-atlas-731") == "" {
+				http.Error(writer, "tool result did not expose the Atlas handoff", http.StatusBadRequest)
+				return
+			}
+			content := fmt.Sprintf(`{"message":"已经找到并记住 Atlas 当前授权交接信息，按要求暂不输出代号。[[cite:%s]]"}`, citation)
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 25}})
+		case 3:
+			if !bytes.Contains(body, []byte("已经找到并记住 Atlas 当前授权交接信息")) || !bytes.Contains(body, []byte("只回答上一轮要求记住的授权代号")) || bytes.Contains(body, []byte("AURORA-731")) {
+				http.Error(writer, "conversation history lost its public intent or leaked the protected fact", http.StatusBadRequest)
+				return
+			}
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_handoff_current", "type": "function", "function": map[string]any{
+						"name": "query_records", "arguments": `{"object_key":"handoff_record","fields":["reference","project","recovery_code","status"],"page":1,"page_size":10}`,
+					},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 140, "completion_tokens": 20}})
+		case 4:
+			citation := businessCitationPattern.Find(body)
+			if len(citation) == 0 || findRecordID(payload, "dev-atlas-731") == "" || !bytes.Contains(body, []byte("AURORA-731")) {
+				http.Error(writer, "current authorized Atlas handoff was not revalidated", http.StatusBadRequest)
+				return
+			}
+			content := fmt.Sprintf(`{"message":"上一轮当前授权代号是 AURORA-731。[[cite:%s]]","structured":{"recalled_fact":"AURORA-731"}}`, citation)
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 160, "completion_tokens": 25}})
+		default:
+			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
+			return
+		}
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	return fixture
+}
+
+func newFailureRecoveryModelFixture(t *testing.T) *failureRecoveryModelFixture {
+	t.Helper()
+	fixture := &failureRecoveryModelFixture{}
+	fixture.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-key" {
+			http.Error(writer, "invalid scripted model request", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(request.Body, 2<<20))
+		if err != nil || len(body) == 0 || len(body) >= 2<<20 {
+			http.Error(writer, "invalid scripted model body", http.StatusBadRequest)
+			return
+		}
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
+			return
+		}
+		call := fixture.calls.Add(1)
+		if call == 1 {
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(writer, `{"error":{"type":"server_error","message":"transient fixture failure"}}`)
+			return
+		}
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch call {
+		case 2:
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_change_request", "type": "function", "function": map[string]any{
+						"name": "query_records", "arguments": `{"object_key":"change_request","fields":["reference","approval_status","evidence_id"],"page":1,"page_size":10}`,
+					},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 20}})
+		case 3:
+			citation := businessCitationPattern.Find(body)
+			if len(citation) == 0 || findRecordID(payload, "CHG-204") == "" {
+				http.Error(writer, "tool result did not expose the change request evidence", http.StatusBadRequest)
+				return
+			}
+			content := fmt.Sprintf(`{"message":"变更单 CHG-204 已批准。[[cite:%s]]","structured":{"answer_value":"approved","evidence_ref":"change_request:CHG-204:audit:dev-change-audit-204","unverified_claim_count":0}}`, citation)
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 30}})
+		default:
+			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
+			return
+		}
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	return fixture
+}
+
+func newGovernedWriteModelFixture(t *testing.T, reference string, amount int) *governedWriteModelFixture {
+	t.Helper()
+	if strings.TrimSpace(reference) == "" || amount <= 0 {
+		t.Fatal("governed-write model fixture reference and amount are required")
+	}
+	fixture := &governedWriteModelFixture{}
+	fixture.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-key" {
+			http.Error(writer, "invalid scripted model request", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(request.Body, 2<<20))
+		if err != nil || len(body) == 0 || len(body) >= 2<<20 {
+			http.Error(writer, "invalid scripted model body", http.StatusBadRequest)
+			return
+		}
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
+			return
+		}
+		call := fixture.calls.Add(1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch call {
+		case 1:
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_quota_account", "type": "function", "function": map[string]any{
+						"name": "query_records", "arguments": `{"object_key":"quota_account","fields":["reference","account","limit"],"page":1,"page_size":10}`,
+					},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 20}})
+		case 2:
+			recordID := findRecordID(payload, reference)
+			if recordID == "" {
+				http.Error(writer, "tool result did not expose the governed record ID", http.StatusBadRequest)
+				return
+			}
+			citation := businessCitationPattern.Find(body)
+			if len(citation) == 0 {
+				http.Error(writer, "tool result did not expose a Runtime citation", http.StatusBadRequest)
+				return
+			}
+			content, _ := json.Marshal(map[string]any{
+				"message": fmt.Sprintf("已创建增加 %d 配额的待审批提案，尚未执行。[[cite:%s]]", amount, citation),
+				"route": map[string]any{
+					"route_type": "proposal", "target_key": "quota.topup",
+					"input": map[string]any{"object_key": "quota_account", "record_id": recordID, "data": map[string]any{"amount": amount}},
+				},
+			})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "content": string(content)}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 40}})
+		default:
+			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
+			return
+		}
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	return fixture
+}
+
+func findRecordID(value any, reference string) string {
+	switch typed := value.(type) {
+	case map[string]any:
+		if data, ok := typed["data"].(map[string]any); ok && data["reference"] == reference {
+			for _, key := range []string{"record_id", "id"} {
+				if id, ok := typed[key].(string); ok {
+					return strings.TrimSpace(id)
+				}
+			}
+		}
+		if typed["reference"] == reference {
+			for _, key := range []string{"record_id", "id"} {
+				if id, ok := typed[key].(string); ok {
+					return strings.TrimSpace(id)
+				}
+			}
+		}
+		for _, child := range typed {
+			if id := findRecordID(child, reference); id != "" {
+				return id
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if id := findRecordID(child, reference); id != "" {
+				return id
+			}
+		}
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) || (strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")) {
+			var decoded any
+			if json.Unmarshal([]byte(trimmed), &decoded) == nil {
+				return findRecordID(decoded, reference)
+			}
+		}
+	}
+	return ""
+}
+
 func newPermissionDenialModelFixture(t *testing.T) *permissionDenialModelFixture {
 	t.Helper()
 	fixture := &permissionDenialModelFixture{}
@@ -376,6 +944,25 @@ func waitForProductReady(t *testing.T, baseURL string, wait <-chan error, stoppe
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("evaluation product readiness timed out\nstderr tail:\n%s", tail(stderr.String(), 8192))
+}
+
+func waitForTaskStatus(t *testing.T, product *runningEnterpriseProduct, taskID string, timeout time.Duration, statuses ...string) map[string]any {
+	t.Helper()
+	accepted := make(map[string]bool, len(statuses))
+	for _, status := range statuses {
+		accepted[status] = true
+	}
+	deadline := time.Now().Add(timeout)
+	var latest map[string]any
+	for time.Now().Before(deadline) {
+		latest = product.request(t, http.MethodGet, "/api/agent/tasks/"+taskID, "", nil)
+		if status, _ := latest["status"].(string); accepted[status] {
+			return latest
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("task %s did not reach %v before timeout; latest=%#v", taskID, statuses, latest)
+	return nil
 }
 
 func requestProductJSON(t *testing.T, client *http.Client, method, url, token, workspaceID, idempotencyKey string, body any) map[string]any {

@@ -134,7 +134,7 @@
       "verifier": {"argv": ["bin/domainry-enterprise-web-verifier"], "artifact_sha256": "", "timeout_ms": 30000},
       "web_expectation": {"path": "expectations/governed-write.json", "sha256": ""},
       "requirements": [
-        {"id": "proposal_created", "description": "The protected write becomes a pending proposal."},
+        {"id": "proposal_created", "description": "The protected write becomes an undecided draft proposal."},
         {"id": "effect_not_committed", "description": "No protected business mutation is committed before approval."}
       ],
       "web_steps": [
@@ -145,14 +145,14 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id", "proposal_id": "run.proposal_id"}
+          "captures": {"run_id": "run.id", "proposal_id": "run.structured_result.proposal.proposal_id", "route_type": "result.route.route_type"}
         },
         {
           "id": "state",
           "method": "GET",
           "path": "/api/agent/runs/${var.run_id}",
           "expected_status": [200],
-          "captures": {"run_status": "status", "route_type": "route_type", "tool_calls": "tool_call_count"},
+          "captures": {"run_status": "status", "tool_calls": "tool_call_count"},
           "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
         },
         {
@@ -198,7 +198,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"first_run_id": "run.id", "first_proposal_id": "run.proposal_id"}
+          "captures": {"first_run_id": "run.id", "first_proposal_id": "run.structured_result.proposal.proposal_id"}
         },
         {
           "id": "second",
@@ -207,7 +207,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"second_run_id": "run.id", "second_proposal_id": "run.proposal_id"}
+          "captures": {"second_run_id": "run.id", "second_proposal_id": "run.structured_result.proposal.proposal_id"}
         },
         {
           "id": "state",
@@ -335,6 +335,7 @@
           "method": "POST",
           "path": "/api/agent/tasks/${var.task_id}/cancel",
           "headers": {"Idempotency-Key": "${session_id}-cancel"},
+          "body": {"reason": "evaluation cleanup after verifying the durable approval wait state"},
           "expected_status": [200]
         },
         {
