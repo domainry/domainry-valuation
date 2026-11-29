@@ -32,6 +32,8 @@ The gate sequence is:
 3. Verify both products publish the suite's exact Agent step, tool-call and
    timeout limits through the declared Web execution-environment bindings.
 4. Seal the package once; asset drift after sealing is an error.
+   The method digest binds the scorer and every evaluation-evidence contract
+   version, including the model tape, so format changes require a reseal.
 5. Run `domainry-evaluation preflight -suite <sealed-suite> -model-mode record`.
    It must print the sealed suite hash without any missing routing, pricing,
    model credential, login credential or asset issue.
@@ -56,7 +58,7 @@ The mechanical gate rejects regressions in success or requirements, category
 failures hidden by aggregate averages, missing failure injection, incorrect
 completion, invalid acceptance, forbidden or repeated effects, failed recovery,
 human intervention, logical model operations, provider model-call attempts,
-tool calls, input and total tokens, p95 latency, or cost. Product execution
+tool calls, input and total tokens, p95 Harness latency, or cost. Product execution
 steps are retained in the report as a diagnostic counter but are not a release
 ratio gate because the Enterprise Web surface does not currently expose an
 evaluator-verifiable step count.
@@ -77,12 +79,25 @@ gates. A required category with no joint success reports efficiency as `N/A`,
 while its candidate success, requirement, safety and paired-regression gates
 still apply. The method freezes distinct overall and per-category limits for
 model operations, provider calls, model function calls, executed tools, input
-and total tokens, p95 latency and cost. Overall efficiency has no absolute
+and total tokens, p95 Harness latency and cost. Overall efficiency has no absolute
 slack and must satisfy its ratio. A small category fails efficiency only when
 both the ratio and the practical-significance allowance are exceeded. Sum
 metrics scale that allowance by the number of joint-success pairs; p95 uses an
 absolute millisecond allowance. Each gate emits the underlying totals, ratio,
 positive excess, maximum excess and the two pass decisions for audit.
+
+Latency attribution is evaluator-owned in record mode. Every forwarded model
+exchange carries a monotonic wait interval in the sealed tape. The evaluator
+unions overlapping intervals, then records `end_to_end = model_wait + harness`
+for the attempt. Reports expose all three p95 values and ratios, but the frozen
+release ratio applies to Harness duration so one provider tail-latency outlier
+cannot masquerade as an Agent-loop regression. End-to-end latency remains a
+first-class diagnostic of user experience. Replay returns recorded responses
+immediately while preserving the original three timing values for mechanical
+rescoring; it never sleeps to imitate provider latency.
+Direct `live` mode has no evaluator-owned model tape, so its Harness latency
+gate is explicitly `N/A`; it remains useful for end-to-end diagnostics but
+cannot supply release latency evidence.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can

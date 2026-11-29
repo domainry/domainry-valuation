@@ -43,20 +43,26 @@ func methodSHA256(suite Suite, tapeVersion int) (string, error) {
 		}
 	}
 	projection := struct {
-		ScorerVersion       string
-		ModelTapeVersion    int
-		ExecutionSchedule   string
-		Surface             string
-		Repetitions         int
-		Candidate, Baseline string
-		Model               ModelSpec
-		Budget              Budget
-		Pricing             Pricing
-		Agents              []agentMethod
-		Web                 *WebSpec
-		Gates               Gates
+		ScorerVersion              string
+		SuiteContractVersion       int
+		ObservationContractVersion int
+		ReportContractVersion      int
+		RunEvidenceContractVersion int
+		ModelTapeVersion           int
+		ExecutionSchedule          string
+		Surface                    string
+		Repetitions                int
+		Candidate, Baseline        string
+		Model                      ModelSpec
+		Budget                     Budget
+		Pricing                    Pricing
+		Agents                     []agentMethod
+		Web                        *WebSpec
+		Gates                      Gates
 	}{
-		ScorerVersion: suite.ScorerVersion, ModelTapeVersion: tapeVersion, ExecutionSchedule: suite.ExecutionSchedule, Surface: suite.Surface,
+		ScorerVersion: suite.ScorerVersion, SuiteContractVersion: SuiteContractVersion, ObservationContractVersion: ObservationContractVersion,
+		ReportContractVersion: ReportContractVersion, RunEvidenceContractVersion: RunEvidenceContractVersion, ModelTapeVersion: tapeVersion,
+		ExecutionSchedule: suite.ExecutionSchedule, Surface: suite.Surface,
 		Repetitions: suite.Repetitions, Candidate: suite.Candidate, Baseline: suite.Baseline,
 		Model: suite.Model, Budget: suite.Budget, Pricing: suite.Pricing, Agents: agents, Web: suite.Web, Gates: suite.Gates,
 	}

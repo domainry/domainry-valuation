@@ -22,7 +22,7 @@ var (
 )
 
 func ValidateSuite(suite Suite) error {
-	if suite.Schema != SuiteSchema || suite.Version != ContractVersion || !identifier.MatchString(suite.ID) {
+	if suite.Schema != SuiteSchema || suite.Version != SuiteContractVersion || !identifier.MatchString(suite.ID) {
 		return fmt.Errorf("evaluation suite identity is invalid")
 	}
 	if suite.Split != SplitDevelopment && suite.Split != SplitHoldout {
@@ -488,7 +488,7 @@ func validEfficiencyLimits(limits EfficiencyLimits) bool {
 		limits.MaxModelOperationRatio, limits.MaxModelCallRatio,
 		limits.MaxModelToolCallRatio, limits.MaxToolCallRatio,
 		limits.MaxInputTokenRatio, limits.MaxTotalTokenRatio,
-		limits.MaxP95DurationRatio, limits.MaxCostRatio,
+		limits.MaxP95HarnessDurationRatio, limits.MaxCostRatio,
 	}
 	for _, value := range ratios {
 		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
@@ -499,7 +499,7 @@ func validEfficiencyLimits(limits EfficiencyLimits) bool {
 		limits.MaxModelOperationDeltaPerPair, limits.MaxModelCallDeltaPerPair,
 		limits.MaxModelToolCallDeltaPerPair, limits.MaxToolCallDeltaPerPair,
 		limits.MaxInputTokenDeltaPerPair, limits.MaxTotalTokenDeltaPerPair,
-		limits.MaxP95DurationDeltaMillis, limits.MaxCostDeltaMicrosPerPair,
+		limits.MaxP95HarnessDurationDeltaMillis, limits.MaxCostDeltaMicrosPerPair,
 	}
 	for _, value := range deltas {
 		if value < 0 {

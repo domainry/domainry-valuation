@@ -179,6 +179,16 @@ is still a frozen route declaration rather than provider attestation; the tape
 proves the exact requested model and reasoning level, not an undisclosed
 provider-side alias implementation.
 
+Each forwarded exchange also records its evaluator-owned model-wait start offset
+and duration. The scorer unions overlapping intervals before subtracting model
+wait from end-to-end duration, which keeps concurrent model requests from being
+counted twice. Every recorded or replayed observation therefore seals three consistent values:
+end-to-end duration, model-wait duration and provider-excluded Harness duration.
+The p95 release gate compares Harness duration; the other two remain visible in
+the report so provider instability and user-visible latency are not hidden.
+Replay preserves those recorded timing values but responds immediately instead
+of sleeping for the historical provider delay.
+
 An injected failure is counted as recovered only when a later exchange for the
 same logical model operation returns a 2xx provider status. A second failed
 retry or a successful unrelated operation is not recovery; final task success

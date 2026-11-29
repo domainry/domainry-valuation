@@ -159,7 +159,7 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (observation
 		}
 		finishRunTrace(runSpan, resultErr)
 	}()
-	observations = ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite}
+	observations = ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite}
 	observations.SuiteSHA256, _ = SuiteSHA256(suite)
 	var ordinal int64
 	for caseIndex, item := range suite.Cases {
@@ -351,6 +351,9 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	agentResult, parsed := executeAgent(ctx, suite, item, agent, repetition, workspace, promptPath, runRoot, options, modelBaseURL, agentCredential)
 	parsed.ModelMode = options.ModelMode
 	parsed.Repetition = repetition
+	actualDurationMillis := agentResult.Duration.Milliseconds()
+	parsed.DurationMillis = actualDurationMillis
+	parsed.LatencyAttribution = LatencyEndToEndOnly
 	if tape != nil {
 		tape.Close()
 		if options.ModelMode == ModelModeReplay {
@@ -358,10 +361,15 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 				return CaseObservation{}, err
 			}
 		}
-		parsed.ModelTapeSHA256, parsed.ModelExchanges, err = tape.Write(filepath.Join(runRoot, "model.tape.json"))
+		var timing modelTapeTiming
+		parsed.ModelTapeSHA256, parsed.ModelExchanges, timing, err = tape.Write(filepath.Join(runRoot, "model.tape.json"), actualDurationMillis)
 		if err != nil {
 			return CaseObservation{}, err
 		}
+		parsed.DurationMillis = timing.EndToEndDurationMillis
+		parsed.ModelWaitMillis = timing.ModelWaitMillis
+		parsed.HarnessDurationMillis = timing.HarnessDurationMillis
+		parsed.LatencyAttribution = LatencyModelTape
 		observedUsage, usageErr := tape.ObservedUsage()
 		if usageErr != nil {
 			return CaseObservation{}, usageErr
@@ -384,7 +392,6 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		return CaseObservation{}, verifyErr
 	}
 	parsed.CaseID, parsed.Category, parsed.AgentID = item.ID, item.Category, agent.ID
-	parsed.DurationMillis = agentResult.Duration.Milliseconds()
 	mergeVerifierEvidence(&parsed, verification)
 	if tape != nil {
 		parsed.FailureInjections = tape.FailureResults(item.FailureInjections)

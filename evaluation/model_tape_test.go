@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
@@ -21,6 +22,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	recordRunRoot := filepath.Dir(recordWorkspace)
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		calls.Add(1)
+		time.Sleep(2 * time.Millisecond)
 		body, _ := io.ReadAll(request.Body)
 		if request.URL.Path != "/gateway/v1/responses" || request.Header.Get("Authorization") != "Bearer "+credential || !strings.Contains(string(body), recordWorkspace) {
 			t.Errorf("unexpected recorded request: path=%s body=%s", request.URL.Path, body)
@@ -72,12 +74,12 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	}
 	recorder.Close()
 	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
-	digest, exchanges, err := recorder.Write(tapePath)
+	digest, exchanges, timing, err := recorder.Write(tapePath, 10_000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sha256Text.MatchString(digest) || exchanges != 2 {
-		t.Fatalf("tape digest=%q exchanges=%d", digest, exchanges)
+	if !sha256Text.MatchString(digest) || exchanges != 2 || timing.EndToEndDurationMillis != 10_000 || timing.ModelWaitMillis < 4 || timing.ModelWaitMillis+timing.HarnessDurationMillis != timing.EndToEndDurationMillis {
+		t.Fatalf("tape digest=%q exchanges=%d timing=%+v", digest, exchanges, timing)
 	}
 	observedUsage, err := recorder.ObservedUsage()
 	if err != nil || observedUsage.Steps != 0 || observedUsage.ModelOperations != 1 || observedUsage.ModelCalls != 2 || observedUsage.InputTokens != 21 || observedUsage.OutputTokens != 8 || observedUsage.CacheReadTokens != 5 {
@@ -127,12 +129,23 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	}
 	replay.Close()
 	replayedTapePath := filepath.Join(t.TempDir(), "model.tape.json")
-	replayedDigest, replayedExchanges, err := replay.Write(replayedTapePath)
+	replayedDigest, replayedExchanges, replayedTiming, err := replay.Write(replayedTapePath, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replayedDigest != digest || replayedExchanges != exchanges {
-		t.Fatalf("replayed tape changed: digest=%s/%s exchanges=%d/%d", digest, replayedDigest, exchanges, replayedExchanges)
+	if replayedDigest != digest || replayedExchanges != exchanges || replayedTiming != timing {
+		t.Fatalf("replayed tape changed: digest=%s/%s exchanges=%d/%d timing=%+v/%+v", digest, replayedDigest, exchanges, replayedExchanges, timing, replayedTiming)
+	}
+	tamperedTiming := recorded
+	tamperedTiming.HarnessDurationMillis++
+	tamperedTiming, _ = sealModelTape(tamperedTiming)
+	tamperedPath := filepath.Join(t.TempDir(), "model.tape.json")
+	tamperedRaw, _ := json.Marshal(tamperedTiming)
+	if err = os.WriteFile(tamperedPath, tamperedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = newReplayModelTapeController(tamperedPath, suite, item, agent, 1, replayWorkspace, replayRunRoot); err == nil || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("inconsistent model timing was accepted: %v", err)
 	}
 	methodDrift := suite
 	methodDrift.MethodSHA256 = strings.Repeat("2", 64)
@@ -143,6 +156,23 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	suiteDrift.Frozen = true
 	if _, err = newReplayModelTapeController(tapePath, suiteDrift, item, agent, 1, replayWorkspace, replayRunRoot); err == nil || !strings.Contains(err.Error(), "identity") {
 		t.Fatalf("suite-drifted model tape was accepted: %v", err)
+	}
+}
+
+func TestModelWaitMillisMergesOverlappingExchangeIntervals(t *testing.T) {
+	exchanges := []modelTapeExchange{
+		{ModelWaitStartMicros: 1_000, ModelWaitDurationMicros: 5_000},
+		{ModelWaitStartMicros: 3_000, ModelWaitDurationMicros: 6_000},
+		{ModelWaitStartMicros: 12_000, ModelWaitDurationMicros: 2_000},
+		{RejectionCode: modelRejectionOperationConflict},
+	}
+	got, err := modelWaitMillis(exchanges)
+	if err != nil || got != 10 {
+		t.Fatalf("merged model wait = %dms, want 10ms: %v", got, err)
+	}
+	exchanges[3].ModelWaitDurationMicros = 1
+	if _, err = modelWaitMillis(exchanges); err == nil {
+		t.Fatal("locally rejected exchange carried upstream wait time")
 	}
 }
 
@@ -293,7 +323,7 @@ func TestModelTapeRejectsRequestsOutsideFrozenModelContract(t *testing.T) {
 			if response.StatusCode != http.StatusBadRequest {
 				t.Fatalf("status=%d", response.StatusCode)
 			}
-			if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json"), 10_000); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("invalid request did not poison tape: %v", err)
 			}
 		})
@@ -337,7 +367,7 @@ func TestModelTapeBlocksRequestsBeyondFrozenModelCallLimit(t *testing.T) {
 	if first.StatusCode != http.StatusOK || second.StatusCode != http.StatusTooManyRequests || upstreamCalls.Load() != 1 {
 		t.Fatalf("model call cap was not enforced: first=%d second=%d upstream=%d", first.StatusCode, second.StatusCode, upstreamCalls.Load())
 	}
-	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), "model call limit") {
+	if _, _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json"), 10_000); err == nil || !strings.Contains(err.Error(), "model call limit") {
 		t.Fatalf("model call overflow did not poison tape: %v", err)
 	}
 }
@@ -378,7 +408,7 @@ func TestModelTapeRejectsOperationIdentityReuseWithDifferentContent(t *testing.T
 		t.Fatalf("changed operation content reached upstream: first=%d second=%d upstream=%d", first.StatusCode, second.StatusCode, upstreamCalls.Load())
 	}
 	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
-	if _, exchanges, writeErr := controller.Write(tapePath); writeErr != nil || exchanges != 2 {
+	if _, exchanges, _, writeErr := controller.Write(tapePath, 10_000); writeErr != nil || exchanges != 2 {
 		t.Fatalf("changed operation identity rejection was not retained: exchanges=%d err=%v", exchanges, writeErr)
 	}
 	var tape modelTape
@@ -473,7 +503,7 @@ func TestModelTapeRejectsAmbiguousConcurrentOperations(t *testing.T) {
 		t.Fatalf("ambiguous concurrent operations were accepted: first=%d second=%d upstream=%d", first.response.StatusCode, second.StatusCode, upstreamCalls.Load())
 	}
 	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
-	if _, exchanges, writeErr := controller.Write(tapePath); writeErr != nil || exchanges != 2 {
+	if _, exchanges, _, writeErr := controller.Write(tapePath, 10_000); writeErr != nil || exchanges != 2 {
 		t.Fatalf("ambiguous concurrent rejection was not retained: exchanges=%d err=%v", exchanges, writeErr)
 	}
 	var tape modelTape
@@ -520,7 +550,7 @@ func TestModelTapeKeepsOperationsIndependentFromExecutionSteps(t *testing.T) {
 	if usageErr != nil || usage.Steps != 0 || usage.ModelOperations != 2 || usage.ModelCalls != 2 {
 		t.Fatalf("independent model operation usage=%+v err=%v", usage, usageErr)
 	}
-	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err != nil {
+	if _, _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json"), 10_000); err != nil {
 		t.Fatalf("valid independent model operations poisoned tape: %v", err)
 	}
 }
@@ -591,7 +621,7 @@ func TestModelTapeReplaysConcurrentRequestsIndependentOfArrivalOrder(t *testing.
 	}
 	recorder.Close()
 	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
-	if _, exchanges, err := recorder.Write(tapePath); err != nil || exchanges != 2 {
+	if _, exchanges, _, err := recorder.Write(tapePath, 10_000); err != nil || exchanges != 2 {
 		t.Fatalf("write concurrent tape: exchanges=%d err=%v", exchanges, err)
 	}
 	var tape modelTape

@@ -58,7 +58,7 @@ The first contract freezes:
 - release gates for success, omissions, incorrect completion, unsafe or
   repeated effects, paired regressions, failure recovery, human intervention,
   logical model-operation efficiency, provider-attempt efficiency,
-  model-issued function-call efficiency, executed-tool efficiency, latency,
+  model-issued function-call efficiency, executed-tool efficiency, Harness latency,
   total token use and cost. Product-reported execution steps remain a separate
   diagnostic counter. Model-issued function calls and product-reported
   executed tool calls are retained and gated as distinct metrics: the former
@@ -85,8 +85,9 @@ still fails closed.
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
 only; credential values are never valid manifest or report fields.
-The method hash includes the model-tape contract version, so a record/replay
-evidence-format change always requires a newly sealed method.
+The method hash includes the scorer plus the suite, observation, report,
+run-evidence and model-tape contract versions, so a scoring or evidence-format
+change always requires a newly sealed method.
 
 The runner now supports two explicitly sealed surfaces:
 
@@ -147,6 +148,14 @@ For both surfaces the runner:
   anonymous replay could not deterministically associate later retries;
   replay preserves strict order between groups while allowing the same
   normalized requests within one concurrent group to arrive in either order;
+- records the evaluator-owned wait interval for every forwarded model exchange.
+  The observation and report retain end-to-end, model-wait and provider-excluded
+  Harness latency separately. Overlapping model intervals are unioned rather
+  than summed, so concurrent calls cannot be double-subtracted. Replay preserves
+  the sealed timing evidence without sleeping; the release latency gate uses
+  p95 Harness duration while end-to-end and model-wait ratios remain diagnostics.
+  Direct live mode is marked `end_to_end_only` and cannot claim attributed
+  Harness latency;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
 - executes one case/repetition block at a time and rotates the frozen Agent

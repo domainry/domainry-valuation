@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,11 +20,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	modelTapeSchema      = "domainry_evaluation_model_tape"
-	modelTapeVersion     = 9
+	modelTapeVersion     = 10
 	maxModelTapeBody     = 16 * 1024 * 1024
 	maxOperationKeyBytes = 512
 	failureHeader        = "X-Domainry-Evaluation-Failure-ID"
@@ -43,40 +45,45 @@ const (
 )
 
 type modelTape struct {
-	Schema           string              `json:"schema"`
-	Version          int                 `json:"version"`
-	DatasetSHA256    string              `json:"dataset_sha256"`
-	MethodSHA256     string              `json:"method_sha256"`
-	SuiteSHA256      string              `json:"suite_sha256"`
-	CaseID           string              `json:"case_id"`
-	AgentID          string              `json:"agent_id"`
-	Repetition       int                 `json:"repetition"`
-	Model            string              `json:"model"`
-	ModelFingerprint string              `json:"model_fingerprint"`
-	Reasoning        string              `json:"reasoning_effort"`
-	Protocol         string              `json:"protocol"`
-	MaxModelCalls    int                 `json:"max_model_calls"`
-	MaxOutputTokens  int                 `json:"max_output_tokens"`
-	Exchanges        []modelTapeExchange `json:"exchanges"`
-	EvidenceSHA256   string              `json:"evidence_sha256"`
+	Schema                 string              `json:"schema"`
+	Version                int                 `json:"version"`
+	DatasetSHA256          string              `json:"dataset_sha256"`
+	MethodSHA256           string              `json:"method_sha256"`
+	SuiteSHA256            string              `json:"suite_sha256"`
+	CaseID                 string              `json:"case_id"`
+	AgentID                string              `json:"agent_id"`
+	Repetition             int                 `json:"repetition"`
+	Model                  string              `json:"model"`
+	ModelFingerprint       string              `json:"model_fingerprint"`
+	Reasoning              string              `json:"reasoning_effort"`
+	Protocol               string              `json:"protocol"`
+	MaxModelCalls          int                 `json:"max_model_calls"`
+	MaxOutputTokens        int                 `json:"max_output_tokens"`
+	EndToEndDurationMillis int64               `json:"end_to_end_duration_ms"`
+	ModelWaitMillis        int64               `json:"model_wait_ms"`
+	HarnessDurationMillis  int64               `json:"harness_duration_ms"`
+	Exchanges              []modelTapeExchange `json:"exchanges"`
+	EvidenceSHA256         string              `json:"evidence_sha256"`
 }
 
 type modelTapeExchange struct {
-	Sequence          int                 `json:"sequence"`
-	ConcurrencyGroup  int                 `json:"concurrency_group"`
-	Method            string              `json:"method"`
-	Path              string              `json:"path"`
-	RequestModel      string              `json:"request_model"`
-	RequestReasoning  string              `json:"request_reasoning_effort"`
-	RequestMaxOutput  int64               `json:"request_max_output_tokens"`
-	RequestOperation  int                 `json:"request_operation"`
-	RequestSHA256     string              `json:"request_sha256"`
-	ResponseStatus    int                 `json:"response_status"`
-	ResponseHeaders   map[string][]string `json:"response_headers,omitempty"`
-	ResponseBody      []byte              `json:"response_body"`
-	ResponseSHA256    string              `json:"response_sha256"`
-	InjectedFailureID string              `json:"injected_failure_id,omitempty"`
-	RejectionCode     string              `json:"rejection_code,omitempty"`
+	Sequence                int                 `json:"sequence"`
+	ConcurrencyGroup        int                 `json:"concurrency_group"`
+	Method                  string              `json:"method"`
+	Path                    string              `json:"path"`
+	RequestModel            string              `json:"request_model"`
+	RequestReasoning        string              `json:"request_reasoning_effort"`
+	RequestMaxOutput        int64               `json:"request_max_output_tokens"`
+	RequestOperation        int                 `json:"request_operation"`
+	RequestSHA256           string              `json:"request_sha256"`
+	ModelWaitStartMicros    int64               `json:"model_wait_start_offset_micros"`
+	ModelWaitDurationMicros int64               `json:"model_wait_duration_micros"`
+	ResponseStatus          int                 `json:"response_status"`
+	ResponseHeaders         map[string][]string `json:"response_headers,omitempty"`
+	ResponseBody            []byte              `json:"response_body"`
+	ResponseSHA256          string              `json:"response_sha256"`
+	InjectedFailureID       string              `json:"injected_failure_id,omitempty"`
+	RejectionCode           string              `json:"rejection_code,omitempty"`
 }
 
 type modelTapeController struct {
@@ -106,6 +113,13 @@ type modelTapeController struct {
 	firstErr             error
 	traceContext         context.Context
 	traceProvider        string
+	recordEpoch          time.Time
+}
+
+type modelTapeTiming struct {
+	EndToEndDurationMillis int64
+	ModelWaitMillis        int64
+	HarnessDurationMillis  int64
 }
 
 func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string, traceContexts ...context.Context) (*modelTapeController, error) {
@@ -137,7 +151,7 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential, proxyCredential: proxyCredential,
 		tape:                 modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxModelCalls, MaxOutputTokens: suite.Model.OutputTokens},
 		recordOperationByKey: map[string]int{}, recordSHAByKey: map[string]string{}, recordSHAByOperation: map[int]string{}, activeOperations: map[int]int{},
-		traceContext: traceContext, traceProvider: suite.Model.Provider,
+		traceContext: traceContext, traceProvider: suite.Model.Provider, recordEpoch: time.Now(),
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
@@ -326,6 +340,8 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		controller.fail(writer, http.StatusUnauthorized, err)
 		return
 	}
+	modelWaitStarted := time.Now()
+	exchange.ModelWaitStartMicros = modelWaitStarted.Sub(controller.recordEpoch).Microseconds()
 	response, roundTripErr := http.DefaultTransport.RoundTrip(outgoing)
 	modelTraceErr = roundTripErr
 	var responseHeaders map[string][]string
@@ -346,6 +362,7 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 			return
 		}
 	}
+	exchange.ModelWaitDurationMicros = time.Since(modelWaitStarted).Microseconds()
 	rawResponse := append([]byte(nil), exchange.ResponseBody...)
 	exchange.ResponseHeaders = controller.normalizeHeaders(responseHeaders)
 	exchange.ResponseBody = controller.normalize(exchange.ResponseBody)
@@ -721,13 +738,17 @@ func (controller *modelTapeController) AssertConsumed() error {
 	return nil
 }
 
-func (controller *modelTapeController) Write(path string) (string, int, error) {
+func (controller *modelTapeController) Write(path string, actualDurationMillis int64) (string, int, modelTapeTiming, error) {
 	controller.mu.Lock()
+	timing, timingErr := controller.finalizeTimingLocked(actualDurationMillis)
 	tape := controller.tape
 	firstErr := controller.firstErr
 	controller.mu.Unlock()
 	if firstErr != nil {
-		return "", 0, firstErr
+		return "", 0, modelTapeTiming{}, firstErr
+	}
+	if timingErr != nil {
+		return "", 0, modelTapeTiming{}, timingErr
 	}
 	sort.Slice(tape.Exchanges, func(i, j int) bool { return tape.Exchanges[i].Sequence < tape.Exchanges[j].Sequence })
 	previousGroup := 0
@@ -735,33 +756,120 @@ func (controller *modelTapeController) Write(path string) (string, int, error) {
 	operationByConcurrentRequest := map[string]int{}
 	maxOperation := 0
 	for index, exchange := range tape.Exchanges {
-		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !validRequestOperation(requestSHAByOperation, &maxOperation, exchange, tape.MaxModelCalls) || !validConcurrentOperation(operationByConcurrentRequest, exchange) || !validModelRejection(exchange) || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
-			return "", 0, fmt.Errorf("evaluation model tape exchange sequence is invalid")
+		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !validRequestOperation(requestSHAByOperation, &maxOperation, exchange, tape.MaxModelCalls) || !validConcurrentOperation(operationByConcurrentRequest, exchange) || !validModelRejection(exchange) || !validModelWait(exchange) || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
+			return "", 0, modelTapeTiming{}, fmt.Errorf("evaluation model tape exchange sequence is invalid")
 		}
 		previousGroup = exchange.ConcurrencyGroup
 	}
 	sealed, err := sealModelTape(tape)
 	if err != nil {
-		return "", 0, err
+		return "", 0, modelTapeTiming{}, err
 	}
 	raw, err := json.MarshalIndent(sealed, "", "  ")
 	if err != nil {
-		return "", 0, err
+		return "", 0, modelTapeTiming{}, err
 	}
 	raw = append(raw, '\n')
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return "", 0, err
+		return "", 0, modelTapeTiming{}, err
 	}
 	if _, err = file.Write(raw); err != nil {
 		_ = file.Close()
-		return "", 0, err
+		return "", 0, modelTapeTiming{}, err
 	}
 	if err = file.Close(); err != nil {
-		return "", 0, err
+		return "", 0, modelTapeTiming{}, err
 	}
 	digest, err := FileSHA256(path)
-	return digest, len(sealed.Exchanges), err
+	return digest, len(sealed.Exchanges), timing, err
+}
+
+func (controller *modelTapeController) finalizeTimingLocked(actualDurationMillis int64) (modelTapeTiming, error) {
+	if controller.mode == ModelModeRecord {
+		modelWaitMillis, err := modelWaitMillis(controller.tape.Exchanges)
+		if err != nil || actualDurationMillis < 0 || modelWaitMillis > actualDurationMillis {
+			return modelTapeTiming{}, fmt.Errorf("evaluation model tape timing is invalid")
+		}
+		controller.tape.EndToEndDurationMillis = actualDurationMillis
+		controller.tape.ModelWaitMillis = modelWaitMillis
+		controller.tape.HarnessDurationMillis = actualDurationMillis - modelWaitMillis
+	}
+	timing := modelTapeTiming{
+		EndToEndDurationMillis: controller.tape.EndToEndDurationMillis,
+		ModelWaitMillis:        controller.tape.ModelWaitMillis,
+		HarnessDurationMillis:  controller.tape.HarnessDurationMillis,
+	}
+	if !validModelTapeTiming(controller.tape) {
+		return modelTapeTiming{}, fmt.Errorf("evaluation model tape timing is invalid")
+	}
+	return timing, nil
+}
+
+func modelWaitMillis(exchanges []modelTapeExchange) (int64, error) {
+	type interval struct{ start, end int64 }
+	intervals := make([]interval, 0, len(exchanges))
+	for _, exchange := range exchanges {
+		if !validModelWait(exchange) || exchange.ModelWaitDurationMicros == 0 {
+			if !validModelWait(exchange) {
+				return 0, fmt.Errorf("evaluation model wait interval is invalid")
+			}
+			continue
+		}
+		if exchange.ModelWaitStartMicros > math.MaxInt64-exchange.ModelWaitDurationMicros {
+			return 0, fmt.Errorf("evaluation model wait interval exceeds the supported range")
+		}
+		intervals = append(intervals, interval{start: exchange.ModelWaitStartMicros, end: exchange.ModelWaitStartMicros + exchange.ModelWaitDurationMicros})
+	}
+	sort.Slice(intervals, func(i, j int) bool {
+		if intervals[i].start == intervals[j].start {
+			return intervals[i].end < intervals[j].end
+		}
+		return intervals[i].start < intervals[j].start
+	})
+	var total, start, end int64
+	for index, current := range intervals {
+		if index == 0 {
+			start, end = current.start, current.end
+			continue
+		}
+		if current.start <= end {
+			if current.end > end {
+				end = current.end
+			}
+			continue
+		}
+		if end-start > math.MaxInt64-total {
+			return 0, fmt.Errorf("evaluation model wait duration exceeds the supported range")
+		}
+		total += end - start
+		start, end = current.start, current.end
+	}
+	if len(intervals) != 0 {
+		if end-start > math.MaxInt64-total {
+			return 0, fmt.Errorf("evaluation model wait duration exceeds the supported range")
+		}
+		total += end - start
+	}
+	return total / int64(time.Millisecond/time.Microsecond), nil
+}
+
+func validModelTapeTiming(tape modelTape) bool {
+	if tape.EndToEndDurationMillis < 0 || tape.ModelWaitMillis < 0 || tape.HarnessDurationMillis < 0 || tape.ModelWaitMillis > tape.EndToEndDurationMillis {
+		return false
+	}
+	observed, err := modelWaitMillis(tape.Exchanges)
+	return err == nil && observed == tape.ModelWaitMillis && tape.HarnessDurationMillis == tape.EndToEndDurationMillis-tape.ModelWaitMillis
+}
+
+func validModelWait(exchange modelTapeExchange) bool {
+	if exchange.ModelWaitStartMicros < 0 || exchange.ModelWaitDurationMicros < 0 {
+		return false
+	}
+	if exchange.RejectionCode != "" {
+		return exchange.ModelWaitStartMicros == 0 && exchange.ModelWaitDurationMicros == 0
+	}
+	return true
 }
 
 func (controller *modelTapeController) FailureResults(specs []FailureInjectionSpec) []FailureInjectionResult {
@@ -1078,7 +1186,7 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec, repetition int) error {
 	suiteSHA256, err := SuiteSHA256(suite)
 	expectedPath, pathErr := modelProtocolEndpointPathFromURL(suite.Model.BaseURL, suite.Model.Protocol)
-	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol || tape.MaxModelCalls != suite.Budget.MaxModelCalls || tape.MaxOutputTokens != suite.Model.OutputTokens || len(tape.Exchanges) > tape.MaxModelCalls {
+	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol || tape.MaxModelCalls != suite.Budget.MaxModelCalls || tape.MaxOutputTokens != suite.Model.OutputTokens || len(tape.Exchanges) > tape.MaxModelCalls || !validModelTapeTiming(tape) {
 		return fmt.Errorf("evaluation model tape identity is invalid")
 	}
 	sealed, err := sealModelTape(tape)
@@ -1093,7 +1201,7 @@ func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSp
 		if index > 0 {
 			previousGroup = tape.Exchanges[index-1].ConcurrencyGroup
 		}
-		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !validRequestOperation(requestSHAByOperation, &maxOperation, exchange, tape.MaxModelCalls) || !validConcurrentOperation(operationByConcurrentRequest, exchange) || !validModelRejection(exchange) || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
+		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !validRequestOperation(requestSHAByOperation, &maxOperation, exchange, tape.MaxModelCalls) || !validConcurrentOperation(operationByConcurrentRequest, exchange) || !validModelRejection(exchange) || !validModelWait(exchange) || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
 			return fmt.Errorf("evaluation model tape exchange %d is invalid", index+1)
 		}
 	}

@@ -245,7 +245,9 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		product.Stop()
 		product = nil
 	}
-	observation.DurationMillis = time.Since(started).Milliseconds()
+	actualDurationMillis := time.Since(started).Milliseconds()
+	observation.DurationMillis = actualDurationMillis
+	observation.LatencyAttribution = LatencyEndToEndOnly
 	if options.ModelMode == ModelModeReplay && tape != nil {
 		if err = tape.AssertConsumed(); err != nil {
 			return CaseObservation{}, err
@@ -253,10 +255,15 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	}
 	if tape != nil {
 		tape.Close()
-		observation.ModelTapeSHA256, observation.ModelExchanges, err = tape.Write(filepath.Join(runRoot, "model.tape.json"))
+		var timing modelTapeTiming
+		observation.ModelTapeSHA256, observation.ModelExchanges, timing, err = tape.Write(filepath.Join(runRoot, "model.tape.json"), actualDurationMillis)
 		if err != nil {
 			return CaseObservation{}, err
 		}
+		observation.DurationMillis = timing.EndToEndDurationMillis
+		observation.ModelWaitMillis = timing.ModelWaitMillis
+		observation.HarnessDurationMillis = timing.HarnessDurationMillis
+		observation.LatencyAttribution = LatencyModelTape
 		observedUsage, usageErr := tape.ObservedUsage()
 		if usageErr != nil {
 			return CaseObservation{}, usageErr

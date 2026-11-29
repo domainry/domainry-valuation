@@ -71,6 +71,9 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		if usageErr != nil || !releaseUsageMatches(observedUsage, result.Usage) {
 			return Report{}, fmt.Errorf("release model tape %s/%s usage is invalid", item.ID, agent.ID)
 		}
+		if result.LatencyAttribution != LatencyModelTape || tape.EndToEndDurationMillis != result.DurationMillis || tape.ModelWaitMillis != result.ModelWaitMillis || tape.HarnessDurationMillis != result.HarnessDurationMillis {
+			return Report{}, fmt.Errorf("release model tape %s/%s timing is invalid", item.ID, agent.ID)
+		}
 		expectedFailures := failureResultsFromExchanges(tape.Exchanges, item.FailureInjections)
 		if !equalFailureResults(expectedFailures, result.FailureInjections) {
 			return Report{}, fmt.Errorf("release model tape %s/%s failure evidence drifted", item.ID, agent.ID)

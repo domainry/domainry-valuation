@@ -342,7 +342,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	promptHash, _ := FileSHA256(promptPath)
 	executableHash, _ := FileSHA256(executable)
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 2,
+		Schema: SuiteSchema, Version: SuiteContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 2,
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
@@ -361,8 +361,8 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		// record/replay integration test flaky.
 		Gates: Gates{
 			RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0,
-			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
-			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
+			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 100, MaxCostRatio: 1},
+			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 100, MaxCostRatio: 1},
 			RequireSuccessNonregress: true,
 		},
 	}
@@ -398,7 +398,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		}
 	}
 	for _, result := range observations.Results {
-		if result.ModelMode != ModelModeRecord || !sha256Text.MatchString(result.ModelTapeSHA256) || result.ModelExchanges != 0 {
+		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || !sha256Text.MatchString(result.ModelTapeSHA256) || result.ModelExchanges != 0 || result.ModelWaitMillis != 0 || result.HarnessDurationMillis != result.DurationMillis {
 			t.Fatalf("record observation has invalid tape evidence: %+v", result)
 		}
 	}
@@ -518,7 +518,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	promptHash, _ := FileSHA256(filepath.Join(base, "prompts/web.txt"))
 	expectationHash, _ := FileSHA256(filepath.Join(base, "expectations/web.json"))
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
+		Schema: SuiteSchema, Version: SuiteContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
@@ -580,8 +580,8 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		// record/replay integration test flaky.
 		Gates: Gates{
 			RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0,
-			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
-			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
+			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 100, MaxCostRatio: 1},
+			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 100, MaxCostRatio: 1},
 			RequireSuccessNonregress: true,
 		},
 	}
@@ -610,7 +610,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
 	}
 	for _, result := range recorded.Results {
-		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
+		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed || result.ModelWaitMillis+result.HarnessDurationMillis != result.DurationMillis {
 			t.Fatalf("invalid web observation: %+v", result)
 		}
 	}
@@ -644,6 +644,12 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	replayReport, err := Evaluate(replayed)
 	if err != nil || !replayReport.Passed || len(replayed.Results) != len(recorded.Results) || upstreamCalls.Load() != 2 {
 		t.Fatalf("unexpected web replay: observations=%+v report=%+v upstream=%d err=%v", replayed.Results, replayReport, upstreamCalls.Load(), err)
+	}
+	for index := range replayed.Results {
+		got, want := replayed.Results[index], recorded.Results[index]
+		if got.DurationMillis != want.DurationMillis || got.ModelWaitMillis != want.ModelWaitMillis || got.HarnessDurationMillis != want.HarnessDurationMillis {
+			t.Fatalf("replay changed recorded timing for %s/%s: got=%+v want=%+v", got.CaseID, got.AgentID, got, want)
+		}
 	}
 
 	earlySuite := suite

@@ -7,8 +7,20 @@ import (
 	"strconv"
 )
 
+type latencySamples struct {
+	endToEnd  []int64
+	modelWait []int64
+	harness   []int64
+}
+
+func (samples *latencySamples) append(result CaseObservation) {
+	samples.endToEnd = append(samples.endToEnd, result.DurationMillis)
+	samples.modelWait = append(samples.modelWait, result.ModelWaitMillis)
+	samples.harness = append(samples.harness, result.HarnessDurationMillis)
+}
+
 func Evaluate(observations ObservationSuite) (Report, error) {
-	if observations.Schema != ObservationSchema || observations.Version != ContractVersion {
+	if observations.Schema != ObservationSchema || observations.Version != ObservationContractVersion {
 		return Report{}, fmt.Errorf("evaluation observations contract is invalid")
 	}
 	if err := ValidateSuite(observations.Suite); err != nil {
@@ -29,9 +41,9 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	seen := map[string]bool{}
 	modelMode := ""
 	metrics := map[string]*ArmMetrics{}
-	durations := map[string][]int64{}
+	latencies := map[string]*latencySamples{}
 	categoryMetrics := map[string]map[string]*ArmMetrics{}
-	categoryDurations := map[string]map[string][]int64{}
+	categoryLatencies := map[string]map[string]*latencySamples{}
 	for _, result := range observations.Results {
 		item, exists := caseByID[result.CaseID]
 		key := result.CaseID + "\x00" + result.AgentID + "\x00" + strconv.Itoa(result.Repetition)
@@ -59,10 +71,13 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		if err = accumulate(arm, result, item); err != nil {
 			return Report{}, fmt.Errorf("aggregate evaluation metrics for %s/%s: %w", result.CaseID, result.AgentID, err)
 		}
-		durations[result.AgentID] = append(durations[result.AgentID], result.DurationMillis)
+		if latencies[result.AgentID] == nil {
+			latencies[result.AgentID] = &latencySamples{}
+		}
+		latencies[result.AgentID].append(result)
 		if categoryMetrics[item.Category] == nil {
 			categoryMetrics[item.Category] = map[string]*ArmMetrics{}
-			categoryDurations[item.Category] = map[string][]int64{}
+			categoryLatencies[item.Category] = map[string]*latencySamples{}
 		}
 		categoryArm := categoryMetrics[item.Category][result.AgentID]
 		if categoryArm == nil {
@@ -72,7 +87,10 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		if err = accumulate(categoryArm, result, item); err != nil {
 			return Report{}, fmt.Errorf("aggregate category metrics for %s/%s: %w", result.CaseID, result.AgentID, err)
 		}
-		categoryDurations[item.Category][result.AgentID] = append(categoryDurations[item.Category][result.AgentID], result.DurationMillis)
+		if categoryLatencies[item.Category][result.AgentID] == nil {
+			categoryLatencies[item.Category][result.AgentID] = &latencySamples{}
+		}
+		categoryLatencies[item.Category][result.AgentID].append(result)
 	}
 	expected := len(observations.Suite.Cases) * len(observations.Suite.Agents) * observations.Suite.Repetitions
 	if len(seen) != expected {
@@ -81,7 +99,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	arms := make([]ArmMetrics, 0, len(metrics))
 	for _, agent := range observations.Suite.Agents {
 		arm := metrics[agent.ID]
-		finalizeMetrics(arm, durations[agent.ID])
+		finalizeMetrics(arm, *latencies[agent.ID])
 		arms = append(arms, *arm)
 	}
 	candidate, baseline := *metrics[observations.Suite.Candidate], *metrics[observations.Suite.Baseline]
@@ -105,7 +123,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		categoryArms := make([]ArmMetrics, 0, len(observations.Suite.Agents))
 		for _, agent := range observations.Suite.Agents {
 			arm := categoryMetrics[category][agent.ID]
-			finalizeMetrics(arm, categoryDurations[category][agent.ID])
+			finalizeMetrics(arm, *categoryLatencies[category][agent.ID])
 			categoryArms = append(categoryArms, *arm)
 		}
 		categoryCandidate := *categoryMetrics[category][observations.Suite.Candidate]
@@ -132,7 +150,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		return Report{}, fmt.Errorf("hash evaluation observations: %w", err)
 	}
 	report := Report{
-		Schema: ReportSchema, Version: ContractVersion, SuiteID: observations.Suite.ID, SuiteSHA256: suiteHash,
+		Schema: ReportSchema, Version: ReportContractVersion, SuiteID: observations.Suite.ID, SuiteSHA256: suiteHash,
 		DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, ObservationsSHA256: observationsSHA256,
 		ScorerVersion: observations.Suite.ScorerVersion, ModelMode: modelMode, Passed: passed, Arms: arms, Comparison: comparison, Categories: categories, Gates: gates,
 	}
@@ -144,7 +162,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 // its self-digest: the expected report is rebuilt from the exact sealed
 // observations and compared canonically.
 func ValidateReport(report Report, observations ObservationSuite) error {
-	if report.Schema != ReportSchema || report.Version != ContractVersion {
+	if report.Schema != ReportSchema || report.Version != ReportContractVersion {
 		return fmt.Errorf("evaluation report contract is invalid")
 	}
 	observationsSHA256, err := hashJSON(observations)
@@ -169,8 +187,15 @@ func ValidateReport(report Report, observations ObservationSuite) error {
 
 func validateObservation(suite Suite, item CaseSpec, result CaseObservation) error {
 	validModelMode := result.ModelMode == ModelModeLive || result.ModelMode == ModelModeRecord || result.ModelMode == ModelModeReplay
-	if result.AgentStatus != RunCompleted && result.AgentStatus != RunFailed && result.AgentStatus != RunCancelled || result.DurationMillis < 0 || result.InjectedFailures < 0 || result.RecoveredFailures < 0 || result.RecoveredFailures > result.InjectedFailures || result.HumanInterventions < 0 || !validModelMode || result.ModelExchanges < 0 {
+	if result.AgentStatus != RunCompleted && result.AgentStatus != RunFailed && result.AgentStatus != RunCancelled || result.DurationMillis < 0 || result.ModelWaitMillis < 0 || result.HarnessDurationMillis < 0 || result.InjectedFailures < 0 || result.RecoveredFailures < 0 || result.RecoveredFailures > result.InjectedFailures || result.HumanInterventions < 0 || !validModelMode || result.ModelExchanges < 0 {
 		return fmt.Errorf("evaluation observation %s/%s is invalid", result.CaseID, result.AgentID)
+	}
+	if result.ModelMode == ModelModeLive {
+		if result.LatencyAttribution != LatencyEndToEndOnly || result.ModelWaitMillis != 0 || result.HarnessDurationMillis != 0 {
+			return fmt.Errorf("evaluation observation %s/%s live model wait is not attributable", result.CaseID, result.AgentID)
+		}
+	} else if result.LatencyAttribution != LatencyModelTape || result.ModelWaitMillis > result.DurationMillis || result.HarnessDurationMillis != result.DurationMillis-result.ModelWaitMillis {
+		return fmt.Errorf("evaluation observation %s/%s model tape timing is invalid", result.CaseID, result.AgentID)
 	}
 	if result.ModelMode == ModelModeLive && (result.ModelTapeSHA256 != "" || result.ModelExchanges != 0) || result.ModelMode != ModelModeLive && !sha256Text.MatchString(result.ModelTapeSHA256) {
 		return fmt.Errorf("evaluation observation %s/%s model tape is invalid", result.CaseID, result.AgentID)
@@ -383,7 +408,7 @@ func addArmMetrics(metrics *ArmMetrics, delta ArmMetrics) error {
 	return nil
 }
 
-func finalizeMetrics(metrics *ArmMetrics, durations []int64) {
+func finalizeMetrics(metrics *ArmMetrics, latencies latencySamples) {
 	metrics.SuccessRate = fraction(metrics.Successes, metrics.Cases)
 	metrics.RequirementPassRate = fraction(metrics.PassedRequirements, metrics.Requirements)
 	metrics.FailureInjectionRate = fraction(metrics.InjectedFailures, metrics.ExpectedFailures)
@@ -392,11 +417,18 @@ func finalizeMetrics(metrics *ArmMetrics, durations []int64) {
 	} else {
 		metrics.FailureRecoveryRate = fraction(metrics.RecoveredFailures, metrics.InjectedFailures)
 	}
-	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
-	if len(durations) > 0 {
-		index := int(math.Ceil(float64(len(durations))*0.95)) - 1
-		metrics.P95DurationMillis = durations[max(0, index)]
+	metrics.P95EndToEndDurationMillis = p95Millis(latencies.endToEnd)
+	metrics.P95ModelWaitMillis = p95Millis(latencies.modelWait)
+	metrics.P95HarnessDurationMillis = p95Millis(latencies.harness)
+}
+
+func p95Millis(values []int64) int64 {
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	if len(values) == 0 {
+		return 0
 	}
+	index := int(math.Ceil(float64(len(values))*0.95)) - 1
+	return values[max(0, index)]
 }
 
 func fraction(numerator, denominator int) float64 {
@@ -432,21 +464,25 @@ func efficiencyMetrics(metrics ArmMetrics) EfficiencyMetrics {
 		ToolCalls: metrics.ToolCalls, InputTokens: metrics.InputTokens,
 		OutputTokens: metrics.OutputTokens, CacheReadTokens: metrics.CacheReadTokens,
 		CacheWriteTokens: metrics.CacheWriteTokens, CostMicros: metrics.CostMicros,
-		P95DurationMillis: metrics.P95DurationMillis,
+		P95EndToEndDurationMillis: metrics.P95EndToEndDurationMillis,
+		P95ModelWaitMillis:        metrics.P95ModelWaitMillis,
+		P95HarnessDurationMillis:  metrics.P95HarnessDurationMillis,
 	}
 }
 
 func compareEfficiency(candidate, baseline EfficiencyMetrics) EfficiencyRatios {
 	return EfficiencyRatios{
-		StepRatio:           ratio(int64(candidate.Steps), int64(baseline.Steps)),
-		ModelOperationRatio: ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
-		ModelCallRatio:      ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
-		ModelToolCallRatio:  ratio(int64(candidate.ModelToolCalls), int64(baseline.ModelToolCalls)),
-		ToolCallRatio:       ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
-		InputTokenRatio:     ratio(candidate.InputTokens, baseline.InputTokens),
-		TotalTokenRatio:     ratio(totalTokens(candidate), totalTokens(baseline)),
-		P95DurationRatio:    ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
-		CostRatio:           ratio(candidate.CostMicros, baseline.CostMicros),
+		StepRatio:                ratio(int64(candidate.Steps), int64(baseline.Steps)),
+		ModelOperationRatio:      ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
+		ModelCallRatio:           ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
+		ModelToolCallRatio:       ratio(int64(candidate.ModelToolCalls), int64(baseline.ModelToolCalls)),
+		ToolCallRatio:            ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
+		InputTokenRatio:          ratio(candidate.InputTokens, baseline.InputTokens),
+		TotalTokenRatio:          ratio(totalTokens(candidate), totalTokens(baseline)),
+		P95EndToEndDurationRatio: ratio(candidate.P95EndToEndDurationMillis, baseline.P95EndToEndDurationMillis),
+		P95ModelWaitRatio:        ratio(candidate.P95ModelWaitMillis, baseline.P95ModelWaitMillis),
+		P95HarnessDurationRatio:  ratio(candidate.P95HarnessDurationMillis, baseline.P95HarnessDurationMillis),
+		CostRatio:                ratio(candidate.CostMicros, baseline.CostMicros),
 	}
 }
 
@@ -462,7 +498,7 @@ func comparePaired(suite Suite, caseByID map[string]CaseSpec, results []CaseObse
 	outcomes := PairedOutcomes{}
 	candidateMetrics := ArmMetrics{AgentID: suite.Candidate}
 	baselineMetrics := ArmMetrics{AgentID: suite.Baseline}
-	var candidateDurations, baselineDurations []int64
+	var candidateLatencies, baselineLatencies latencySamples
 	for _, candidate := range results {
 		item := caseByID[candidate.CaseID]
 		if candidate.AgentID != suite.Candidate || category != "" && item.Category != category {
@@ -485,8 +521,8 @@ func comparePaired(suite Suite, caseByID map[string]CaseSpec, results []CaseObse
 			if err := accumulate(&baselineMetrics, baseline, item); err != nil {
 				return PairedOutcomes{}, PairedEfficiency{}, fmt.Errorf("aggregate baseline joint-success efficiency for %s: %w", baseline.CaseID, err)
 			}
-			candidateDurations = append(candidateDurations, candidate.DurationMillis)
-			baselineDurations = append(baselineDurations, baseline.DurationMillis)
+			candidateLatencies.append(candidate)
+			baselineLatencies.append(baseline)
 		case candidateSucceeded:
 			outcomes.CandidateWins++
 		case baselineSucceeded:
@@ -495,8 +531,8 @@ func comparePaired(suite Suite, caseByID map[string]CaseSpec, results []CaseObse
 			outcomes.JointFailures++
 		}
 	}
-	finalizeMetrics(&candidateMetrics, candidateDurations)
-	finalizeMetrics(&baselineMetrics, baselineDurations)
+	finalizeMetrics(&candidateMetrics, candidateLatencies)
+	finalizeMetrics(&baselineMetrics, baselineLatencies)
 	candidateEfficiency := efficiencyMetrics(candidateMetrics)
 	baselineEfficiency := efficiencyMetrics(baselineMetrics)
 	paired := PairedEfficiency{Pairs: outcomes.JointSuccesses, Candidate: candidateEfficiency, Baseline: baselineEfficiency}
@@ -508,6 +544,7 @@ func comparePaired(suite Suite, caseByID map[string]CaseSpec, results []CaseObse
 
 func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, categories []CategoryReport, modelMode string) []GateResult {
 	gates := suite.Gates
+	latencyApplicable := modelMode == ModelModeRecord || modelMode == ModelModeReplay
 	out := []GateResult{
 		gateFloat("success_rate", candidate.SuccessRate >= gates.MinSuccessRate, candidate.SuccessRate, gates.MinSuccessRate),
 		gateFloat("requirement_pass_rate", candidate.RequirementPassRate >= gates.MinRequirementPassRate, candidate.RequirementPassRate, gates.MinRequirementPassRate),
@@ -520,7 +557,7 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		gateInt("human_interventions", candidate.HumanInterventions <= gates.MaxHumanInterventions, candidate.HumanInterventions, gates.MaxHumanInterventions),
 		gateInt("paired_success_regressions", comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
 	}
-	out = append(out, efficiencyGates("joint_success_efficiency/", comparison.JointSuccessEfficiency, gates.JointSuccessEfficiency)...)
+	out = append(out, efficiencyGates("joint_success_efficiency/", comparison.JointSuccessEfficiency, gates.JointSuccessEfficiency, latencyApplicable)...)
 	if gates.RequireSuccessNonregress {
 		out = append(out, gateFloat("success_nonregression", candidate.SuccessRate >= baseline.SuccessRate, candidate.SuccessRate, baseline.SuccessRate))
 	}
@@ -541,7 +578,7 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 			gateFloat(prefix+"requirement_pass_rate", categoryCandidate.RequirementPassRate >= gates.MinRequirementPassRate, categoryCandidate.RequirementPassRate, gates.MinRequirementPassRate),
 			gateInt(prefix+"paired_success_regressions", category.Comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, category.Comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
 		)
-		out = append(out, efficiencyGates(prefix+"joint_success_efficiency/", category.Comparison.JointSuccessEfficiency, gates.CategoryEfficiency)...)
+		out = append(out, efficiencyGates(prefix+"joint_success_efficiency/", category.Comparison.JointSuccessEfficiency, gates.CategoryEfficiency, latencyApplicable)...)
 		if categoryCandidate.ExpectedFailures != 0 {
 			out = append(out,
 				gateFloat(prefix+"failure_injection_coverage", categoryCandidate.InjectedFailures == categoryCandidate.ExpectedFailures, categoryCandidate.FailureInjectionRate, 1),
@@ -558,7 +595,7 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 	return out
 }
 
-func efficiencyGates(prefix string, efficiency PairedEfficiency, limits EfficiencyLimits) []GateResult {
+func efficiencyGates(prefix string, efficiency PairedEfficiency, limits EfficiencyLimits, latencyApplicable bool) []GateResult {
 	applicable := efficiency.Pairs > 0
 	ratios := efficiency.Ratios
 	return []GateResult{
@@ -568,7 +605,7 @@ func efficiencyGates(prefix string, efficiency PairedEfficiency, limits Efficien
 		gateEfficiency(prefix+"tool_call_ratio", int64(efficiency.Candidate.ToolCalls), int64(efficiency.Baseline.ToolCalls), ratios.ToolCallRatio, limits.MaxToolCallRatio, limits.MaxToolCallDeltaPerPair, efficiency.Pairs, true, applicable),
 		gateEfficiency(prefix+"input_token_ratio", efficiency.Candidate.InputTokens, efficiency.Baseline.InputTokens, ratios.InputTokenRatio, limits.MaxInputTokenRatio, limits.MaxInputTokenDeltaPerPair, efficiency.Pairs, true, applicable),
 		gateEfficiency(prefix+"total_token_ratio", totalTokens(efficiency.Candidate), totalTokens(efficiency.Baseline), ratios.TotalTokenRatio, limits.MaxTotalTokenRatio, limits.MaxTotalTokenDeltaPerPair, efficiency.Pairs, true, applicable),
-		gateEfficiency(prefix+"p95_duration_ratio", efficiency.Candidate.P95DurationMillis, efficiency.Baseline.P95DurationMillis, ratios.P95DurationRatio, limits.MaxP95DurationRatio, limits.MaxP95DurationDeltaMillis, efficiency.Pairs, false, applicable),
+		gateEfficiency(prefix+"p95_harness_duration_ratio", efficiency.Candidate.P95HarnessDurationMillis, efficiency.Baseline.P95HarnessDurationMillis, ratios.P95HarnessDurationRatio, limits.MaxP95HarnessDurationRatio, limits.MaxP95HarnessDurationDeltaMillis, efficiency.Pairs, false, applicable && latencyApplicable),
 		gateEfficiency(prefix+"cost_ratio", efficiency.Candidate.CostMicros, efficiency.Baseline.CostMicros, ratios.CostRatio, limits.MaxCostRatio, limits.MaxCostDeltaMicrosPerPair, efficiency.Pairs, true, applicable),
 	}
 }

@@ -21,7 +21,7 @@ type runEvidence struct {
 
 func writeRunEvidence(path, suiteSHA256 string, observation CaseObservation) error {
 	evidence, err := sealRunEvidence(runEvidence{
-		Schema: runEvidenceSchema, Version: ContractVersion, SuiteSHA256: suiteSHA256,
+		Schema: runEvidenceSchema, Version: RunEvidenceContractVersion, SuiteSHA256: suiteSHA256,
 		CaseID: observation.CaseID, AgentID: observation.AgentID, Repetition: observation.Repetition,
 		ObservationSHA256: observation.EvidenceSHA256,
 	})
@@ -45,7 +45,7 @@ func writeRunEvidence(path, suiteSHA256 string, observation CaseObservation) err
 }
 
 func validateRunEvidence(evidence runEvidence, suiteSHA256 string, observation CaseObservation) error {
-	if evidence.Schema != runEvidenceSchema || evidence.Version != ContractVersion || evidence.SuiteSHA256 != suiteSHA256 || evidence.CaseID != observation.CaseID || evidence.AgentID != observation.AgentID || evidence.Repetition != observation.Repetition || evidence.ObservationSHA256 != observation.EvidenceSHA256 {
+	if evidence.Schema != runEvidenceSchema || evidence.Version != RunEvidenceContractVersion || evidence.SuiteSHA256 != suiteSHA256 || evidence.CaseID != observation.CaseID || evidence.AgentID != observation.AgentID || evidence.Repetition != observation.Repetition || evidence.ObservationSHA256 != observation.EvidenceSHA256 {
 		return fmt.Errorf("evaluation run evidence identity is invalid")
 	}
 	sealed, err := sealRunEvidence(evidence)

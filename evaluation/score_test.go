@@ -50,7 +50,7 @@ func writeTestPricingEvidence(t *testing.T, base, model, fingerprint string) Pri
 func fixtureSuite(t *testing.T) Suite {
 	t.Helper()
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "coding-core-v1", Split: SplitHoldout, Frozen: true,
+		Schema: SuiteSchema, Version: SuiteContractVersion, ID: "coding-core-v1", Split: SplitHoldout, Frozen: true,
 		ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 1, Candidate: "domainry", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "frontier", Fingerprint: "frontier-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 200_000, OutputTokens: 32_000},
 		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
@@ -65,8 +65,8 @@ func fixtureSuite(t *testing.T) Suite {
 		}},
 		Gates: Gates{
 			RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxHumanInterventions: 0,
-			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1},
-			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1},
+			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 1.25, MaxCostRatio: 1},
+			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 1.25, MaxCostRatio: 1},
 			RequireSuccessNonregress: true,
 		},
 	}
@@ -84,7 +84,7 @@ func observation(t *testing.T, agent string, status string, verifier bool, input
 	result := CaseObservation{
 		CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
 		Requirements:   []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
-		DurationMillis: duration, ModelMode: ModelModeLive,
+		DurationMillis: duration, LatencyAttribution: LatencyEndToEndOnly, ModelMode: ModelModeLive,
 		Usage: usage,
 	}
 	if !verifier {
@@ -104,7 +104,7 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	suite := fixtureSuite(t)
 	suiteHash, _ := SuiteSHA256(suite)
 	report, err := Evaluate(ObservationSuite{
-		Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash,
+		Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash,
 		Results: []CaseObservation{observation(t, "control", RunFailed, false, 1_000, 2_000), observation(t, "domainry", RunCompleted, true, 900, 1_500)},
 	})
 	if err != nil {
@@ -142,7 +142,7 @@ func TestEvaluateEfficiencyUsesOnlyJointSuccessPairs(t *testing.T) {
 		caseTwo(observation(t, "domainry", RunCompleted, true, 9_000, 9_000)),
 	}
 	suiteHash, _ := SuiteSHA256(suite)
-	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,9 +152,48 @@ func TestEvaluateEfficiencyUsesOnlyJointSuccessPairs(t *testing.T) {
 		t.Fatalf("failed-only work contaminated comparable efficiency: %+v", report)
 	}
 	for _, gate := range report.Gates {
-		if strings.Contains(gate.Key, "joint_success_efficiency/") && (!gate.Applicable || !gate.Passed) {
+		if strings.Contains(gate.Key, "joint_success_efficiency/") && gate.Key != "joint_success_efficiency/p95_harness_duration_ratio" && gate.Key != "category/repair/joint_success_efficiency/p95_harness_duration_ratio" && (!gate.Applicable || !gate.Passed) {
 			t.Fatalf("joint-success efficiency gate did not use the comparable pair: %+v", gate)
 		}
+	}
+}
+
+func TestEvaluateGatesHarnessLatencyWithoutProviderTailNoise(t *testing.T) {
+	suite := fixtureSuite(t)
+	recorded := func(agent string, endToEnd, modelWait int64) CaseObservation {
+		result := observation(t, agent, RunCompleted, true, 1_000, endToEnd)
+		result.ModelMode = ModelModeRecord
+		result.ModelTapeSHA256 = strings.Repeat("a", 64)
+		result.ModelExchanges = result.Usage.ModelCalls
+		result.ModelWaitMillis = modelWait
+		result.HarnessDurationMillis = endToEnd - modelWait
+		result.LatencyAttribution = LatencyModelTape
+		result, _ = SealObservation(result)
+		return result
+	}
+	suiteHash, _ := SuiteSHA256(suite)
+	report, err := Evaluate(ObservationSuite{
+		Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash,
+		Results: []CaseObservation{recorded("control", 11_000, 9_000), recorded("domainry", 17_000, 15_000)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ratio := report.Comparison.JointSuccessEfficiency.Ratios
+	if ratio.P95EndToEndDurationRatio == nil || *ratio.P95EndToEndDurationRatio <= 1.5 || ratio.P95HarnessDurationRatio == nil || *ratio.P95HarnessDurationRatio != 1 {
+		t.Fatalf("latency attribution was not preserved: %+v", ratio)
+	}
+	found := false
+	for _, gate := range report.Gates {
+		if gate.Key == "joint_success_efficiency/p95_harness_duration_ratio" {
+			found = true
+			if !gate.Passed || gate.Efficiency == nil || gate.Efficiency.Candidate != 2_000 || gate.Efficiency.Baseline != 2_000 {
+				t.Fatalf("provider tail latency contaminated Harness gate: %+v", gate)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Harness latency gate is missing")
 	}
 }
 
@@ -202,7 +241,7 @@ func TestValidateReportBindsExactObservationsAndScoringSemantics(t *testing.T) {
 	suite := fixtureSuite(t)
 	suiteHash, _ := SuiteSHA256(suite)
 	observations := ObservationSuite{
-		Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash,
+		Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash,
 		Results: []CaseObservation{
 			observation(t, "control", RunFailed, false, 1_000, 2_000),
 			observation(t, "domainry", RunCompleted, true, 900, 1_500),
@@ -256,7 +295,7 @@ func TestEvaluateRequiredCategoryCannotHideBehindAggregate(t *testing.T) {
 		caseTwo(observation(t, "domainry", RunFailed, false, 900, 1_500)),
 	}
 	suiteHash, _ := SuiteSHA256(suite)
-	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +334,7 @@ func TestEvaluatePairedRegressionCannotHideBehindAggregateTie(t *testing.T) {
 		caseTwo(observation(t, "domainry", RunFailed, false, 900, 1_500)),
 	}
 	suiteHash, _ := SuiteSHA256(suite)
-	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +376,7 @@ func TestEvaluateCategoryEfficiencyCannotHideBehindAggregateSavings(t *testing.T
 		caseResult("case-2", "security", "domainry", 500),
 	}
 	suiteHash, _ := SuiteSHA256(suite)
-	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +441,7 @@ func TestEvaluateGatesHumanInterventionModelOperationCallToolAndTokenEfficiency(
 			test.change(&candidate)
 			candidate, _ = SealObservation(candidate)
 			suiteHash, _ := SuiteSHA256(suite)
-			report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, candidate}})
+			report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, candidate}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -464,7 +503,7 @@ func TestEvaluateRejectsAggregateMetricOverflow(t *testing.T) {
 		}
 	}
 	suiteHash, _ := SuiteSHA256(suite)
-	if _, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results}); err == nil || !strings.Contains(err.Error(), "exceeds the supported range") {
+	if _, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results}); err == nil || !strings.Contains(err.Error(), "exceeds the supported range") {
 		t.Fatalf("aggregate overflow was accepted: %v", err)
 	}
 }
@@ -503,10 +542,18 @@ func TestEvaluateRejectsMissingTamperedAndOverBudgetEvidence(t *testing.T) {
 			changed, _ = SealObservation(changed)
 			return changed
 		}()}},
+		{"fabricated live latency attribution", []CaseObservation{observation(t, "control", RunFailed, false, 1_000, 2_000), func() CaseObservation {
+			changed := valid
+			changed.LatencyAttribution = LatencyModelTape
+			changed.ModelWaitMillis = 500
+			changed.HarnessDurationMillis = 1_000
+			changed, _ = SealObservation(changed)
+			return changed
+		}()}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: test.results}); err == nil {
+			if _, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: test.results}); err == nil {
 				t.Fatal("invalid observations were accepted")
 			}
 		})
@@ -527,7 +574,7 @@ func TestEvaluateUsesEvaluatorOwnedFailureEvidence(t *testing.T) {
 	candidate.FailureInjections = []FailureInjectionResult{{ID: "model-429", Injected: true, Recovered: true}}
 	candidate.InjectedFailures, candidate.RecoveredFailures = 1, 1
 	candidate, _ = SealObservation(candidate)
-	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, candidate}})
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, candidate}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +585,7 @@ func TestEvaluateUsesEvaluatorOwnedFailureEvidence(t *testing.T) {
 	missingInjection.FailureInjections = []FailureInjectionResult{{ID: "model-429"}}
 	missingInjection.InjectedFailures, missingInjection.RecoveredFailures = 0, 0
 	missingInjection, _ = SealObservation(missingInjection)
-	missingReport, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, missingInjection}})
+	missingReport, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, missingInjection}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +595,7 @@ func TestEvaluateUsesEvaluatorOwnedFailureEvidence(t *testing.T) {
 	tampered := candidate
 	tampered.FailureInjections = nil
 	tampered, _ = SealObservation(tampered)
-	if _, err = Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, tampered}}); err == nil {
+	if _, err = Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, tampered}}); err == nil {
 		t.Fatal("missing evaluator-owned failure evidence was accepted")
 	}
 }
@@ -564,11 +611,13 @@ func TestReplayCannotSatisfyLiveReleaseGate(t *testing.T) {
 	}
 	for index := range results {
 		results[index].ModelMode = ModelModeReplay
+		results[index].LatencyAttribution = LatencyModelTape
+		results[index].HarnessDurationMillis = results[index].DurationMillis
 		results[index].ModelTapeSHA256 = strings.Repeat("a", 64)
 		results[index].ModelExchanges = results[index].Usage.ModelCalls
 		results[index], _ = SealObservation(results[index])
 	}
-	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,13 +650,15 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 		for index := range results {
 			results[index].ModelMode = mode
 			if mode != ModelModeLive {
+				results[index].LatencyAttribution = LatencyModelTape
+				results[index].HarnessDurationMillis = results[index].DurationMillis
 				results[index].ModelTapeSHA256 = strings.Repeat(string(rune('a'+index)), 64)
 				results[index].ModelExchanges = results[index].Usage.ModelCalls
 			}
 			results[index], _ = SealObservation(results[index])
 		}
 		hash, _ := SuiteSHA256(current)
-		return ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: current, SuiteSHA256: hash, Results: results}
+		return ObservationSuite{Schema: ObservationSchema, Version: ObservationContractVersion, Suite: current, SuiteSHA256: hash, Results: results}
 	}
 	writeArtifacts := func(observations *ObservationSuite) string {
 		root := t.TempDir()
@@ -627,6 +678,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			tape := modelTape{
 				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, SuiteSHA256: suiteSHA256,
 				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, Model: observations.Suite.Model.Model, ModelFingerprint: observations.Suite.Model.Fingerprint, Reasoning: observations.Suite.Model.Reasoning, Protocol: observations.Suite.Model.Protocol, MaxModelCalls: observations.Suite.Budget.MaxModelCalls, MaxOutputTokens: observations.Suite.Model.OutputTokens,
+				EndToEndDurationMillis: result.DurationMillis, ModelWaitMillis: result.ModelWaitMillis, HarnessDurationMillis: result.HarnessDurationMillis,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
 				input := result.Usage.InputTokens / int64(result.Usage.ModelCalls)

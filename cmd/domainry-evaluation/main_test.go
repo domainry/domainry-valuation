@@ -68,7 +68,7 @@ func TestRunRejectsUnknownCommand(t *testing.T) {
 func TestVerifyReportCommandRecomputesPublishedReport(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	suite := evaluation.Suite{
-		Schema: evaluation.SuiteSchema, Version: evaluation.ContractVersion, ID: "verify-report-v1", Split: evaluation.SplitHoldout, Frozen: true,
+		Schema: evaluation.SuiteSchema, Version: evaluation.SuiteContractVersion, ID: "verify-report-v1", Split: evaluation.SplitHoldout, Frozen: true,
 		ScorerVersion: evaluation.CurrentScorer, ExecutionSchedule: evaluation.ScheduleCounterbalancedRotation, Surface: evaluation.SurfaceWorkspace,
 		Repetitions: 1, Candidate: "candidate", Baseline: "baseline",
 		Model:  evaluation.ModelSpec{Provider: "fixture", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", BaseURL: "https://models.example.test/v1", CredentialEnv: "DOMAINRY_MODEL_KEY", ContextTokens: 1_000, OutputTokens: 100},
@@ -83,8 +83,8 @@ func TestVerifyReportCommandRecomputesPublishedReport(t *testing.T) {
 		}},
 		Gates: evaluation.Gates{
 			RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1,
-			JointSuccessEfficiency:   evaluation.EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1, MaxCostRatio: 1},
-			CategoryEfficiency:       evaluation.EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1, MaxCostRatio: 1},
+			JointSuccessEfficiency:   evaluation.EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 1, MaxCostRatio: 1},
+			CategoryEfficiency:       evaluation.EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95HarnessDurationRatio: 1, MaxCostRatio: 1},
 			RequireSuccessNonregress: true,
 		},
 	}
@@ -96,7 +96,7 @@ func TestVerifyReportCommandRecomputesPublishedReport(t *testing.T) {
 	result := func(agent string) evaluation.CaseObservation {
 		observation, sealErr := evaluation.SealObservation(evaluation.CaseObservation{
 			CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: evaluation.RunCompleted, Accepted: true, VerifierPassed: true,
-			Requirements: []evaluation.RequirementResult{{ID: "verified", Passed: true, Evidence: []string{"fixture"}}}, DurationMillis: 1, ModelMode: evaluation.ModelModeLive,
+			Requirements: []evaluation.RequirementResult{{ID: "verified", Passed: true, Evidence: []string{"fixture"}}}, DurationMillis: 1, LatencyAttribution: evaluation.LatencyEndToEndOnly, ModelMode: evaluation.ModelModeLive,
 		})
 		if sealErr != nil {
 			t.Fatal(sealErr)
@@ -104,7 +104,7 @@ func TestVerifyReportCommandRecomputesPublishedReport(t *testing.T) {
 		return observation
 	}
 	suiteSHA256, _ := evaluation.SuiteSHA256(suite)
-	observations := evaluation.ObservationSuite{Schema: evaluation.ObservationSchema, Version: evaluation.ContractVersion, Suite: suite, SuiteSHA256: suiteSHA256, Results: []evaluation.CaseObservation{result("baseline"), result("candidate")}}
+	observations := evaluation.ObservationSuite{Schema: evaluation.ObservationSchema, Version: evaluation.ObservationContractVersion, Suite: suite, SuiteSHA256: suiteSHA256, Results: []evaluation.CaseObservation{result("baseline"), result("candidate")}}
 	report, err := evaluation.Evaluate(observations)
 	if err != nil {
 		t.Fatal(err)
