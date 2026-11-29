@@ -29,7 +29,10 @@ cp "$source_directory"/*.go "$source_directory/go.mod" "$source_directory/go.sum
 	go mod edit \
 		-require=github.com/domainry/domainry-agent@v0.1.113-0.20261129141459-8617368a7863 \
 		-require=github.com/domainry/domainry-agent-sdk@v0.1.66-0.20261129140758-63463d842c60 \
-		-require=github.com/domainry/domainry-runtime@v0.1.316-0.20261129141638-85384e6e26a5
+		-require=github.com/domainry/domainry-runtime@v0.1.316-0.20261129141638-85384e6e26a5 \
+		-require=github.com/domainry/domainry-identity@v0.2.96 \
+		-require=github.com/domainry/domainry-foundation@v0.2.30 \
+		-require=github.com/domainry/domainry-monitoring-sdk@v0.1.19
 	go mod tidy
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$build_root/domainry-enterprise-previous" .
 )
