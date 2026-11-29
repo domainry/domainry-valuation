@@ -155,6 +155,10 @@ method hash and complete suite hash, so evidence recorded under a different
 Agent binary, budget, model route, gate or suite cannot be replayed or admitted
 to a release report.
 
+An injected failure is counted as recovered only when a later model exchange
+returns a 2xx provider status. A second failed retry is not recovery; final task
+success and effect correctness remain separate verifier-backed gates.
+
 Replay mode serves only the recorded sequence and rejects request drift,
 missing requests or extra requests. Replay is diagnostic evidence and cannot
 satisfy a live-model release gate.

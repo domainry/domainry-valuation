@@ -51,7 +51,8 @@ For both surfaces the runner:
   benchmark prompt is sent;
 - injects declared transient model failures from an evaluator-owned local
   proxy, so the Agent cannot self-report whether a failure happened or whether
-  it recovered;
+  it recovered; recovery requires a later 2xx provider response, not merely a
+  later retry attempt;
 - records sanitized model-response tapes bound to the exact dataset, method and
   complete suite hashes, and replays them only when every normalized request
   matches in sequence;

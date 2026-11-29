@@ -567,7 +567,12 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 		for index, exchange := range exchanges {
 			if exchange.InjectedFailureID == spec.ID {
 				result.Injected = true
-				result.Recovered = index+1 < len(exchanges)
+				for _, later := range exchanges[index+1:] {
+					if later.ResponseStatus >= 200 && later.ResponseStatus < 300 {
+						result.Recovered = true
+						break
+					}
+				}
 				break
 			}
 		}

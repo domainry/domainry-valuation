@@ -8,7 +8,7 @@ const (
 	ObservationSchema = "domainry_evaluation_observations"
 	ReportSchema      = "domainry_evaluation_report"
 	ContractVersion   = 1
-	CurrentScorer     = "domainry-evaluation-scorer-v1"
+	CurrentScorer     = "domainry-evaluation-scorer-v2"
 	SplitDevelopment  = "development"
 	SplitHoldout      = "holdout"
 	SurfaceWorkspace  = "workspace_command_v1"
@@ -276,7 +276,7 @@ type RequirementResult struct {
 type FailureInjectionResult struct {
 	ID        string `json:"id"`
 	Injected  bool   `json:"injected"`
-	Recovered bool   `json:"recovered"`
+	Recovered bool   `json:"recovered"` // A later provider response completed with a 2xx status.
 }
 
 type CaseObservation struct {

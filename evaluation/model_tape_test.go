@@ -165,6 +165,22 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	}
 }
 
+func TestFailureResultsRequireSuccessfulProviderResponse(t *testing.T) {
+	exchanges := []modelTapeExchange{
+		{Sequence: 1, ResponseStatus: http.StatusTooManyRequests, InjectedFailureID: "transient"},
+		{Sequence: 2, ResponseStatus: http.StatusServiceUnavailable},
+	}
+	results := failureResultsFromExchanges(exchanges, []FailureInjectionSpec{{ID: "transient"}})
+	if len(results) != 1 || !results[0].Injected || results[0].Recovered {
+		t.Fatalf("failed provider retry was reported as recovery: %+v", results)
+	}
+	exchanges = append(exchanges, modelTapeExchange{Sequence: 3, ResponseStatus: http.StatusOK})
+	results = failureResultsFromExchanges(exchanges, []FailureInjectionSpec{{ID: "transient"}})
+	if len(results) != 1 || !results[0].Recovered {
+		t.Fatalf("successful provider retry was not reported as recovery: %+v", results)
+	}
+}
+
 func TestModelResponseUsageNormalizesMessagesCacheTokens(t *testing.T) {
 	usage, err := modelResponseUsage([]byte(`{"usage":{"input_tokens":12,"output_tokens":4,"cache_read_input_tokens":30,"cache_creation_input_tokens":8}}`), "messages")
 	if err != nil {

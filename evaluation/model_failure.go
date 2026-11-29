@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,7 +14,8 @@ import (
 
 // modelFailureController injects failures outside the Agent process. The
 // benchmark, rather than the system under test, is therefore the authority for
-// whether a failure happened and whether a later model request recovered it.
+// whether a failure happened and whether a later successful model response
+// recovered the provider path.
 type modelFailureController struct {
 	mu        sync.Mutex
 	server    *httptest.Server
@@ -24,6 +26,8 @@ type modelFailureController struct {
 	byRequest map[int]FailureInjectionSpec
 }
 
+type modelFailureRequestIndexKey struct{}
+
 func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) (*modelFailureController, error) {
 	if len(specs) == 0 {
 		return nil, nil
@@ -33,6 +37,7 @@ func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) 
 		return nil, fmt.Errorf("create model failure controller: invalid upstream")
 	}
 	origin := &url.URL{Scheme: upstream.Scheme, Host: upstream.Host}
+	var controller *modelFailureController
 	reverse := &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			path, rawPath := request.In.URL.Path, request.In.URL.RawPath
@@ -43,8 +48,15 @@ func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) 
 		ErrorHandler: func(writer http.ResponseWriter, _ *http.Request, _ error) {
 			writeInjectedModelError(writer, http.StatusBadGateway, "evaluation_upstream_unavailable")
 		},
+		ModifyResponse: func(response *http.Response) error {
+			requestIndex, _ := response.Request.Context().Value(modelFailureRequestIndexKey{}).(int)
+			if controller != nil && requestIndex > 0 && response.StatusCode >= 200 && response.StatusCode < 300 {
+				controller.markRecovered(requestIndex)
+			}
+			return nil
+		},
 	}
-	controller := &modelFailureController{
+	controller = &modelFailureController{
 		basePath: upstream.EscapedPath(), specs: append([]FailureInjectionSpec(nil), specs...),
 		results: map[string]FailureInjectionResult{}, byRequest: map[int]FailureInjectionSpec{},
 	}
@@ -56,13 +68,6 @@ func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) 
 		controller.mu.Lock()
 		controller.requests++
 		requestIndex := controller.requests
-		for _, spec := range controller.specs {
-			result := controller.results[spec.ID]
-			if result.Injected && !result.Recovered && requestIndex > spec.RequestIndex {
-				result.Recovered = true
-				controller.results[spec.ID] = result
-			}
-		}
 		spec, inject := controller.byRequest[requestIndex]
 		if inject {
 			result := controller.results[spec.ID]
@@ -74,9 +79,22 @@ func newModelFailureController(rawBaseURL string, specs []FailureInjectionSpec) 
 			writeInjectedModelError(writer, spec.StatusCode, spec.ID)
 			return
 		}
+		request = request.WithContext(context.WithValue(request.Context(), modelFailureRequestIndexKey{}, requestIndex))
 		reverse.ServeHTTP(writer, request)
 	}))
 	return controller, nil
+}
+
+func (controller *modelFailureController) markRecovered(requestIndex int) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	for _, spec := range controller.specs {
+		result := controller.results[spec.ID]
+		if result.Injected && !result.Recovered && requestIndex > spec.RequestIndex {
+			result.Recovered = true
+			controller.results[spec.ID] = result
+		}
+	}
 }
 
 func (controller *modelFailureController) BaseURL() string {
