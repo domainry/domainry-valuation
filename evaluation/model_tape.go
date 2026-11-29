@@ -21,7 +21,7 @@ import (
 
 const (
 	modelTapeSchema      = "domainry_evaluation_model_tape"
-	modelTapeVersion     = 6
+	modelTapeVersion     = 7
 	maxModelTapeBody     = 16 * 1024 * 1024
 	maxOperationKeyBytes = 512
 	failureHeader        = "X-Domainry-Evaluation-Failure-ID"
@@ -200,13 +200,14 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 	outgoing.Host = controller.upstream.Host
 	outgoing.Body = io.NopCloser(bytes.NewReader(body))
 	response, roundTripErr := http.DefaultTransport.RoundTrip(outgoing)
+	var responseHeaders map[string][]string
 	if roundTripErr != nil {
 		exchange.ResponseStatus = http.StatusBadGateway
-		exchange.ResponseHeaders = map[string][]string{"Content-Type": {"application/json"}}
+		responseHeaders = map[string][]string{"Content-Type": {"application/json"}}
 		exchange.ResponseBody = []byte(`{"error":{"type":"evaluation_upstream_unavailable"}}`)
 	} else {
 		exchange.ResponseStatus = response.StatusCode
-		exchange.ResponseHeaders = safeResponseHeaders(response.Header)
+		responseHeaders = safeResponseHeaders(response.Header)
 		exchange.InjectedFailureID = response.Header.Get(failureHeader)
 		exchange.ResponseBody, err = readBoundedBody(response.Body)
 		_ = response.Body.Close()
@@ -217,10 +218,11 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		}
 	}
 	rawResponse := append([]byte(nil), exchange.ResponseBody...)
+	exchange.ResponseHeaders = controller.normalizeHeaders(responseHeaders)
 	exchange.ResponseBody = controller.normalize(exchange.ResponseBody)
 	exchange.ResponseSHA256 = digestBytes(exchange.ResponseBody)
 	controller.addExchange(exchange)
-	writeProxyResponse(writer, exchange.ResponseStatus, exchange.ResponseHeaders, rawResponse)
+	writeProxyResponse(writer, exchange.ResponseStatus, responseHeaders, rawResponse)
 }
 
 func (controller *modelTapeController) replay(writer http.ResponseWriter, request *http.Request) {
@@ -270,7 +272,7 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 	controller.consumed[matched] = true
 	controller.next++
 	controller.mu.Unlock()
-	writeProxyResponse(writer, exchange.ResponseStatus, exchange.ResponseHeaders, controller.denormalize(exchange.ResponseBody))
+	writeProxyResponse(writer, exchange.ResponseStatus, controller.denormalizeHeaders(exchange.ResponseHeaders), controller.denormalize(exchange.ResponseBody))
 }
 
 type modelRequestIdentity struct {
@@ -1065,6 +1067,26 @@ func (controller *modelTapeController) normalize(value []byte) []byte {
 
 func (controller *modelTapeController) denormalize(value []byte) []byte {
 	return replaceTapePaths(value, [][2]string{{workspaceMarker, controller.workspace}, {runRootMarker, controller.runRoot}}, false)
+}
+
+func (controller *modelTapeController) normalizeHeaders(headers map[string][]string) map[string][]string {
+	return mapHeaderValues(headers, controller.normalize)
+}
+
+func (controller *modelTapeController) denormalizeHeaders(headers map[string][]string) map[string][]string {
+	return mapHeaderValues(headers, controller.denormalize)
+}
+
+func mapHeaderValues(headers map[string][]string, transform func([]byte) []byte) map[string][]string {
+	out := make(map[string][]string, len(headers))
+	for name, values := range headers {
+		mapped := make([]string, len(values))
+		for index, value := range values {
+			mapped[index] = string(transform([]byte(value)))
+		}
+		out[name] = mapped
+	}
+	return out
 }
 
 func replaceTapePaths(value []byte, replacements [][2]string, normalize bool) []byte {

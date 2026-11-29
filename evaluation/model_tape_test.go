@@ -27,6 +27,8 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Set-Cookie", "private=response-secret")
+		writer.Header().Set("X-Output-Path", recordWorkspace+"/result.txt")
+		writer.Header().Set("X-Echo", credential)
 		if calls.Load() == 1 {
 			writer.Header().Set(failureHeader, "transient-429")
 			writer.WriteHeader(http.StatusTooManyRequests)
@@ -62,8 +64,8 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	second := request(recorder.BaseURL(), recordWorkspace, "record-operation-1")
 	recordedResponse, _ := io.ReadAll(second.Body)
 	_ = second.Body.Close()
-	if !strings.Contains(string(recordedResponse), recordWorkspace) {
-		t.Fatalf("record response path changed: %s", recordedResponse)
+	if !strings.Contains(string(recordedResponse), recordWorkspace) || second.Header.Get("X-Output-Path") != recordWorkspace+"/result.txt" || second.Header.Get("X-Echo") != credential {
+		t.Fatalf("record response changed: headers=%v body=%s", second.Header, recordedResponse)
 	}
 	recorder.Close()
 	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
@@ -110,8 +112,8 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	replayedSecond := request(replay.BaseURL(), replayWorkspace, "replay-operation-1")
 	replayedBody, _ := io.ReadAll(replayedSecond.Body)
 	_ = replayedSecond.Body.Close()
-	if !strings.Contains(string(replayedBody), replayWorkspace) || strings.Contains(string(replayedBody), recordWorkspace) {
-		t.Fatalf("replayed response path was not remapped: %s", replayedBody)
+	if !strings.Contains(string(replayedBody), replayWorkspace) || strings.Contains(string(replayedBody), recordWorkspace) || replayedSecond.Header.Get("X-Output-Path") != replayWorkspace+"/result.txt" || strings.Contains(replayedSecond.Header.Get("X-Echo"), credential) {
+		t.Fatalf("replayed response was not safely remapped: headers=%v body=%s", replayedSecond.Header, replayedBody)
 	}
 	if err = replay.AssertConsumed(); err != nil {
 		t.Fatal(err)
