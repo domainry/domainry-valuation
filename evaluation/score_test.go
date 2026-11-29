@@ -158,6 +158,47 @@ func TestReplayCannotSatisfyLiveReleaseGate(t *testing.T) {
 	}
 }
 
+func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
+	suite := fixtureSuite(t)
+	suite.Gates.RequireLiveModel = true
+	suite, _ = SealSuite(suite)
+	makeObservations := func(mode string, current Suite) ObservationSuite {
+		results := []CaseObservation{
+			observation(t, "control", RunFailed, false, 1_000, 2_000),
+			observation(t, "domainry", RunCompleted, true, 900, 1_500),
+		}
+		for index := range results {
+			results[index].ModelMode = mode
+			if mode != ModelModeLive {
+				results[index].ModelTapeSHA256 = strings.Repeat(string(rune('a'+index)), 64)
+			}
+			results[index], _ = SealObservation(results[index])
+		}
+		hash, _ := SuiteSHA256(current)
+		return ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: current, SuiteSHA256: hash, Results: results}
+	}
+	recorded := makeObservations(ModelModeRecord, suite)
+	report, err := GateRelease(recorded)
+	if err != nil || !report.Passed || report.ModelMode != ModelModeRecord {
+		t.Fatalf("recorded holdout did not pass release gate: report=%+v err=%v", report, err)
+	}
+	if _, err = GateRelease(makeObservations(ModelModeReplay, suite)); err == nil {
+		t.Fatal("replay evidence entered the release gate")
+	}
+	unpriced := suite
+	unpriced.Pricing = Pricing{}
+	unpriced, _ = SealSuite(unpriced)
+	if _, err = GateRelease(makeObservations(ModelModeRecord, unpriced)); err == nil {
+		t.Fatal("unpriced evidence entered the release gate")
+	}
+	development := suite
+	development.Split, development.Frozen = SplitDevelopment, false
+	development, _ = SealSuite(development)
+	if _, err = GateRelease(makeObservations(ModelModeRecord, development)); err == nil {
+		t.Fatal("development evidence entered the release gate")
+	}
+}
+
 func TestValidateSuiteRejectsHoldoutDriftAndCredentialArguments(t *testing.T) {
 	suite := fixtureSuite(t)
 	drifted := suite

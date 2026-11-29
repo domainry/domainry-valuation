@@ -68,6 +68,9 @@ go run ./cmd/domainry-evaluation run \
 
 go run ./cmd/domainry-evaluation score \
   -input observations.json -output -
+
+go run ./cmd/domainry-evaluation gate \
+  -input holdout-observations.json -output release-report.json
 ```
 
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,
@@ -79,6 +82,11 @@ model credentials or host paths; request content is represented by a
 normalized SHA-256, and response paths are remapped for the new isolated
 workspace during replay. A suite whose `require_live_model` gate is enabled
 cannot pass its release gate from replay results.
+
+`gate` is stricter than detached `score`: it accepts only a frozen holdout with
+`require_live_model`, positive frozen input/output pricing, non-placeholder
+model routing, and record-mode tapes. Invalid release provenance exits 2; valid
+evidence that misses a mechanical gate exits 1.
 
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing

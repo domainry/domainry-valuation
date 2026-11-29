@@ -23,7 +23,7 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|run|score> [flags]")
+		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|run|score|gate> [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -32,7 +32,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "run":
 		return runCommand(ctx, args[1:], stdout, stderr)
 	case "score":
-		return scoreCommand(args[1:], stdout, stderr)
+		return scoreCommand(args[1:], stdout, stderr, false)
+	case "gate":
+		return scoreCommand(args[1:], stdout, stderr, true)
 	default:
 		fmt.Fprintln(stderr, "unknown domainry-evaluation command")
 		return 2
@@ -119,8 +121,12 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	return 0
 }
 
-func scoreCommand(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("score", flag.ContinueOnError)
+func scoreCommand(args []string, stdout, stderr io.Writer, release bool) int {
+	name := "score"
+	if release {
+		name = "gate"
+	}
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	input := flags.String("input", "", "observation JSON")
 	output := flags.String("output", "-", "exclusive report JSON path or -")
@@ -132,7 +138,13 @@ func scoreCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "decode observations:", err)
 		return 2
 	}
-	report, err := evaluation.Evaluate(observations)
+	var report evaluation.Report
+	var err error
+	if release {
+		report, err = evaluation.GateRelease(observations)
+	} else {
+		report, err = evaluation.Evaluate(observations)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "score observations:", err)
 		return 2
