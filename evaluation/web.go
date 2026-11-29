@@ -100,10 +100,8 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	if err != nil || len(prompt) == 0 {
 		return CaseObservation{}, fmt.Errorf("read evaluation prompt: %w", err)
 	}
-	credential := os.Getenv(suite.Model.CredentialEnv)
-	if options.ModelMode == ModelModeReplay && credential == "" {
-		credential = "domainry-evaluation-local-replay"
-	}
+	upstreamCredential := os.Getenv(suite.Model.CredentialEnv)
+	agentCredential := upstreamCredential
 	defaultLoginID := os.Getenv(suite.Web.Login.LoginIDEnv)
 	defaultLoginPassword := os.Getenv(suite.Web.Login.PasswordEnv)
 	loginIDEnvironment, loginPasswordEnvironment := suite.Web.Login.LoginIDEnv, suite.Web.Login.PasswordEnv
@@ -122,6 +120,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 			return CaseObservation{}, err
 		}
 		modelBaseURL = tape.BaseURL()
+		agentCredential = tape.Credential()
 	} else {
 		failures, err = newModelFailureController(modelBaseURL, item.FailureInjections)
 		if err != nil {
@@ -131,7 +130,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 			modelBaseURL = failures.BaseURL()
 		}
 		if options.ModelMode == ModelModeRecord {
-			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, credential)
+			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, upstreamCredential)
 			if err != nil {
 				if failures != nil {
 					failures.Close()
@@ -139,6 +138,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 				return CaseObservation{}, err
 			}
 			modelBaseURL = tape.BaseURL()
+			agentCredential = tape.Credential()
 		}
 	}
 	if failures != nil {
@@ -150,7 +150,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 
 	started := time.Now()
 	var product *webProductProcess
-	artifactSecrets := []string{credential, defaultLoginPassword, loginPassword}
+	artifactSecrets := []string{upstreamCredential, agentCredential, defaultLoginPassword, loginPassword}
 	defer func() {
 		if product != nil {
 			product.Stop()
@@ -161,7 +161,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		observation.AgentStatus, observation.ErrorCode = RunFailed, code
 		observation.Accepted = false
 	}
-	if credential == "" {
+	if agentCredential == "" {
 		fail("model_credential_missing")
 	} else if strings.TrimSpace(defaultLoginID) == "" || strings.TrimSpace(defaultLoginPassword) == "" || strings.TrimSpace(loginID) == "" || strings.TrimSpace(loginPassword) == "" {
 		fail("web_login_credential_missing")
@@ -180,7 +180,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		}
 		defer os.RemoveAll(secretRoot)
 		baseURL := "http://" + address
-		environment, environmentErr := webProcessEnvironment(suite, item, agent, repetition, workspace, runRoot, secretRoot, address, port, baseURL, modelBaseURL, credential, defaultLoginID, defaultLoginPassword, loginID, loginPassword, options)
+		environment, environmentErr := webProcessEnvironment(suite, item, agent, repetition, workspace, runRoot, secretRoot, address, port, baseURL, modelBaseURL, agentCredential, defaultLoginID, defaultLoginPassword, loginID, loginPassword, options)
 		if environmentErr != nil {
 			return CaseObservation{}, environmentErr
 		}

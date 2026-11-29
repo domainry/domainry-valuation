@@ -45,13 +45,16 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if recorder.Credential() == credential || !strings.HasPrefix(recorder.Credential(), "domainry-evaluation-proxy-") {
+		t.Fatalf("record proxy exposed the upstream credential: %q", recorder.Credential())
+	}
 	client := &http.Client{}
-	request := func(base, workspace, operationKey string) *http.Response {
+	request := func(base, workspace, operationKey, proxyCredential string) *http.Response {
 		req, requestErr := http.NewRequest(http.MethodPost, base+"/responses", strings.NewReader(`{"model":"fixture-model","reasoning":{"effort":"high"},"max_output_tokens":4096,"workspace":"`+workspace+`"}`))
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
-		req.Header.Set("Authorization", "Bearer "+credential)
+		req.Header.Set("Authorization", "Bearer "+proxyCredential)
 		req.Header.Set("Idempotency-Key", operationKey)
 		response, requestErr := client.Do(req)
 		if requestErr != nil {
@@ -59,13 +62,13 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		}
 		return response
 	}
-	first := request(recorder.BaseURL(), recordWorkspace, "record-operation-1")
+	first := request(recorder.BaseURL(), recordWorkspace, "record-operation-1", recorder.Credential())
 	_ = first.Body.Close()
-	second := request(recorder.BaseURL(), recordWorkspace, "record-operation-1")
+	second := request(recorder.BaseURL(), recordWorkspace, "record-operation-1", recorder.Credential())
 	recordedResponse, _ := io.ReadAll(second.Body)
 	_ = second.Body.Close()
-	if !strings.Contains(string(recordedResponse), recordWorkspace) || second.Header.Get("X-Output-Path") != recordWorkspace+"/result.txt" || second.Header.Get("X-Echo") != credential {
-		t.Fatalf("record response changed: headers=%v body=%s", second.Header, recordedResponse)
+	if !strings.Contains(string(recordedResponse), recordWorkspace) || second.Header.Get("X-Output-Path") != recordWorkspace+"/result.txt" || strings.Contains(second.Header.Get("X-Echo"), credential) || strings.Contains(string(recordedResponse), credential) {
+		t.Fatalf("record response leaked the upstream credential: headers=%v body=%s", second.Header, recordedResponse)
 	}
 	recorder.Close()
 	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
@@ -107,9 +110,9 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayedFirst := request(replay.BaseURL(), replayWorkspace, "replay-operation-1")
+	replayedFirst := request(replay.BaseURL(), replayWorkspace, "replay-operation-1", replay.Credential())
 	_ = replayedFirst.Body.Close()
-	replayedSecond := request(replay.BaseURL(), replayWorkspace, "replay-operation-1")
+	replayedSecond := request(replay.BaseURL(), replayWorkspace, "replay-operation-1", replay.Credential())
 	replayedBody, _ := io.ReadAll(replayedSecond.Body)
 	_ = replayedSecond.Body.Close()
 	if !strings.Contains(string(replayedBody), replayWorkspace) || strings.Contains(string(replayedBody), recordWorkspace) || replayedSecond.Header.Get("X-Output-Path") != replayWorkspace+"/result.txt" || strings.Contains(replayedSecond.Header.Get("X-Echo"), credential) {
@@ -143,6 +146,41 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	}
 }
 
+func TestModelProxyCredentialRewritesSupportedProviderHeaders(t *testing.T) {
+	const proxyCredential = "proxy-secret"
+	const upstreamCredential = "upstream-secret"
+	tests := []struct {
+		name, header, value, want string
+	}{
+		{name: "bearer", header: "Authorization", value: "Bearer " + proxyCredential, want: "Bearer " + upstreamCredential},
+		{name: "anthropic", header: "X-Api-Key", value: proxyCredential, want: upstreamCredential},
+		{name: "azure", header: "Api-Key", value: proxyCredential, want: upstreamCredential},
+		{name: "google", header: "X-Goog-Api-Key", value: proxyCredential, want: upstreamCredential},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			headers := http.Header{test.header: []string{test.value}}
+			if !hasModelProxyCredential(headers, proxyCredential) {
+				t.Fatal("proxy credential was not recognized")
+			}
+			if err := rewriteModelProxyCredential(headers, proxyCredential, upstreamCredential); err != nil {
+				t.Fatal(err)
+			}
+			if got := headers.Get(test.header); got != test.want || strings.Contains(got, proxyCredential) {
+				t.Fatalf("rewritten credential=%q want=%q", got, test.want)
+			}
+		})
+	}
+	for _, headers := range []http.Header{
+		{"Authorization": []string{"Bearer " + upstreamCredential}},
+		{"X-Custom-Auth": []string{proxyCredential}},
+	} {
+		if hasModelProxyCredential(headers, proxyCredential) || rewriteModelProxyCredential(headers, proxyCredential, upstreamCredential) == nil {
+			t.Fatalf("invalid proxy authentication was accepted: %v", headers)
+		}
+	}
+}
+
 func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "fixture-model", Fingerprint: "fixture-2", Reasoning: "high", Protocol: "responses", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
@@ -170,6 +208,7 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "replay-drift-step")
+	request.Header.Set("Authorization", "Bearer "+replay.Credential())
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +281,7 @@ func TestModelTapeRejectsRequestsOutsideFrozenModelContract(t *testing.T) {
 			if !test.omitOperationKey {
 				request.Header.Set("Idempotency-Key", "contract-operation")
 			}
+			request.Header.Set("Authorization", "Bearer "+controller.Credential())
 			if test.duplicateOperationKey {
 				request.Header.Add("Idempotency-Key", "other-operation")
 			}
@@ -283,6 +323,7 @@ func TestModelTapeBlocksRequestsBeyondFrozenModelCallLimit(t *testing.T) {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "capped-operation")
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
 		response, requestErr := http.DefaultClient.Do(req)
 		if requestErr != nil {
 			t.Fatal(requestErr)
@@ -321,6 +362,7 @@ func TestModelTapeRejectsOperationIdentityReuseWithDifferentContent(t *testing.T
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "stable-operation")
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
 		response, requestErr := http.DefaultClient.Do(req)
 		if requestErr != nil {
 			t.Fatal(requestErr)
@@ -362,6 +404,7 @@ func TestModelTapeRejectsAmbiguousConcurrentOperations(t *testing.T) {
 		}
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Idempotency-Key", key)
+		request.Header.Set("Authorization", "Bearer "+controller.Credential())
 		return request
 	}
 	type responseResult struct {
@@ -416,6 +459,7 @@ func TestModelTapeKeepsOperationsIndependentFromExecutionSteps(t *testing.T) {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", operationKey)
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
 		response, requestErr := http.DefaultClient.Do(req)
 		if requestErr != nil {
 			t.Fatal(requestErr)
@@ -465,13 +509,14 @@ func TestModelTapeReplaysConcurrentRequestsIndependentOfArrivalOrder(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := func(baseURL, requestID string) (string, int, error) {
+	request := func(baseURL, proxyCredential, requestID string) (string, int, error) {
 		req, requestErr := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512,"request":"`+requestID+`"}`))
 		if requestErr != nil {
 			return "", 0, requestErr
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "concurrent-operation-"+requestID)
+		req.Header.Set("Authorization", "Bearer "+proxyCredential)
 		response, requestErr := http.DefaultClient.Do(req)
 		if requestErr != nil {
 			return "", 0, requestErr
@@ -487,12 +532,12 @@ func TestModelTapeReplaysConcurrentRequestsIndependentOfArrivalOrder(t *testing.
 	}
 	results := make(chan result, 2)
 	go func() {
-		body, status, requestErr := request(recorder.BaseURL(), "a")
+		body, status, requestErr := request(recorder.BaseURL(), recorder.Credential(), "a")
 		results <- result{body: body, status: status, err: requestErr}
 	}()
 	<-startedA
 	go func() {
-		body, status, requestErr := request(recorder.BaseURL(), "b")
+		body, status, requestErr := request(recorder.BaseURL(), recorder.Credential(), "b")
 		results <- result{body: body, status: status, err: requestErr}
 	}()
 	for range 2 {
@@ -519,7 +564,7 @@ func TestModelTapeReplaysConcurrentRequestsIndependentOfArrivalOrder(t *testing.
 	}
 	defer replay.Close()
 	for _, requestID := range []string{"b", "a"} {
-		body, status, requestErr := request(replay.BaseURL(), requestID)
+		body, status, requestErr := request(replay.BaseURL(), replay.Credential(), requestID)
 		if requestErr != nil || status != http.StatusOK || !strings.Contains(body, `"request":"`+requestID+`"`) {
 			t.Fatalf("replay concurrent request %s: status=%d body=%s err=%v", requestID, status, body, requestErr)
 		}
@@ -562,6 +607,7 @@ func TestModelTapeReplayPreservesSequentialGroupOrder(t *testing.T) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "sequential-operation-b")
+	request.Header.Set("Authorization", "Bearer "+replay.Credential())
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)

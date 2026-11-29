@@ -7,8 +7,9 @@ against a model.
 
 For `enterprise_web_v1`, the evaluator starts one complete product process per
 case/arm/repetition with a fresh loopback address, fixture workspace, home,
-temporary directory and database path. The model credential is injected into
-the product process. The verifier receives a Web login credential so it can
+temporary directory and database path. A per-run loopback model-proxy
+credential is injected into the product process; the upstream model credential
+remains evaluator-owned. The verifier receives a Web login credential so it can
 inspect authoritative live state, but never receives the model credential.
 
 For the supplemental `workspace_command_v1` surface, a release orchestrator

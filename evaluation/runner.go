@@ -277,10 +277,8 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		return CaseObservation{}, err
 	}
 	modelBaseURL := suite.Model.BaseURL
-	credential := os.Getenv(suite.Model.CredentialEnv)
-	if options.ModelMode == ModelModeReplay && credential == "" {
-		credential = "domainry-evaluation-local-replay"
-	}
+	upstreamCredential := os.Getenv(suite.Model.CredentialEnv)
+	agentCredential := upstreamCredential
 	var failures *modelFailureController
 	var tape *modelTapeController
 	if options.ModelMode == ModelModeReplay {
@@ -290,6 +288,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 			return CaseObservation{}, err
 		}
 		modelBaseURL = tape.BaseURL()
+		agentCredential = tape.Credential()
 	} else {
 		failures, err = newModelFailureController(modelBaseURL, item.FailureInjections)
 		if err != nil {
@@ -299,7 +298,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 			modelBaseURL = failures.BaseURL()
 		}
 		if options.ModelMode == ModelModeRecord {
-			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, credential)
+			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, upstreamCredential)
 			if err != nil {
 				if failures != nil {
 					failures.Close()
@@ -307,6 +306,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 				return CaseObservation{}, err
 			}
 			modelBaseURL = tape.BaseURL()
+			agentCredential = tape.Credential()
 		}
 	}
 	if failures != nil {
@@ -315,7 +315,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	if tape != nil {
 		defer tape.Close()
 	}
-	agentResult, parsed := executeAgent(ctx, suite, item, agent, repetition, workspace, promptPath, runRoot, options, modelBaseURL, credential)
+	agentResult, parsed := executeAgent(ctx, suite, item, agent, repetition, workspace, promptPath, runRoot, options, modelBaseURL, agentCredential)
 	parsed.ModelMode = options.ModelMode
 	parsed.Repetition = repetition
 	if tape != nil {
@@ -370,7 +370,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	if err != nil {
 		return CaseObservation{}, err
 	}
-	if err = verifyEvaluationArtifactsNoSecrets(runRoot, []string{credential}); err != nil {
+	if err = verifyEvaluationArtifactsNoSecrets(runRoot, []string{upstreamCredential, agentCredential}); err != nil {
 		return CaseObservation{}, err
 	}
 	return parsed, nil

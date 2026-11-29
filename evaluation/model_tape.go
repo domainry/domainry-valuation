@@ -3,6 +3,7 @@ package evaluation
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,7 +22,7 @@ import (
 
 const (
 	modelTapeSchema      = "domainry_evaluation_model_tape"
-	modelTapeVersion     = 7
+	modelTapeVersion     = 8
 	maxModelTapeBody     = 16 * 1024 * 1024
 	maxOperationKeyBytes = 512
 	failureHeader        = "X-Domainry-Evaluation-Failure-ID"
@@ -82,6 +83,7 @@ type modelTapeController struct {
 	workspace            string
 	runRoot              string
 	credential           string
+	proxyCredential      string
 	tape                 modelTape
 	next                 int
 	inFlight             int
@@ -114,8 +116,12 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	if err != nil {
 		return nil, err
 	}
+	proxyCredential, err := newModelProxyCredential()
+	if err != nil {
+		return nil, err
+	}
 	controller := &modelTapeController{
-		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential,
+		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential, proxyCredential: proxyCredential,
 		tape:                 modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxModelCalls, MaxOutputTokens: suite.Model.OutputTokens},
 		recordOperationByKey: map[string]int{}, recordSHAByKey: map[string]string{}, recordSHAByOperation: map[int]string{}, activeOperations: map[int]int{},
 	}
@@ -142,8 +148,12 @@ func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent
 	if err != nil {
 		return nil, err
 	}
+	proxyCredential, err := newModelProxyCredential()
+	if err != nil {
+		return nil, err
+	}
 	controller := &modelTapeController{
-		mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, tape: tape, consumed: make([]bool, len(tape.Exchanges)),
+		mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, proxyCredential: proxyCredential, tape: tape, consumed: make([]bool, len(tape.Exchanges)),
 		replayOperationByKey: map[string]int{}, replayKeyByOperation: map[int]string{}, replaySHAByKey: map[string]string{},
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.replay))
@@ -158,8 +168,77 @@ func parseTapeEndpoint(raw string) (*url.URL, error) {
 	return parsed, nil
 }
 
+func newModelProxyCredential() (string, error) {
+	random := make([]byte, 32)
+	if _, err := rand.Read(random); err != nil {
+		return "", fmt.Errorf("create evaluation model proxy credential: %w", err)
+	}
+	return "domainry-evaluation-proxy-" + hex.EncodeToString(random), nil
+}
+
+func hasModelProxyCredential(headers http.Header, credential string) bool {
+	if credential == "" {
+		return false
+	}
+	for name, values := range headers {
+		if !isModelCredentialHeader(name) {
+			continue
+		}
+		for _, value := range values {
+			if modelCredentialValue(value, credential) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func rewriteModelProxyCredential(headers http.Header, proxyCredential, upstreamCredential string) error {
+	if proxyCredential == "" || upstreamCredential == "" {
+		return errors.New("evaluation model proxy credential is unavailable")
+	}
+	rewritten := false
+	for name, values := range headers {
+		if !isModelCredentialHeader(name) {
+			continue
+		}
+		for index, value := range values {
+			switch {
+			case value == proxyCredential:
+				values[index] = upstreamCredential
+				rewritten = true
+			case len(value) > len("Bearer ") && strings.EqualFold(value[:len("Bearer ")], "Bearer ") && value[len("Bearer "):] == proxyCredential:
+				values[index] = value[:len("Bearer ")] + upstreamCredential
+				rewritten = true
+			}
+		}
+		headers[name] = values
+	}
+	if !rewritten {
+		return errors.New("evaluation model proxy credential is invalid")
+	}
+	return nil
+}
+
+func modelCredentialValue(value, credential string) bool {
+	return value == credential || len(value) > len("Bearer ") && strings.EqualFold(value[:len("Bearer ")], "Bearer ") && value[len("Bearer "):] == credential
+}
+
+func isModelCredentialHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Api-Key", "X-Api-Key", "X-Goog-Api-Key":
+		return true
+	default:
+		return false
+	}
+}
+
 func (controller *modelTapeController) BaseURL() string {
 	return controller.server.URL + controller.basePath
+}
+
+func (controller *modelTapeController) Credential() string {
+	return controller.proxyCredential
 }
 
 func (controller *modelTapeController) Close() {
@@ -199,6 +278,11 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 	outgoing.URL.Scheme, outgoing.URL.Host = controller.upstream.Scheme, controller.upstream.Host
 	outgoing.Host = controller.upstream.Host
 	outgoing.Body = io.NopCloser(bytes.NewReader(body))
+	if err = rewriteModelProxyCredential(outgoing.Header, controller.proxyCredential, controller.credential); err != nil {
+		controller.setError(err)
+		controller.fail(writer, http.StatusUnauthorized, err)
+		return
+	}
 	response, roundTripErr := http.DefaultTransport.RoundTrip(outgoing)
 	var responseHeaders map[string][]string
 	if roundTripErr != nil {
@@ -222,7 +306,7 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 	exchange.ResponseBody = controller.normalize(exchange.ResponseBody)
 	exchange.ResponseSHA256 = digestBytes(exchange.ResponseBody)
 	controller.addExchange(exchange)
-	writeProxyResponse(writer, exchange.ResponseStatus, responseHeaders, rawResponse)
+	writeProxyResponse(writer, exchange.ResponseStatus, mapHeaderValues(responseHeaders, controller.redactCredentials), controller.redactCredentials(rawResponse))
 }
 
 func (controller *modelTapeController) replay(writer http.ResponseWriter, request *http.Request) {
@@ -285,6 +369,9 @@ type modelRequestIdentity struct {
 func (controller *modelTapeController) validateRequest(request *http.Request, body []byte) (modelRequestIdentity, error) {
 	if request.Method != http.MethodPost || request.URL.RequestURI() != controller.expectedPath {
 		return modelRequestIdentity{}, fmt.Errorf("evaluation model request endpoint does not match frozen protocol")
+	}
+	if !hasModelProxyCredential(request.Header, controller.proxyCredential) {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model proxy credential is invalid")
 	}
 	identity, err := parseModelRequestIdentity(body, controller.tape.Protocol)
 	if err != nil {
@@ -1059,8 +1146,15 @@ func isHopHeader(name string) bool {
 
 func (controller *modelTapeController) normalize(value []byte) []byte {
 	out := replaceTapePaths(value, [][2]string{{controller.workspace, workspaceMarker}, {controller.runRoot, runRootMarker}}, true)
-	if controller.credential != "" {
-		out = bytes.ReplaceAll(out, []byte(controller.credential), []byte("${DOMAINRY_EVALUATION_REDACTED_CREDENTIAL}"))
+	return controller.redactCredentials(out)
+}
+
+func (controller *modelTapeController) redactCredentials(value []byte) []byte {
+	out := append([]byte(nil), value...)
+	for _, credential := range []string{controller.credential, controller.proxyCredential} {
+		if credential != "" {
+			out = bytes.ReplaceAll(out, []byte(credential), []byte("${DOMAINRY_EVALUATION_REDACTED_CREDENTIAL}"))
+		}
 	}
 	return out
 }

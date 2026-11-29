@@ -52,7 +52,9 @@ For both surfaces the runner:
   evaluator-only Web expectation before execution;
 - copies a new fixture workspace for each case/Agent arm and rejects symlinks
   or special files;
-- scopes the model credential only to the evaluated product/Agent process;
+- gives the evaluated product/Agent only a per-run loopback proxy credential;
+  the upstream model credential remains evaluator-owned and is rewritten onto
+  supported provider authentication headers only at the proxy boundary;
 - runs the Agent and verifier with separate private home and temporary
   directories, and runs the verifier without the model credential;
 - scans every retained run artifact before accepting an observation, rejects
@@ -154,8 +156,9 @@ pricing and Web login environment configuration before any run directory,
 product process or billable model request exists. On success it prints the
 exact suite SHA-256 that is ready to run. Credential values are never printed.
 
-Record mode is the CLI default. Model tapes never persist request headers,
-idempotency keys, model credentials or host paths; request content is
+Record mode is the CLI default. The evaluated process cannot use the upstream
+model credential to bypass recording, budgets or failure injection. Model tapes
+never persist request headers, idempotency keys, model credentials or host paths; request content is
 represented by a normalized SHA-256 and each logical model operation by an
 evaluator-owned ordinal. Response paths are remapped for the new isolated
 workspace during replay. A suite whose `require_live_model` gate is enabled

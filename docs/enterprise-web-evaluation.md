@@ -35,8 +35,10 @@ case/Agent/repetition. That process receives:
 - explicit environment bindings for the frozen step, tool-call and timeout
   limits; capability probes must prove the product published those exact Agent
   limits before the case starts;
-- the model credential and Web login credential through declared environment
-  names only.
+- a per-run model-proxy credential and the Web login credential through declared
+  environment names only. The upstream model credential remains in the
+  evaluator and is rewritten onto provider authentication headers after the
+  proxy has validated the local credential.
 
 The process is stopped before its model tape is sealed. Candidate and baseline
 never share a database, fixture workspace, session ID, temporary directory or
