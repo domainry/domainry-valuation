@@ -88,11 +88,36 @@ type AgentSpec struct {
 // placeholders validated by ValidateSuite; credential values never belong in
 // the sealed suite.
 type WebSpec struct {
-	StartupTimeoutMillis int64               `json:"startup_timeout_ms"`
-	ReadinessPath        string              `json:"readiness_path"`
-	Environment          map[string]string   `json:"environment"`
-	ModelEnvironment     WebModelEnvironment `json:"model_environment"`
-	Login                WebLoginSpec        `json:"login"`
+	StartupTimeoutMillis int64                `json:"startup_timeout_ms"`
+	ReadinessPath        string               `json:"readiness_path"`
+	Environment          map[string]string    `json:"environment"`
+	ModelEnvironment     WebModelEnvironment  `json:"model_environment"`
+	Login                WebLoginSpec         `json:"login"`
+	CapabilityChecks     []WebCapabilityCheck `json:"capability_checks"`
+}
+
+// WebCapabilityCheck proves that a logged-in product process publishes the
+// Agent surface required by the suite before a benchmark prompt is sent. The
+// probe is deliberately read-only; the retained evidence contains hashes and
+// assertion outcomes rather than the product response.
+type WebCapabilityCheck struct {
+	ID             string                   `json:"id"`
+	Path           string                   `json:"path"`
+	ExpectedStatus []int                    `json:"expected_status"`
+	Assertions     []WebCapabilityAssertion `json:"assertions"`
+}
+
+const (
+	WebCapabilityNonempty       = "nonempty"
+	WebCapabilityEquals         = "equals"
+	WebCapabilityContainsObject = "contains_object"
+)
+
+type WebCapabilityAssertion struct {
+	Path     string            `json:"path"`
+	Operator string            `json:"operator"`
+	Value    string            `json:"value,omitempty"`
+	Match    map[string]string `json:"match,omitempty"`
 }
 
 type WebModelEnvironment struct {

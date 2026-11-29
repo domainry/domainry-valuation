@@ -129,8 +129,27 @@ func validateSurface(suite Suite) error {
 		return fmt.Errorf("web evaluation process is required")
 	}
 	web := *suite.Web
-	if web.StartupTimeoutMillis < 1 || web.StartupTimeoutMillis > 300_000 || !validWebRoute(web.ReadinessPath) {
+	if web.StartupTimeoutMillis < 1 || web.StartupTimeoutMillis > 300_000 || !validWebRoute(web.ReadinessPath) || len(web.CapabilityChecks) == 0 || len(web.CapabilityChecks) > 16 {
 		return fmt.Errorf("web evaluation startup contract is invalid")
+	}
+	capabilityIDs := map[string]bool{}
+	for _, check := range web.CapabilityChecks {
+		if !identifier.MatchString(check.ID) || capabilityIDs[check.ID] || !validWebRoute(check.Path) || len(check.ExpectedStatus) == 0 || len(check.Assertions) == 0 || len(check.Assertions) > 32 {
+			return fmt.Errorf("web evaluation capability check %q is invalid", check.ID)
+		}
+		capabilityIDs[check.ID] = true
+		statuses := map[int]bool{}
+		for _, status := range check.ExpectedStatus {
+			if status < 100 || status > 599 || statuses[status] {
+				return fmt.Errorf("web evaluation capability check %q status is invalid", check.ID)
+			}
+			statuses[status] = true
+		}
+		for _, assertion := range check.Assertions {
+			if !validWebCapabilityAssertion(assertion) {
+				return fmt.Errorf("web evaluation capability check %q assertion is invalid", check.ID)
+			}
+		}
 	}
 	login := web.Login
 	if login.Method != "POST" || !validWebRoute(login.Path) || !safeEvaluationEnvironmentName(login.LoginIDEnv) || !safeEvaluationEnvironmentName(login.PasswordEnv) || login.LoginIDEnv == login.PasswordEnv || login.LoginIDEnv == suite.Model.CredentialEnv || login.PasswordEnv == suite.Model.CredentialEnv || !webJSONPath.MatchString(login.LoginIDField) || !webJSONPath.MatchString(login.PasswordField) || login.LoginIDField == login.PasswordField {
@@ -175,6 +194,34 @@ func validateSurface(suite Suite) error {
 		}
 	}
 	return nil
+}
+
+func validWebCapabilityAssertion(assertion WebCapabilityAssertion) bool {
+	if !webJSONPath.MatchString(assertion.Path) {
+		return false
+	}
+	switch assertion.Operator {
+	case WebCapabilityNonempty:
+		return assertion.Value == "" && len(assertion.Match) == 0
+	case WebCapabilityEquals:
+		return validWebCapabilityValue(assertion.Value) && len(assertion.Match) == 0
+	case WebCapabilityContainsObject:
+		if assertion.Value != "" || len(assertion.Match) == 0 || len(assertion.Match) > 16 {
+			return false
+		}
+		for path, value := range assertion.Match {
+			if !webJSONPath.MatchString(path) || !validWebCapabilityValue(value) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func validWebCapabilityValue(value string) bool {
+	return value != "" && len(value) <= 256 && !strings.ContainsAny(value, "\x00\r\n")
 }
 
 func validateWebCase(item CaseSpec, suite Suite) error {

@@ -46,6 +46,23 @@ The local SQLite product adapter provisions the fixed bootstrap administrator
 `admin@example.com` / `Domainry!123` with `must_change_password=false`; a
 case-specific actor is provisioned in addition to that account.
 
+Before sending a benchmark prompt, the evaluator runs every suite-wide
+`web.capability_checks` probe with the authenticated session. Probes are
+GET-only and must prove that the required Agent catalog, task contracts and
+enabled entrypoint are actually published. Assertions support a non-empty
+value, an exact scalar value, or an array containing an object with exact
+scalar fields. A missing route or failed assertion produces
+`web_capability_missing`; transport or malformed-JSON evidence produces
+`web_capability_probe_failed`. Both remain failed observations in the
+denominator, but are classified as product capability failures rather than
+Agent task-quality failures.
+
+The retained `web.capabilities.json` contains only the check identity, route,
+HTTP status, response SHA-256 and pass/fail outcomes. It never contains the
+schema response, access token or business values. Health and login alone are
+therefore insufficient to enter the benchmark matrix: the product must publish
+the exact interactive Agent entrypoint declared by the case requests.
+
 Each case contains ordered `web_steps`. A step declares:
 
 - an HTTP method and same-origin route;

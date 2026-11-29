@@ -290,6 +290,20 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 		want   string
 	}{
 		{
+			name: "missing capability preflight",
+			change: func(suite *Suite) {
+				suite.Web.CapabilityChecks = nil
+			},
+			want: "startup contract",
+		},
+		{
+			name: "invalid capability assertion",
+			change: func(suite *Suite) {
+				suite.Web.CapabilityChecks[0].Assertions[0].Operator = "execute"
+			},
+			want: "capability check",
+		},
+		{
 			name: "literal credential environment",
 			change: func(suite *Suite) {
 				suite.Web.Environment["APP_PASSWORD"] = "literal-secret"
@@ -382,6 +396,10 @@ func webFixtureSuite(t *testing.T) Suite {
 	}
 	suite.Web = &WebSpec{
 		StartupTimeoutMillis: 10_000, ReadinessPath: "/health",
+		CapabilityChecks: []WebCapabilityCheck{{
+			ID: "interactive-agent", Path: "/api/discovery/schema/administration", ExpectedStatus: []int{200},
+			Assertions: []WebCapabilityAssertion{{Path: "agent_entrypoints", Operator: WebCapabilityNonempty}},
+		}},
 		Environment: map[string]string{"APP_ADDRESS": "${address}", "APP_DATABASE": "${database_path}"},
 		ModelEnvironment: WebModelEnvironment{
 			Provider: "APP_MODEL_PROVIDER", Protocol: "APP_MODEL_PROTOCOL", Model: "APP_MODEL", Fingerprint: "APP_MODEL_FINGERPRINT",

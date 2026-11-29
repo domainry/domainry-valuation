@@ -140,6 +140,18 @@
   "web": {
     "startup_timeout_ms": 120000,
     "readiness_path": "/api/health",
+    "capability_checks": [
+      {
+        "id": "interactive-agent",
+        "path": "/api/discovery/schema/administration",
+        "expected_status": [200],
+        "assertions": [
+          {"path": "agents", "operator": "nonempty"},
+          {"path": "agent_tasks", "operator": "nonempty"},
+          {"path": "agent_entrypoints", "operator": "contains_object", "match": {"key": "assistant.global", "enabled": "true"}}
+        ]
+      }
+    ],
     "environment": {
       "DOMAINRY_EVALUATION_PRODUCT_ADDRESS": "${address}",
       "DOMAINRY_EVALUATION_PRODUCT_PORT": "${port}",

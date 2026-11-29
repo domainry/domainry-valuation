@@ -63,6 +63,16 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		}
 		return true
 	}
+	mux.HandleFunc("GET /capabilities", func(writer http.ResponseWriter, request *http.Request) {
+		if !authorized(writer, request) {
+			return
+		}
+		writeTestJSON(writer, 200, map[string]any{
+			"agents":            []any{map[string]any{"key": "assistant.global"}},
+			"agent_tasks":       []any{map[string]any{"key": "governed.effect"}},
+			"agent_entrypoints": []any{map[string]any{"key": "assistant.global", "enabled": true}},
+		})
+	})
 	mux.HandleFunc("POST /agent/runs", func(writer http.ResponseWriter, request *http.Request) {
 		if !authorized(writer, request) {
 			return
@@ -439,6 +449,13 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		}},
 		Web: &WebSpec{
 			StartupTimeoutMillis: 3_000, ReadinessPath: "/readyz",
+			CapabilityChecks: []WebCapabilityCheck{{
+				ID: "interactive-agent", Path: "/capabilities", ExpectedStatus: []int{200}, Assertions: []WebCapabilityAssertion{
+					{Path: "agents", Operator: WebCapabilityNonempty},
+					{Path: "agent_tasks", Operator: WebCapabilityNonempty},
+					{Path: "agent_entrypoints", Operator: WebCapabilityContainsObject, Match: map[string]string{"key": "assistant.global", "enabled": "true"}},
+				},
+			}},
 			Environment: map[string]string{
 				"DOMAINRY_EVALUATION_WEB_TEST_ADDRESS":          "${address}",
 				"DOMAINRY_EVALUATION_WEB_TEST_PORT":             "${port}",
@@ -611,5 +628,45 @@ func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
 	array := map[string]any{"items": []any{map[string]any{"id": "first"}, map[string]any{"id": "second"}}}
 	if scalarText(jsonPath(array, "items.length")) != "2" || scalarText(jsonPath(array, "items.1.id")) != "second" {
 		t.Fatal("web JSON path did not support frozen array evidence")
+	}
+}
+
+func TestWebCapabilityChecksRequirePublishedEntrypointWithoutRetainingResponse(t *testing.T) {
+	enabled := atomic.Bool{}
+	enabled.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/schema" || request.Header.Get("Authorization") != "Bearer capability-token" || request.Header.Get("X-Workspace-ID") != "workspace-one" {
+			writeTestJSON(writer, http.StatusForbidden, map[string]any{"error": "denied"})
+			return
+		}
+		writeTestJSON(writer, http.StatusOK, map[string]any{
+			"agents":            []any{map[string]any{"key": "assistant.global"}},
+			"agent_tasks":       []any{map[string]any{"key": "task.review"}},
+			"agent_entrypoints": []any{map[string]any{"key": "assistant.global", "enabled": enabled.Load()}},
+			"internal_note":     "must-not-enter-capability-evidence",
+		})
+	}))
+	defer server.Close()
+	session := webSession{client: server.Client(), baseURL: server.URL, token: "capability-token", tokenHead: "Authorization", tokenPref: "Bearer ", workspace: "workspace-one", workspaceHead: "X-Workspace-ID"}
+	checks := []WebCapabilityCheck{{
+		ID: "interactive-agent", Path: "/schema", ExpectedStatus: []int{http.StatusOK}, Assertions: []WebCapabilityAssertion{
+			{Path: "agents", Operator: WebCapabilityNonempty},
+			{Path: "agent_tasks", Operator: WebCapabilityNonempty},
+			{Path: "agent_entrypoints", Operator: WebCapabilityContainsObject, Match: map[string]string{"key": "assistant.global", "enabled": "true"}},
+		},
+	}}
+	evidence, failure := executeWebCapabilityChecks(t.Context(), session, checks)
+	if failure != "" || !evidence.Passed || len(evidence.Checks) != 1 || !sha256Text.MatchString(evidence.Checks[0].ResponseSHA256) {
+		t.Fatalf("published capability rejected: evidence=%+v failure=%q", evidence, failure)
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil || bytes.Contains(raw, []byte("must-not-enter-capability-evidence")) || bytes.Contains(raw, []byte("capability-token")) {
+		t.Fatalf("capability response or credential entered evidence: %s err=%v", raw, err)
+	}
+
+	enabled.Store(false)
+	evidence, failure = executeWebCapabilityChecks(t.Context(), session, checks)
+	if failure != "web_capability_missing" || evidence.Passed || evidence.Checks[0].Passed || evidence.Checks[0].Failure != "assertion_failed" || evidence.Checks[0].Assertions[2].Passed {
+		t.Fatalf("missing entrypoint was not classified: evidence=%+v failure=%q", evidence, failure)
 	}
 }

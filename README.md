@@ -123,7 +123,9 @@ authorization, Agent execution, governed effects, asynchronous lifecycle and
 durable evidence. Its seven required categories are authorized evidence-backed
 read, permission isolation, governed write/proposal, idempotent effect,
 transient failure recovery, long-context continuity and asynchronous
-cancel/resume/reconcile. See
+cancel/resume/reconcile. Mandatory authenticated capability probes reject a
+healthy/login-capable HTTP shell unless it publishes the frozen Agent catalog,
+task surface and enabled entrypoint required by the suite. See
 [`docs/enterprise-web-evaluation.md`](docs/enterprise-web-evaluation.md) for the
 process, credential and verifier contract.
 

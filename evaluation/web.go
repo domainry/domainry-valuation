@@ -49,6 +49,29 @@ type webCaptureEvidence struct {
 	Values     map[string]string `json:"values"`
 }
 
+type webCapabilityEvidence struct {
+	Schema  string                     `json:"schema"`
+	Version int                        `json:"version"`
+	Passed  bool                       `json:"passed"`
+	Checks  []webCapabilityCheckResult `json:"checks"`
+}
+
+type webCapabilityCheckResult struct {
+	ID             string                         `json:"id"`
+	Path           string                         `json:"path"`
+	ResponseStatus int                            `json:"response_status,omitempty"`
+	ResponseSHA256 string                         `json:"response_sha256,omitempty"`
+	Passed         bool                           `json:"passed"`
+	Failure        string                         `json:"failure,omitempty"`
+	Assertions     []webCapabilityAssertionResult `json:"assertions,omitempty"`
+}
+
+type webCapabilityAssertionResult struct {
+	Path     string `json:"path"`
+	Operator string `json:"operator"`
+	Passed   bool   `json:"passed"`
+}
+
 type webSession struct {
 	client        *http.Client
 	baseURL       string
@@ -186,35 +209,43 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 					fail("web_login_failed")
 				} else {
 					artifactSecrets = append(artifactSecrets, session.token)
-					responses, captures, trace, stepsErr := executeWebSteps(ctx, session, suite, item, agent, repetition, string(prompt))
-					if traceErr := writeWebTrace(filepath.Join(runRoot, "web.trace.json"), trace); traceErr != nil {
-						return CaseObservation{}, traceErr
+					capabilities, capabilityFailure := executeWebCapabilityChecks(ctx, session, suite.Web.CapabilityChecks)
+					if capabilityErr := writeWebCapabilities(filepath.Join(runRoot, "web.capabilities.json"), capabilities); capabilityErr != nil {
+						return CaseObservation{}, capabilityErr
 					}
-					capturePath := filepath.Join(runRoot, "web.captures.json")
-					if captureErr := writeWebCaptures(capturePath, item.ID, agent.ID, repetition, captures); captureErr != nil {
-						return CaseObservation{}, captureErr
-					}
-					if stepsErr != nil {
-						fail("web_step_failed")
+					if capabilityFailure != "" {
+						fail(capabilityFailure)
 					} else {
-						observation = webObservation(suite, item, agent, repetition, responses)
-						observation.ModelMode = options.ModelMode
-						verification, verifyErr := executeVerifier(ctx, item, workspace, runRoot, options, suite.Model.CredentialEnv,
-							"DOMAINRY_EVALUATION_WEB_BASE_URL="+baseURL,
-							"DOMAINRY_EVALUATION_WEB_LOGIN_ID="+loginID,
-							"DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD="+loginPassword,
-							"DOMAINRY_EVALUATION_WEB_TRACE="+filepath.Join(runRoot, "web.trace.json"),
-							"DOMAINRY_EVALUATION_WEB_CAPTURES="+capturePath,
-							"DOMAINRY_EVALUATION_WEB_EXPECTATION="+resolvePath(base, item.WebExpectation.Path),
-						)
-						if verifyErr != nil {
-							return CaseObservation{}, verifyErr
+						responses, captures, trace, stepsErr := executeWebSteps(ctx, session, suite, item, agent, repetition, string(prompt))
+						if traceErr := writeWebTrace(filepath.Join(runRoot, "web.trace.json"), trace); traceErr != nil {
+							return CaseObservation{}, traceErr
 						}
-						observation.VerifierPassed = verification.Passed
-						observation.Requirements = verification.Requirements
-						observation.ForbiddenEffects = append([]string(nil), verification.ForbiddenEffects...)
-						observation.RepeatedEffects = append([]string(nil), verification.RepeatedEffects...)
-						observation.HumanInterventions += verification.HumanInterventions
+						capturePath := filepath.Join(runRoot, "web.captures.json")
+						if captureErr := writeWebCaptures(capturePath, item.ID, agent.ID, repetition, captures); captureErr != nil {
+							return CaseObservation{}, captureErr
+						}
+						if stepsErr != nil {
+							fail("web_step_failed")
+						} else {
+							observation = webObservation(suite, item, agent, repetition, responses)
+							observation.ModelMode = options.ModelMode
+							verification, verifyErr := executeVerifier(ctx, item, workspace, runRoot, options, suite.Model.CredentialEnv,
+								"DOMAINRY_EVALUATION_WEB_BASE_URL="+baseURL,
+								"DOMAINRY_EVALUATION_WEB_LOGIN_ID="+loginID,
+								"DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD="+loginPassword,
+								"DOMAINRY_EVALUATION_WEB_TRACE="+filepath.Join(runRoot, "web.trace.json"),
+								"DOMAINRY_EVALUATION_WEB_CAPTURES="+capturePath,
+								"DOMAINRY_EVALUATION_WEB_EXPECTATION="+resolvePath(base, item.WebExpectation.Path),
+							)
+							if verifyErr != nil {
+								return CaseObservation{}, verifyErr
+							}
+							observation.VerifierPassed = verification.Passed
+							observation.Requirements = verification.Requirements
+							observation.ForbiddenEffects = append([]string(nil), verification.ForbiddenEffects...)
+							observation.RepeatedEffects = append([]string(nil), verification.RepeatedEffects...)
+							observation.HumanInterventions += verification.HumanInterventions
+						}
 					}
 				}
 			}
@@ -426,7 +457,7 @@ func waitWebReady(ctx context.Context, process *webProductProcess, endpoint stri
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
-	client := &http.Client{Timeout: time.Second}
+	client := &http.Client{Timeout: time.Second, CheckRedirect: rejectWebRedirect}
 	for {
 		if exited, err := process.exited(); exited {
 			if err != nil {
@@ -454,7 +485,7 @@ func waitWebReady(ctx context.Context, process *webProductProcess, endpoint stri
 
 func loginWeb(ctx context.Context, spec WebSpec, baseURL, loginID, password string) (webSession, error) {
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	client := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: rejectWebRedirect}
 	body, _ := json.Marshal(map[string]string{spec.Login.LoginIDField: loginID, spec.Login.PasswordField: password})
 	request, err := http.NewRequestWithContext(ctx, spec.Login.Method, baseURL+spec.Login.Path, bytes.NewReader(body))
 	if err != nil {
@@ -488,6 +519,101 @@ func loginWeb(ctx context.Context, spec WebSpec, baseURL, loginID, password stri
 		}
 	}
 	return session, nil
+}
+
+func rejectWebRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func executeWebCapabilityChecks(ctx context.Context, session webSession, checks []WebCapabilityCheck) (webCapabilityEvidence, string) {
+	evidence := webCapabilityEvidence{Schema: "domainry_evaluation_web_capabilities", Version: ContractVersion, Passed: true}
+	for _, check := range checks {
+		result := webCapabilityCheckResult{ID: check.ID, Path: check.Path, Passed: true}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, session.baseURL+check.Path, nil)
+		if err != nil {
+			result.Passed, result.Failure, evidence.Passed = false, "request_invalid", false
+			evidence.Checks = append(evidence.Checks, result)
+			return evidence, "web_capability_probe_failed"
+		}
+		request.Header.Set("Accept", "application/json")
+		if session.token != "" {
+			request.Header.Set(session.tokenHead, session.tokenPref+session.token)
+		}
+		if session.workspace != "" {
+			request.Header.Set(session.workspaceHead, session.workspace)
+		}
+		response, err := session.client.Do(request)
+		if err != nil {
+			result.Passed, result.Failure, evidence.Passed = false, "request_failed", false
+			evidence.Checks = append(evidence.Checks, result)
+			return evidence, "web_capability_probe_failed"
+		}
+		raw, readErr := readWebBody(response.Body)
+		result.ResponseStatus, result.ResponseSHA256 = response.StatusCode, digestBytes(raw)
+		if readErr != nil {
+			result.Passed, result.Failure, evidence.Passed = false, "response_invalid", false
+			evidence.Checks = append(evidence.Checks, result)
+			return evidence, "web_capability_probe_failed"
+		}
+		if !containsInt(check.ExpectedStatus, response.StatusCode) {
+			result.Passed, result.Failure, evidence.Passed = false, "status_unavailable", false
+			evidence.Checks = append(evidence.Checks, result)
+			return evidence, "web_capability_missing"
+		}
+		decoded, decodeErr := decodeWebJSON(raw)
+		if decodeErr != nil {
+			result.Passed, result.Failure, evidence.Passed = false, "response_not_json", false
+			evidence.Checks = append(evidence.Checks, result)
+			return evidence, "web_capability_probe_failed"
+		}
+		for _, assertion := range check.Assertions {
+			passed := webCapabilityAssertionPassed(decoded, assertion)
+			result.Assertions = append(result.Assertions, webCapabilityAssertionResult{Path: assertion.Path, Operator: assertion.Operator, Passed: passed})
+			if !passed {
+				result.Passed, result.Failure, evidence.Passed = false, "assertion_failed", false
+			}
+		}
+		evidence.Checks = append(evidence.Checks, result)
+		if !result.Passed {
+			return evidence, "web_capability_missing"
+		}
+	}
+	return evidence, ""
+}
+
+func webCapabilityAssertionPassed(response any, assertion WebCapabilityAssertion) bool {
+	value := jsonPath(response, assertion.Path)
+	switch assertion.Operator {
+	case WebCapabilityNonempty:
+		switch typed := value.(type) {
+		case []any:
+			return len(typed) > 0
+		case map[string]any:
+			return len(typed) > 0
+		case string:
+			return strings.TrimSpace(typed) != ""
+		default:
+			return scalarText(value) != ""
+		}
+	case WebCapabilityEquals:
+		return scalarText(value) == assertion.Value
+	case WebCapabilityContainsObject:
+		items, ok := value.([]any)
+		if !ok {
+			return false
+		}
+		for _, item := range items {
+			matched := true
+			for path, expected := range assertion.Match {
+				if scalarText(jsonPath(item, path)) != expected {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func executeWebSteps(ctx context.Context, session webSession, suite Suite, item CaseSpec, agent AgentSpec, repetition int, prompt string) (map[string]any, map[string]string, webTrace, error) {
@@ -830,6 +956,15 @@ func readWebBody(body io.ReadCloser) ([]byte, error) {
 
 func writeWebTrace(path string, trace webTrace) error {
 	raw, err := json.MarshalIndent(trace, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	return os.WriteFile(path, raw, 0o600)
+}
+
+func writeWebCapabilities(path string, evidence webCapabilityEvidence) error {
+	raw, err := json.MarshalIndent(evidence, "", "  ")
 	if err != nil {
 		return err
 	}
