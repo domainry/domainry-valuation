@@ -1,6 +1,8 @@
 package evaluation
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,6 +137,7 @@ func TestReplayCannotSatisfyLiveReleaseGate(t *testing.T) {
 	for index := range results {
 		results[index].ModelMode = ModelModeReplay
 		results[index].ModelTapeSHA256 = strings.Repeat("a", 64)
+		results[index].ModelExchanges = results[index].Usage.ModelCalls
 		results[index], _ = SealObservation(results[index])
 	}
 	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
@@ -171,31 +174,80 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			results[index].ModelMode = mode
 			if mode != ModelModeLive {
 				results[index].ModelTapeSHA256 = strings.Repeat(string(rune('a'+index)), 64)
+				results[index].ModelExchanges = results[index].Usage.ModelCalls
 			}
 			results[index], _ = SealObservation(results[index])
 		}
 		hash, _ := SuiteSHA256(current)
 		return ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: current, SuiteSHA256: hash, Results: results}
 	}
+	writeArtifacts := func(observations *ObservationSuite) string {
+		root := t.TempDir()
+		agents := map[string]AgentSpec{}
+		for _, agent := range observations.Suite.Agents {
+			agents[agent.ID] = agent
+		}
+		items := map[string]CaseSpec{}
+		for _, item := range observations.Suite.Cases {
+			items[item.ID] = item
+		}
+		for index := range observations.Results {
+			result := &observations.Results[index]
+			tape := modelTape{
+				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256,
+				CaseID: result.CaseID, AgentID: result.AgentID, ModelFingerprint: observations.Suite.Model.Fingerprint, Protocol: observations.Suite.Model.Protocol,
+			}
+			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
+				response := []byte(fmt.Sprintf(`{"sequence":%d}`, sequence))
+				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
+					Sequence: sequence, Method: "POST", Path: "/v1/responses", RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
+					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
+				})
+			}
+			tape, _ = sealModelTape(tape)
+			raw, _ := json.Marshal(tape)
+			path := filepath.Join(root, "runs", items[result.CaseID].ID, agents[result.AgentID].ID, "model.tape.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result.ModelTapeSHA256, _ = FileSHA256(path)
+			result.ModelExchanges = len(tape.Exchanges)
+			*result, _ = SealObservation(*result)
+		}
+		return root
+	}
 	recorded := makeObservations(ModelModeRecord, suite)
-	report, err := GateRelease(recorded)
+	recordedRoot := writeArtifacts(&recorded)
+	report, err := GateRelease(recorded, recordedRoot)
 	if err != nil || !report.Passed || report.ModelMode != ModelModeRecord {
 		t.Fatalf("recorded holdout did not pass release gate: report=%+v err=%v", report, err)
 	}
-	if _, err = GateRelease(makeObservations(ModelModeReplay, suite)); err == nil {
+	replayed := makeObservations(ModelModeReplay, suite)
+	replayRoot := writeArtifacts(&replayed)
+	if _, err = GateRelease(replayed, replayRoot); err == nil {
 		t.Fatal("replay evidence entered the release gate")
 	}
 	unpriced := suite
 	unpriced.Pricing = Pricing{}
 	unpriced, _ = SealSuite(unpriced)
-	if _, err = GateRelease(makeObservations(ModelModeRecord, unpriced)); err == nil {
+	if _, err = GateRelease(makeObservations(ModelModeRecord, unpriced), recordedRoot); err == nil {
 		t.Fatal("unpriced evidence entered the release gate")
 	}
 	development := suite
 	development.Split, development.Frozen = SplitDevelopment, false
 	development, _ = SealSuite(development)
-	if _, err = GateRelease(makeObservations(ModelModeRecord, development)); err == nil {
+	if _, err = GateRelease(makeObservations(ModelModeRecord, development), recordedRoot); err == nil {
 		t.Fatal("development evidence entered the release gate")
+	}
+	tapePath := filepath.Join(recordedRoot, "runs", "case-1", "domainry", "model.tape.json")
+	if err = os.WriteFile(tapePath, []byte(`{"tampered":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = GateRelease(recorded, recordedRoot); err == nil {
+		t.Fatal("tampered tape entered the release gate")
 	}
 }
 

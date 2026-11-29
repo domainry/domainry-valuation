@@ -94,6 +94,9 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 	if result.ModelMode == ModelModeLive && (result.ModelTapeSHA256 != "" || result.ModelExchanges != 0) || result.ModelMode != ModelModeLive && !sha256Text.MatchString(result.ModelTapeSHA256) {
 		return fmt.Errorf("evaluation observation %s/%s model tape is invalid", result.CaseID, result.AgentID)
 	}
+	if result.ModelMode != ModelModeLive && result.ModelExchanges < result.Usage.ModelCalls {
+		return fmt.Errorf("evaluation observation %s/%s model call evidence is incomplete", result.CaseID, result.AgentID)
+	}
 	usage := result.Usage
 	if usage.ModelCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.ModelCalls > suite.Budget.MaxSteps || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
 		return fmt.Errorf("evaluation observation %s/%s exceeds its frozen budget", result.CaseID, result.AgentID)

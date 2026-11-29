@@ -17,7 +17,7 @@ The gate sequence is:
 2. Replace the template's non-routable model identity and zero pricing.
 3. Seal the package once; asset drift after sealing is an error.
 4. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
-5. Invoke `domainry-evaluation gate -input observations.json`.
+5. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
 6. Publish the sealed suite, observations, report and artifact hashes together.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and

@@ -270,6 +270,10 @@ func (controller *modelTapeController) FailureResults(specs []FailureInjectionSp
 	controller.mu.Lock()
 	exchanges := append([]modelTapeExchange(nil), controller.tape.Exchanges...)
 	controller.mu.Unlock()
+	return failureResultsFromExchanges(exchanges, specs)
+}
+
+func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureInjectionSpec) []FailureInjectionResult {
 	results := make([]FailureInjectionResult, 0, len(specs))
 	for _, spec := range specs {
 		result := FailureInjectionResult{ID: spec.ID}

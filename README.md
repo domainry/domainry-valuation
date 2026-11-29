@@ -70,7 +70,9 @@ go run ./cmd/domainry-evaluation score \
   -input observations.json -output -
 
 go run ./cmd/domainry-evaluation gate \
-  -input holdout-observations.json -output release-report.json
+  -input holdout-observations.json \
+  -artifacts-root /new/evaluation-artifacts \
+  -output release-report.json
 ```
 
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,

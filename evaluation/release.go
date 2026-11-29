@@ -3,13 +3,14 @@ package evaluation
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 )
 
 // GateRelease is the strict release entry point. Evaluate remains useful for
 // development and replay diagnostics; this function rejects evidence that did
 // not come from a recorded, live, frozen holdout with real pricing metadata.
-func GateRelease(observations ObservationSuite) (Report, error) {
+func GateRelease(observations ObservationSuite, artifactRoot string) (Report, error) {
 	suite := observations.Suite
 	if suite.Split != SplitHoldout || !suite.Frozen || !suite.Gates.RequireLiveModel {
 		return Report{}, fmt.Errorf("release gate requires a frozen holdout with live-model enforcement")
@@ -22,6 +23,41 @@ func GateRelease(observations ObservationSuite) (Report, error) {
 	if strings.Contains(modelIdentity, "replace-before-seal") || endpoint == nil || strings.HasSuffix(strings.ToLower(endpoint.Hostname()), ".invalid") {
 		return Report{}, fmt.Errorf("release gate rejects placeholder model routing")
 	}
+	if strings.TrimSpace(artifactRoot) == "" {
+		return Report{}, fmt.Errorf("release gate requires the recorded artifact root")
+	}
+	root, err := filepath.Abs(artifactRoot)
+	if err != nil {
+		return Report{}, fmt.Errorf("resolve release artifact root: %w", err)
+	}
+	caseByID := map[string]CaseSpec{}
+	for _, item := range suite.Cases {
+		caseByID[item.ID] = item
+	}
+	agentByID := map[string]AgentSpec{}
+	for _, agent := range suite.Agents {
+		agentByID[agent.ID] = agent
+	}
+	for _, result := range observations.Results {
+		item, caseOK := caseByID[result.CaseID]
+		agent, agentOK := agentByID[result.AgentID]
+		if !caseOK || !agentOK {
+			return Report{}, fmt.Errorf("release artifact identity is invalid")
+		}
+		path := filepath.Join(root, "runs", item.ID, agent.ID, "model.tape.json")
+		digest, digestErr := FileSHA256(path)
+		if digestErr != nil || digest != result.ModelTapeSHA256 {
+			return Report{}, fmt.Errorf("release model tape %s/%s hash is invalid", item.ID, agent.ID)
+		}
+		var tape modelTape
+		if err = decodeStrictJSONFile(path, &tape); err != nil || validateModelTape(tape, suite, item, agent) != nil || len(tape.Exchanges) != result.ModelExchanges {
+			return Report{}, fmt.Errorf("release model tape %s/%s evidence is invalid", item.ID, agent.ID)
+		}
+		expectedFailures := failureResultsFromExchanges(tape.Exchanges, item.FailureInjections)
+		if !equalFailureResults(expectedFailures, result.FailureInjections) {
+			return Report{}, fmt.Errorf("release model tape %s/%s failure evidence drifted", item.ID, agent.ID)
+		}
+	}
 	report, err := Evaluate(observations)
 	if err != nil {
 		return Report{}, err
@@ -30,4 +66,16 @@ func GateRelease(observations ObservationSuite) (Report, error) {
 		return Report{}, fmt.Errorf("release gate requires recorded live-model evidence")
 	}
 	return report, nil
+}
+
+func equalFailureResults(left, right []FailureInjectionResult) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }

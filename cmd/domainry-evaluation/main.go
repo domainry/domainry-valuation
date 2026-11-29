@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/domainry/domainry-evaluation/evaluation"
@@ -130,7 +131,11 @@ func scoreCommand(args []string, stdout, stderr io.Writer, release bool) int {
 	flags.SetOutput(stderr)
 	input := flags.String("input", "", "observation JSON")
 	output := flags.String("output", "-", "exclusive report JSON path or -")
+	artifacts := flags.String("artifacts-root", "", "recorded run artifact root (required by gate)")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *input == "" {
+		return 2
+	}
+	if release && strings.TrimSpace(*artifacts) == "" || !release && strings.TrimSpace(*artifacts) != "" {
 		return 2
 	}
 	var observations evaluation.ObservationSuite
@@ -141,7 +146,7 @@ func scoreCommand(args []string, stdout, stderr io.Writer, release bool) int {
 	var report evaluation.Report
 	var err error
 	if release {
-		report, err = evaluation.GateRelease(observations)
+		report, err = evaluation.GateRelease(observations, *artifacts)
 	} else {
 		report, err = evaluation.Evaluate(observations)
 	}
