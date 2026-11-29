@@ -160,9 +160,6 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	fail := func(code string) {
 		observation.AgentStatus, observation.ErrorCode = RunFailed, code
 		observation.Accepted = false
-		if len(observation.Requirements) == 0 {
-			observation.Requirements = failedRequirementResults(item, code)
-		}
 	}
 	if credential == "" {
 		fail("model_credential_missing")
@@ -933,14 +930,6 @@ func writeWebCaptures(path, caseID, agentID string, repetition int, values map[s
 	}
 	raw = append(raw, '\n')
 	return os.WriteFile(path, raw, 0o600)
-}
-
-func failedRequirementResults(item CaseSpec, code string) []RequirementResult {
-	results := make([]RequirementResult, 0, len(item.Requirements))
-	for _, requirement := range item.Requirements {
-		results = append(results, RequirementResult{ID: requirement.ID, Explanation: code})
-	}
-	return results
 }
 
 func containsInt(values []int, target int) bool {

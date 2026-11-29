@@ -26,6 +26,8 @@ const credentialLeakEnvironment = "DOMAINRY_EVALUATION_TEST_LEAK_CREDENTIAL"
 
 const processLogFloodEnvironment = "DOMAINRY_EVALUATION_TEST_LOG_FLOOD"
 
+const webExitBeforeReadyEnvironment = "DOMAINRY_EVALUATION_WEB_TEST_EXIT_BEFORE_READY"
+
 func TestProcessLogFloodHelper(t *testing.T) {
 	if os.Getenv(processLogFloodEnvironment) != "1" {
 		return
@@ -35,6 +37,9 @@ func TestProcessLogFloodHelper(t *testing.T) {
 
 func TestWebEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv(webHelperEnvironment) != "1" {
+		return
+	}
+	if os.Getenv(webExitBeforeReadyEnvironment) == "1" {
 		return
 	}
 	address := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_ADDRESS")
@@ -618,6 +623,37 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	replayReport, err := Evaluate(replayed)
 	if err != nil || !replayReport.Passed || len(replayed.Results) != len(recorded.Results) || upstreamCalls.Load() != 2 {
 		t.Fatalf("unexpected web replay: observations=%+v report=%+v upstream=%d err=%v", replayed.Results, replayReport, upstreamCalls.Load(), err)
+	}
+
+	earlySuite := suite
+	earlySuite.Split, earlySuite.Frozen = SplitHoldout, true
+	earlySuite.DatasetSHA256, earlySuite.MethodSHA256 = "", ""
+	earlySuite.Gates.RequireLiveModel = true
+	earlySuite.Web = &WebSpec{}
+	*earlySuite.Web = *suite.Web
+	earlySuite.Web.Environment = map[string]string{}
+	for name, value := range suite.Web.Environment {
+		earlySuite.Web.Environment[name] = value
+	}
+	earlySuite.Web.Environment[webExitBeforeReadyEnvironment] = "1"
+	earlySuite, err = SealSuite(earlySuite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", modelCredential)
+	earlyRoot := filepath.Join(t.TempDir(), "pre-verifier-failure")
+	early, err := RunSuite(t.Context(), earlySuite, RunOptions{BaseDirectory: base, OutputDirectory: earlyRoot, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{webHelperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
+	if err != nil {
+		t.Fatalf("pre-verifier Web failure escaped the scoring matrix: %v", err)
+	}
+	for _, result := range early.Results {
+		if result.AgentStatus != RunFailed || result.VerifierPassed || len(result.Requirements) != 0 || result.ErrorCode != "web_process_not_ready" {
+			t.Fatalf("pre-verifier Web failure claimed verifier evidence: %+v", result)
+		}
+	}
+	earlyReport, err := GateRelease(early, earlyRoot)
+	if err != nil || earlyReport.Passed {
+		t.Fatalf("pre-verifier Web failure was not retained as a valid failed release: report=%+v err=%v", earlyReport, err)
 	}
 }
 
