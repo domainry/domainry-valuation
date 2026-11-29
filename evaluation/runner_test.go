@@ -130,7 +130,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	t.Setenv(helperEnvironment, "1")
 	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", "sentinel-evaluation-credential")
 	output := filepath.Join(t.TempDir(), "evaluation-output")
-	observations, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: output, AdditionalSafeEnvNames: []string{helperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
+	observations, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: output, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{helperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +140,11 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	}
 	if !report.Passed || report.Arms[0].Successes != 0 || report.Arms[1].Successes != 1 || len(observations.Results) != 2 {
 		t.Fatalf("unexpected evaluation: observations=%+v report=%+v", observations.Results, report)
+	}
+	for _, result := range observations.Results {
+		if result.ModelMode != ModelModeRecord || !sha256Text.MatchString(result.ModelTapeSHA256) || result.ModelExchanges != 0 {
+			t.Fatalf("record observation has invalid tape evidence: %+v", result)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(output, "runs", "case-1", "control", "workspace", "fixed.txt")); !os.IsNotExist(err) {
 		t.Fatalf("control workspace observed candidate effect: %v", err)
@@ -158,6 +163,21 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", "")
+	replayOutput := filepath.Join(t.TempDir(), "evaluation-replay")
+	replayed, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: replayOutput, ModelMode: ModelModeReplay, ReplayDirectory: output, AdditionalSafeEnvNames: []string{helperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayReport, err := Evaluate(replayed)
+	if err != nil || !replayReport.Passed || len(replayed.Results) != len(observations.Results) {
+		t.Fatalf("unexpected replay: observations=%+v report=%+v err=%v", replayed.Results, replayReport, err)
+	}
+	for index := range replayed.Results {
+		if replayed.Results[index].ModelMode != ModelModeReplay || replayed.Results[index].ModelTapeSHA256 != observations.Results[index].ModelTapeSHA256 {
+			t.Fatalf("replay tape drift at %d: record=%+v replay=%+v", index, observations.Results[index], replayed.Results[index])
+		}
 	}
 }
 

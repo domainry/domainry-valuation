@@ -1,0 +1,419 @@
+package evaluation
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	modelTapeSchema  = "domainry_evaluation_model_tape"
+	modelTapeVersion = 1
+	maxModelTapeBody = 16 * 1024 * 1024
+	failureHeader    = "X-Domainry-Evaluation-Failure-ID"
+	workspaceMarker  = "${DOMAINRY_EVALUATION_WORKSPACE}"
+	runRootMarker    = "${DOMAINRY_EVALUATION_RUN_ROOT}"
+)
+
+type modelTape struct {
+	Schema           string              `json:"schema"`
+	Version          int                 `json:"version"`
+	DatasetSHA256    string              `json:"dataset_sha256"`
+	CaseID           string              `json:"case_id"`
+	AgentID          string              `json:"agent_id"`
+	ModelFingerprint string              `json:"model_fingerprint"`
+	Protocol         string              `json:"protocol"`
+	Exchanges        []modelTapeExchange `json:"exchanges"`
+	EvidenceSHA256   string              `json:"evidence_sha256"`
+}
+
+type modelTapeExchange struct {
+	Sequence          int                 `json:"sequence"`
+	Method            string              `json:"method"`
+	Path              string              `json:"path"`
+	RequestSHA256     string              `json:"request_sha256"`
+	ResponseStatus    int                 `json:"response_status"`
+	ResponseHeaders   map[string][]string `json:"response_headers,omitempty"`
+	ResponseBody      []byte              `json:"response_body"`
+	ResponseSHA256    string              `json:"response_sha256"`
+	InjectedFailureID string              `json:"injected_failure_id,omitempty"`
+}
+
+type modelTapeController struct {
+	mu         sync.Mutex
+	server     *httptest.Server
+	closeOnce  sync.Once
+	mode       string
+	upstream   *url.URL
+	basePath   string
+	workspace  string
+	runRoot    string
+	credential string
+	tape       modelTape
+	next       int
+	firstErr   error
+}
+
+func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, workspace, runRoot, credential string) (*modelTapeController, error) {
+	upstream, err := parseTapeEndpoint(rawUpstream)
+	if err != nil {
+		return nil, err
+	}
+	original, err := parseTapeEndpoint(suite.Model.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	controller := &modelTapeController{
+		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), workspace: workspace, runRoot: runRoot, credential: credential,
+		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol},
+	}
+	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
+	return controller, nil
+}
+
+func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent AgentSpec, workspace, runRoot string) (*modelTapeController, error) {
+	if _, err := FileSHA256(path); err != nil {
+		return nil, fmt.Errorf("validate evaluation model tape file: %w", err)
+	}
+	var tape modelTape
+	if err := decodeStrictJSONFile(path, &tape); err != nil {
+		return nil, fmt.Errorf("read evaluation model tape: %w", err)
+	}
+	if err := validateModelTape(tape, suite, item, agent); err != nil {
+		return nil, err
+	}
+	original, err := parseTapeEndpoint(suite.Model.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	controller := &modelTapeController{mode: ModelModeReplay, basePath: original.EscapedPath(), workspace: workspace, runRoot: runRoot, tape: tape}
+	controller.server = httptest.NewServer(http.HandlerFunc(controller.replay))
+	return controller, nil
+}
+
+func parseTapeEndpoint(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("evaluation model tape endpoint is invalid")
+	}
+	return parsed, nil
+}
+
+func (controller *modelTapeController) BaseURL() string {
+	return controller.server.URL + controller.basePath
+}
+
+func (controller *modelTapeController) Close() {
+	controller.closeOnce.Do(func() { controller.server.Close() })
+}
+
+func (controller *modelTapeController) record(writer http.ResponseWriter, request *http.Request) {
+	body, err := readBoundedBody(request.Body)
+	if err != nil {
+		controller.fail(writer, http.StatusRequestEntityTooLarge, err)
+		return
+	}
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	sequence := controller.reserveSequence()
+	exchange := modelTapeExchange{
+		Sequence: sequence, Method: request.Method, Path: request.URL.RequestURI(),
+		RequestSHA256: digestBytes(controller.normalize(body)),
+	}
+	outgoing := request.Clone(request.Context())
+	outgoing.RequestURI = ""
+	outgoing.URL.Scheme, outgoing.URL.Host = controller.upstream.Scheme, controller.upstream.Host
+	outgoing.Host = controller.upstream.Host
+	outgoing.Body = io.NopCloser(bytes.NewReader(body))
+	response, roundTripErr := http.DefaultTransport.RoundTrip(outgoing)
+	if roundTripErr != nil {
+		exchange.ResponseStatus = http.StatusBadGateway
+		exchange.ResponseHeaders = map[string][]string{"Content-Type": {"application/json"}}
+		exchange.ResponseBody = []byte(`{"error":{"type":"evaluation_upstream_unavailable"}}`)
+	} else {
+		exchange.ResponseStatus = response.StatusCode
+		exchange.ResponseHeaders = safeResponseHeaders(response.Header)
+		exchange.InjectedFailureID = response.Header.Get(failureHeader)
+		exchange.ResponseBody, err = readBoundedBody(response.Body)
+		_ = response.Body.Close()
+		if err != nil {
+			controller.setError(err)
+			controller.fail(writer, http.StatusBadGateway, err)
+			return
+		}
+	}
+	rawResponse := append([]byte(nil), exchange.ResponseBody...)
+	exchange.ResponseBody = controller.normalize(exchange.ResponseBody)
+	exchange.ResponseSHA256 = digestBytes(exchange.ResponseBody)
+	controller.addExchange(exchange)
+	writeProxyResponse(writer, exchange.ResponseStatus, exchange.ResponseHeaders, rawResponse)
+}
+
+func (controller *modelTapeController) replay(writer http.ResponseWriter, request *http.Request) {
+	body, err := readBoundedBody(request.Body)
+	if err != nil {
+		controller.fail(writer, http.StatusRequestEntityTooLarge, err)
+		return
+	}
+	controller.mu.Lock()
+	if controller.next >= len(controller.tape.Exchanges) {
+		controller.firstErrorLocked(fmt.Errorf("evaluation model replay received an unexpected request %d", controller.next+1))
+		controller.mu.Unlock()
+		controller.fail(writer, http.StatusConflict, errors.New("model replay exhausted"))
+		return
+	}
+	exchange := controller.tape.Exchanges[controller.next]
+	controller.next++
+	actualDigest := digestBytes(controller.normalize(body))
+	if exchange.Sequence != controller.next || exchange.Method != request.Method || exchange.Path != request.URL.RequestURI() || exchange.RequestSHA256 != actualDigest {
+		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from its tape", controller.next))
+		controller.mu.Unlock()
+		controller.fail(writer, http.StatusConflict, errors.New("model replay request drift"))
+		return
+	}
+	controller.mu.Unlock()
+	writeProxyResponse(writer, exchange.ResponseStatus, exchange.ResponseHeaders, controller.denormalize(exchange.ResponseBody))
+}
+
+func (controller *modelTapeController) reserveSequence() int {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	controller.next++
+	return controller.next
+}
+
+func (controller *modelTapeController) addExchange(exchange modelTapeExchange) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	controller.tape.Exchanges = append(controller.tape.Exchanges, exchange)
+}
+
+func (controller *modelTapeController) setError(err error) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	controller.firstErrorLocked(err)
+}
+
+func (controller *modelTapeController) firstErrorLocked(err error) {
+	if controller.firstErr == nil {
+		controller.firstErr = err
+	}
+}
+
+func (controller *modelTapeController) fail(writer http.ResponseWriter, status int, err error) {
+	controller.setError(err)
+	writeProxyResponse(writer, status, map[string][]string{"Content-Type": {"application/json"}}, []byte(`{"error":{"type":"evaluation_model_tape_failure"}}`))
+}
+
+func (controller *modelTapeController) AssertConsumed() error {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if controller.firstErr != nil {
+		return controller.firstErr
+	}
+	if controller.mode == ModelModeReplay && controller.next != len(controller.tape.Exchanges) {
+		return fmt.Errorf("evaluation model replay consumed %d of %d exchanges", controller.next, len(controller.tape.Exchanges))
+	}
+	return nil
+}
+
+func (controller *modelTapeController) Write(path string) (string, int, error) {
+	controller.mu.Lock()
+	tape := controller.tape
+	firstErr := controller.firstErr
+	controller.mu.Unlock()
+	if firstErr != nil {
+		return "", 0, firstErr
+	}
+	sort.Slice(tape.Exchanges, func(i, j int) bool { return tape.Exchanges[i].Sequence < tape.Exchanges[j].Sequence })
+	for index, exchange := range tape.Exchanges {
+		if exchange.Sequence != index+1 || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
+			return "", 0, fmt.Errorf("evaluation model tape exchange sequence is invalid")
+		}
+	}
+	sealed, err := sealModelTape(tape)
+	if err != nil {
+		return "", 0, err
+	}
+	raw, err := json.MarshalIndent(sealed, "", "  ")
+	if err != nil {
+		return "", 0, err
+	}
+	raw = append(raw, '\n')
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", 0, err
+	}
+	if _, err = file.Write(raw); err != nil {
+		_ = file.Close()
+		return "", 0, err
+	}
+	if err = file.Close(); err != nil {
+		return "", 0, err
+	}
+	digest, err := FileSHA256(path)
+	return digest, len(sealed.Exchanges), err
+}
+
+func (controller *modelTapeController) FailureResults(specs []FailureInjectionSpec) []FailureInjectionResult {
+	controller.mu.Lock()
+	exchanges := append([]modelTapeExchange(nil), controller.tape.Exchanges...)
+	controller.mu.Unlock()
+	results := make([]FailureInjectionResult, 0, len(specs))
+	for _, spec := range specs {
+		result := FailureInjectionResult{ID: spec.ID}
+		for index, exchange := range exchanges {
+			if exchange.InjectedFailureID == spec.ID {
+				result.Injected = true
+				result.Recovered = index+1 < len(exchanges)
+				break
+			}
+		}
+		results = append(results, result)
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
+	return results
+}
+
+func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec) error {
+	if tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || tape.DatasetSHA256 != suite.DatasetSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Protocol != suite.Model.Protocol {
+		return fmt.Errorf("evaluation model tape identity is invalid")
+	}
+	sealed, err := sealModelTape(tape)
+	if err != nil || sealed.EvidenceSHA256 != tape.EvidenceSHA256 {
+		return fmt.Errorf("evaluation model tape evidence is invalid")
+	}
+	for index, exchange := range tape.Exchanges {
+		if exchange.Sequence != index+1 || exchange.Method == "" || exchange.Path == "" || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
+			return fmt.Errorf("evaluation model tape exchange %d is invalid", index+1)
+		}
+	}
+	return nil
+}
+
+func sealModelTape(tape modelTape) (modelTape, error) {
+	tape.EvidenceSHA256 = ""
+	digest, err := hashJSON(tape)
+	if err != nil {
+		return tape, err
+	}
+	tape.EvidenceSHA256 = digest
+	return tape, nil
+}
+
+func decodeStrictJSONFile(path string, target any) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(target); err != nil {
+		return err
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("JSON document has trailing content")
+	}
+	return nil
+}
+
+func readBoundedBody(body io.ReadCloser) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, maxModelTapeBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxModelTapeBody {
+		return nil, fmt.Errorf("evaluation model traffic exceeds %d bytes", maxModelTapeBody)
+	}
+	return raw, nil
+}
+
+func safeResponseHeaders(headers http.Header) map[string][]string {
+	out := map[string][]string{}
+	for name, values := range headers {
+		canonical := http.CanonicalHeaderKey(name)
+		lower := strings.ToLower(canonical)
+		if strings.EqualFold(canonical, failureHeader) || isHopHeader(canonical) || strings.Contains(lower, "authorization") || strings.Contains(lower, "cookie") || strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "api-key") {
+			continue
+		}
+		out[canonical] = append([]string(nil), values...)
+	}
+	return out
+}
+
+func writeProxyResponse(writer http.ResponseWriter, status int, headers map[string][]string, body []byte) {
+	for name, values := range headers {
+		if isHopHeader(name) || strings.EqualFold(name, failureHeader) || strings.EqualFold(name, "Content-Length") {
+			continue
+		}
+		for _, value := range values {
+			writer.Header().Add(name, value)
+		}
+	}
+	writer.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writer.WriteHeader(status)
+	_, _ = writer.Write(body)
+}
+
+func isHopHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade":
+		return true
+	default:
+		return false
+	}
+}
+
+func (controller *modelTapeController) normalize(value []byte) []byte {
+	out := replaceTapePaths(value, [][2]string{{controller.workspace, workspaceMarker}, {controller.runRoot, runRootMarker}}, true)
+	if controller.credential != "" {
+		out = bytes.ReplaceAll(out, []byte(controller.credential), []byte("${DOMAINRY_EVALUATION_REDACTED_CREDENTIAL}"))
+	}
+	return out
+}
+
+func (controller *modelTapeController) denormalize(value []byte) []byte {
+	return replaceTapePaths(value, [][2]string{{workspaceMarker, controller.workspace}, {runRootMarker, controller.runRoot}}, false)
+}
+
+func replaceTapePaths(value []byte, replacements [][2]string, normalize bool) []byte {
+	sort.Slice(replacements, func(i, j int) bool { return len(replacements[i][0]) > len(replacements[j][0]) })
+	out := append([]byte(nil), value...)
+	for _, replacement := range replacements {
+		from, to := replacement[0], replacement[1]
+		if from == "" {
+			continue
+		}
+		if normalize {
+			escaped := strings.Trim(strconv.Quote(from), `"`)
+			out = bytes.ReplaceAll(out, []byte(escaped), []byte(to))
+			out = bytes.ReplaceAll(out, []byte(from), []byte(to))
+			continue
+		}
+		escaped := strings.Trim(strconv.Quote(to), `"`)
+		out = bytes.ReplaceAll(out, []byte(from), []byte(escaped))
+	}
+	return out
+}
+
+func digestBytes(value []byte) string {
+	digest := sha256.Sum256(value)
+	return hex.EncodeToString(digest[:])
+}

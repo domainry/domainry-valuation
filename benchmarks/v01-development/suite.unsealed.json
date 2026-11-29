@@ -151,6 +151,7 @@
     "max_input_token_ratio": 1.2,
     "max_p95_duration_ratio": 1.5,
     "max_cost_ratio": 1.2,
-    "require_success_nonregression": true
+    "require_success_nonregression": true,
+    "require_live_model": true
   }
 }

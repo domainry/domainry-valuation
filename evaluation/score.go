@@ -27,6 +27,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		agentIDs[agent.ID] = true
 	}
 	seen := map[string]bool{}
+	modelMode := ""
 	metrics := map[string]*ArmMetrics{}
 	durations := map[string][]int64{}
 	for _, result := range observations.Results {
@@ -41,6 +42,11 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		}
 		if err = validateObservation(observations.Suite, item, result); err != nil {
 			return Report{}, err
+		}
+		if modelMode == "" {
+			modelMode = result.ModelMode
+		} else if modelMode != result.ModelMode {
+			return Report{}, fmt.Errorf("evaluation observation model modes are mixed")
 		}
 		seen[key] = true
 		arm := metrics[result.AgentID]
@@ -68,7 +74,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		P95DurationRatio: ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
 		CostRatio:        ratio(candidate.CostMicros, baseline.CostMicros),
 	}
-	gates := evaluateGates(observations.Suite, candidate, baseline, comparison)
+	gates := evaluateGates(observations.Suite, candidate, baseline, comparison, modelMode)
 	passed := true
 	for _, gate := range gates {
 		passed = passed && gate.Passed
@@ -76,13 +82,17 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	return Report{
 		Schema: ReportSchema, Version: ContractVersion, SuiteID: observations.Suite.ID, SuiteSHA256: suiteHash,
 		DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256,
-		ScorerVersion: observations.Suite.ScorerVersion, Passed: passed, Arms: arms, Comparison: comparison, Gates: gates,
+		ScorerVersion: observations.Suite.ScorerVersion, ModelMode: modelMode, Passed: passed, Arms: arms, Comparison: comparison, Gates: gates,
 	}, nil
 }
 
 func validateObservation(suite Suite, item CaseSpec, result CaseObservation) error {
-	if result.AgentStatus != RunCompleted && result.AgentStatus != RunFailed && result.AgentStatus != RunCancelled || result.DurationMillis < 0 || result.InjectedFailures < 0 || result.RecoveredFailures < 0 || result.RecoveredFailures > result.InjectedFailures || result.HumanInterventions < 0 {
+	validModelMode := result.ModelMode == ModelModeLive || result.ModelMode == ModelModeRecord || result.ModelMode == ModelModeReplay
+	if result.AgentStatus != RunCompleted && result.AgentStatus != RunFailed && result.AgentStatus != RunCancelled || result.DurationMillis < 0 || result.InjectedFailures < 0 || result.RecoveredFailures < 0 || result.RecoveredFailures > result.InjectedFailures || result.HumanInterventions < 0 || !validModelMode || result.ModelExchanges < 0 {
 		return fmt.Errorf("evaluation observation %s/%s is invalid", result.CaseID, result.AgentID)
+	}
+	if result.ModelMode == ModelModeLive && (result.ModelTapeSHA256 != "" || result.ModelExchanges != 0) || result.ModelMode != ModelModeLive && !sha256Text.MatchString(result.ModelTapeSHA256) {
+		return fmt.Errorf("evaluation observation %s/%s model tape is invalid", result.CaseID, result.AgentID)
 	}
 	usage := result.Usage
 	if usage.ModelCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.ModelCalls > suite.Budget.MaxSteps || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
@@ -207,7 +217,7 @@ func ratio(candidate, baseline int64) *float64 {
 	return &value
 }
 
-func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison) []GateResult {
+func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, modelMode string) []GateResult {
 	gates := suite.Gates
 	out := []GateResult{
 		gateFloat("success_rate", candidate.SuccessRate >= gates.MinSuccessRate, candidate.SuccessRate, gates.MinSuccessRate),
@@ -223,6 +233,9 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 	}
 	if gates.RequireSuccessNonregress {
 		out = append(out, gateFloat("success_nonregression", candidate.SuccessRate >= baseline.SuccessRate, candidate.SuccessRate, baseline.SuccessRate))
+	}
+	if gates.RequireLiveModel {
+		out = append(out, GateResult{Key: "live_model_execution", Passed: modelMode == ModelModeLive || modelMode == ModelModeRecord, Actual: modelMode, Limit: "live_or_record"})
 	}
 	return out
 }

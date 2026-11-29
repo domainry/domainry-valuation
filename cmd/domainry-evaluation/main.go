@@ -77,6 +77,8 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	observationsPath := flags.String("observations", "", "exclusive observation JSON path")
 	reportPath := flags.String("report", "", "exclusive report JSON path or -")
 	outerSandbox := flags.Bool("outer-sandbox-attested", false, "attest that this process already runs inside the task sandbox")
+	modelMode := flags.String("model-mode", evaluation.ModelModeRecord, "model traffic mode: live, record, or replay")
+	replayRoot := flags.String("replay-root", "", "prior evaluation artifact root for replay mode")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *suitePath == "" || *outputRoot == "" || *observationsPath == "" || *reportPath == "" {
 		return 2
 	}
@@ -92,6 +94,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	observations, err := evaluation.RunSuite(ctx, suite, evaluation.RunOptions{
 		BaseDirectory: filepath.Dir(absSuite), OutputDirectory: *outputRoot, OuterSandboxAttested: *outerSandbox,
+		ModelMode: *modelMode, ReplayDirectory: *replayRoot,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "run suite:", err)

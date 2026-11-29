@@ -99,6 +99,7 @@ func (controller *modelFailureController) Close() { controller.server.Close() }
 func writeInjectedModelError(writer http.ResponseWriter, status int, code string) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.Header().Set("Retry-After", "0")
+	writer.Header().Set("X-Domainry-Evaluation-Failure-ID", code)
 	writer.WriteHeader(status)
 	_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]string{"type": "evaluation_injected_failure", "code": code, "message": "transient model failure injected by evaluator"}})
 }

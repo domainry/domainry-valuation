@@ -14,6 +14,9 @@ const (
 	AgentDomainry     = "domainry_headless_v1"
 	AgentJSONCommand  = "json_command_v1"
 	FailureModelHTTP  = "model_http_once"
+	ModelModeLive     = "live"
+	ModelModeRecord   = "record"
+	ModelModeReplay   = "replay"
 	RunCompleted      = "completed"
 	RunFailed         = "failed"
 	RunCancelled      = "cancelled"
@@ -121,6 +124,7 @@ type Gates struct {
 	MaxP95DurationRatio      float64  `json:"max_p95_duration_ratio"`
 	MaxCostRatio             float64  `json:"max_cost_ratio"`
 	RequireSuccessNonregress bool     `json:"require_success_nonregression"`
+	RequireLiveModel         bool     `json:"require_live_model"`
 }
 
 type Usage struct {
@@ -161,6 +165,9 @@ type CaseObservation struct {
 	RecoveredFailures  int                      `json:"recovered_failures"`
 	HumanInterventions int                      `json:"human_interventions"`
 	DurationMillis     int64                    `json:"duration_ms"`
+	ModelMode          string                   `json:"model_mode"`
+	ModelTapeSHA256    string                   `json:"model_tape_sha256,omitempty"`
+	ModelExchanges     int                      `json:"model_exchanges"`
 	Usage              Usage                    `json:"usage"`
 	ErrorCode          string                   `json:"error_code,omitempty"`
 	EvidenceSHA256     string                   `json:"evidence_sha256"`
@@ -223,6 +230,7 @@ type Report struct {
 	DatasetSHA256 string       `json:"dataset_sha256"`
 	MethodSHA256  string       `json:"method_sha256"`
 	ScorerVersion string       `json:"scorer_version"`
+	ModelMode     string       `json:"model_mode"`
 	Passed        bool         `json:"passed"`
 	Arms          []ArmMetrics `json:"arms"`
 	Comparison    Comparison   `json:"comparison"`

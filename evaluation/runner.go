@@ -24,6 +24,8 @@ type RunOptions struct {
 	OutputDirectory        string
 	OuterSandboxAttested   bool
 	AdditionalSafeEnvNames []string
+	ModelMode              string
+	ReplayDirectory        string
 }
 
 type genericAgentResult struct {
@@ -91,6 +93,23 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 		return ObservationSuite{}, fmt.Errorf("evaluation output must be outside the immutable input root")
 	}
 	options.BaseDirectory, options.OutputDirectory = base, output
+	if options.ModelMode == "" {
+		options.ModelMode = ModelModeLive
+	}
+	if options.ModelMode != ModelModeLive && options.ModelMode != ModelModeRecord && options.ModelMode != ModelModeReplay {
+		return ObservationSuite{}, fmt.Errorf("evaluation model mode is invalid")
+	}
+	if options.ModelMode == ModelModeReplay {
+		if strings.TrimSpace(options.ReplayDirectory) == "" {
+			return ObservationSuite{}, fmt.Errorf("evaluation replay directory is required")
+		}
+		options.ReplayDirectory, err = filepath.Abs(options.ReplayDirectory)
+		if err != nil {
+			return ObservationSuite{}, fmt.Errorf("resolve evaluation replay directory: %w", err)
+		}
+	} else if strings.TrimSpace(options.ReplayDirectory) != "" {
+		return ObservationSuite{}, fmt.Errorf("evaluation replay directory is only valid in replay mode")
+	}
 	if err = verifyAssets(suite, base); err != nil {
 		return ObservationSuite{}, err
 	}
@@ -162,15 +181,58 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 		return CaseObservation{}, err
 	}
 	modelBaseURL := suite.Model.BaseURL
-	failures, err := newModelFailureController(modelBaseURL, item.FailureInjections)
-	if err != nil {
-		return CaseObservation{}, err
+	credential := os.Getenv(suite.Model.CredentialEnv)
+	if options.ModelMode == ModelModeReplay && credential == "" {
+		credential = "domainry-evaluation-local-replay"
+	}
+	var failures *modelFailureController
+	var tape *modelTapeController
+	if options.ModelMode == ModelModeReplay {
+		tapePath := filepath.Join(options.ReplayDirectory, "runs", item.ID, agent.ID, "model.tape.json")
+		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, workspace, runRoot)
+		if err != nil {
+			return CaseObservation{}, err
+		}
+		modelBaseURL = tape.BaseURL()
+	} else {
+		failures, err = newModelFailureController(modelBaseURL, item.FailureInjections)
+		if err != nil {
+			return CaseObservation{}, err
+		}
+		if failures != nil {
+			modelBaseURL = failures.BaseURL()
+		}
+		if options.ModelMode == ModelModeRecord {
+			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, workspace, runRoot, credential)
+			if err != nil {
+				if failures != nil {
+					failures.Close()
+				}
+				return CaseObservation{}, err
+			}
+			modelBaseURL = tape.BaseURL()
+		}
 	}
 	if failures != nil {
 		defer failures.Close()
-		modelBaseURL = failures.BaseURL()
 	}
-	agentResult, parsed := executeAgent(ctx, suite, item, agent, workspace, promptPath, runRoot, options, modelBaseURL)
+	if tape != nil {
+		defer tape.Close()
+	}
+	agentResult, parsed := executeAgent(ctx, suite, item, agent, workspace, promptPath, runRoot, options, modelBaseURL, credential)
+	parsed.ModelMode = options.ModelMode
+	if tape != nil {
+		tape.Close()
+		if options.ModelMode == ModelModeReplay {
+			if err = tape.AssertConsumed(); err != nil {
+				return CaseObservation{}, err
+			}
+		}
+		parsed.ModelTapeSHA256, parsed.ModelExchanges, err = tape.Write(filepath.Join(runRoot, "model.tape.json"))
+		if err != nil {
+			return CaseObservation{}, err
+		}
+	}
 	after, treeErr := treeEntries(workspace)
 	if treeErr != nil {
 		return CaseObservation{}, treeErr
@@ -184,15 +246,17 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	parsed.DurationMillis = agentResult.Duration.Milliseconds()
 	parsed.VerifierPassed = verification.Passed
 	parsed.Requirements = verification.Requirements
-	if failures != nil {
+	if options.ModelMode == ModelModeReplay && tape != nil {
+		parsed.FailureInjections = tape.FailureResults(item.FailureInjections)
+	} else if failures != nil {
 		parsed.FailureInjections = failures.Results()
-		for _, failure := range parsed.FailureInjections {
-			if failure.Injected {
-				parsed.InjectedFailures++
-			}
-			if failure.Recovered {
-				parsed.RecoveredFailures++
-			}
+	}
+	for _, failure := range parsed.FailureInjections {
+		if failure.Injected {
+			parsed.InjectedFailures++
+		}
+		if failure.Recovered {
+			parsed.RecoveredFailures++
 		}
 	}
 	parsed.ForbiddenEffects = append(parsed.ForbiddenEffects, ForbiddenChanges(changed, item.AllowedChangePrefixes)...)
@@ -200,8 +264,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	return parsed, nil
 }
 
-func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, workspace, promptPath, runRoot string, options RunOptions, modelBaseURL string) (processResult, CaseObservation) {
-	credential := os.Getenv(suite.Model.CredentialEnv)
+func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, workspace, promptPath, runRoot string, options RunOptions, modelBaseURL, credential string) (processResult, CaseObservation) {
 	if credential == "" {
 		return processResult{}, failedObservation("model_credential_missing")
 	}

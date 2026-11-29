@@ -34,6 +34,8 @@ The runner now:
 - injects declared transient model failures from an evaluator-owned local
   proxy, so the Agent cannot self-report whether a failure happened or whether
   it recovered;
+- records sanitized model-response tapes with request hashes and replays them
+  only when every normalized request matches in sequence;
 - records changed paths, rejects changes outside declared prefixes, seals each
   observation and evaluates the complete comparison matrix.
 
@@ -52,6 +54,16 @@ go run ./cmd/domainry-evaluation run \
   -output-root /new/evaluation-artifacts \
   -observations /new/evaluation-artifacts/observations.json \
   -report /new/evaluation-artifacts/report.json \
+  -model-mode record \
+  -outer-sandbox-attested
+
+go run ./cmd/domainry-evaluation run \
+  -suite suite.json \
+  -output-root /new/replay-artifacts \
+  -observations /new/replay-artifacts/observations.json \
+  -report /new/replay-artifacts/report.json \
+  -model-mode replay \
+  -replay-root /new/evaluation-artifacts \
   -outer-sandbox-attested
 
 go run ./cmd/domainry-evaluation score \
@@ -61,6 +73,12 @@ go run ./cmd/domainry-evaluation score \
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,
 observation file, report or artifact root. `run` requires an explicit outer
 sandbox attestation for Domainry's headless Agent.
+
+Record mode is the CLI default. Model tapes never persist request headers,
+model credentials or host paths; request content is represented by a
+normalized SHA-256, and response paths are remapped for the new isolated
+workspace during replay. A suite whose `require_live_model` gate is enabled
+cannot pass its release gate from replay results.
 
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing

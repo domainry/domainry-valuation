@@ -37,8 +37,8 @@ func observation(t *testing.T, agent string, status string, verifier bool, input
 	result := CaseObservation{
 		CaseID: "case-1", Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
 		Requirements:   []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
-		DurationMillis: duration,
-		Usage:          Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100, CostMicros: tokenCost(input, 100, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})},
+		DurationMillis: duration, ModelMode: ModelModeLive,
+		Usage: Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100, CostMicros: tokenCost(input, 100, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})},
 	}
 	if !verifier {
 		for index := range result.Requirements {
@@ -120,6 +120,41 @@ func TestEvaluateUsesEvaluatorOwnedFailureEvidence(t *testing.T) {
 	tampered, _ = SealObservation(tampered)
 	if _, err = Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, tampered}}); err == nil {
 		t.Fatal("missing evaluator-owned failure evidence was accepted")
+	}
+}
+
+func TestReplayCannotSatisfyLiveReleaseGate(t *testing.T) {
+	suite := fixtureSuite(t)
+	suite.Gates.RequireLiveModel = true
+	suite, _ = SealSuite(suite)
+	suiteHash, _ := SuiteSHA256(suite)
+	results := []CaseObservation{
+		observation(t, "control", RunFailed, false, 1_000, 2_000),
+		observation(t, "domainry", RunCompleted, true, 900, 1_500),
+	}
+	for index := range results {
+		results[index].ModelMode = ModelModeReplay
+		results[index].ModelTapeSHA256 = strings.Repeat("a", 64)
+		results[index], _ = SealObservation(results[index])
+	}
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Passed || report.ModelMode != ModelModeReplay {
+		t.Fatalf("replay satisfied live release gate: %+v", report)
+	}
+	found := false
+	for _, gate := range report.Gates {
+		if gate.Key == "live_model_execution" {
+			found = true
+			if gate.Passed {
+				t.Fatal("live model gate passed for replay")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("live model gate is missing")
 	}
 }
 
