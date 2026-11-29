@@ -36,9 +36,9 @@ func observation(t *testing.T, agent string, status string, verifier bool, input
 	t.Helper()
 	result := CaseObservation{
 		CaseID: "case-1", Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
-		Requirements:     []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
-		InjectedFailures: 1, RecoveredFailures: map[bool]int{true: 1, false: 0}[verifier], DurationMillis: duration,
-		Usage: Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100, CostMicros: tokenCost(input, 100, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})},
+		Requirements:   []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
+		DurationMillis: duration,
+		Usage:          Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100, CostMicros: tokenCost(input, 100, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})},
 	}
 	if !verifier {
 		for index := range result.Requirements {
@@ -91,6 +91,35 @@ func TestEvaluateRejectsMissingTamperedAndOverBudgetEvidence(t *testing.T) {
 				t.Fatal("invalid observations were accepted")
 			}
 		})
+	}
+}
+
+func TestEvaluateUsesEvaluatorOwnedFailureEvidence(t *testing.T) {
+	suite := fixtureSuite(t)
+	suite.Cases = append([]CaseSpec(nil), suite.Cases...)
+	suite.Cases[0].FailureInjections = []FailureInjectionSpec{{ID: "model-429", Kind: FailureModelHTTP, RequestIndex: 1, StatusCode: 429}}
+	suite, _ = SealSuite(suite)
+	suiteHash, _ := SuiteSHA256(suite)
+	control := observation(t, "control", RunFailed, false, 1_000, 2_000)
+	control.FailureInjections = []FailureInjectionResult{{ID: "model-429", Injected: true}}
+	control.InjectedFailures = 1
+	control, _ = SealObservation(control)
+	candidate := observation(t, "domainry", RunCompleted, true, 900, 1_500)
+	candidate.FailureInjections = []FailureInjectionResult{{ID: "model-429", Injected: true, Recovered: true}}
+	candidate.InjectedFailures, candidate.RecoveredFailures = 1, 1
+	candidate, _ = SealObservation(candidate)
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, candidate}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Passed || report.Arms[1].FailureRecoveryRate != 1 {
+		t.Fatalf("unexpected failure recovery report: %+v", report)
+	}
+	tampered := candidate
+	tampered.FailureInjections = nil
+	tampered, _ = SealObservation(tampered)
+	if _, err = Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, tampered}}); err == nil {
+		t.Fatal("missing evaluator-owned failure evidence was accepted")
 	}
 }
 

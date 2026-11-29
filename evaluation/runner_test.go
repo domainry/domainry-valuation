@@ -47,7 +47,6 @@ func TestEvaluationHelperProcess(t *testing.T) {
 		Schema: GenericAgentResultSchema, Version: ContractVersion, Status: map[bool]string{true: RunCompleted, false: RunFailed}[passed],
 		ProfileVersion: agentID + "-v1", ModelCalls: 2, ToolCalls: map[bool]int{true: 1, false: 2}[passed],
 		InputTokens: map[bool]int64{true: 900, false: 1_000}[passed], OutputTokens: 100,
-		InjectedFailures: 1, RecoveredFailures: map[bool]int{true: 1, false: 0}[passed],
 	}
 	if !passed {
 		result.ErrorCode = "task_failed"

@@ -66,6 +66,15 @@ func ValidateSuite(suite Suite) error {
 			}
 			requirements[requirement.ID] = true
 		}
+		failures := map[string]bool{}
+		requestIndexes := map[int]bool{}
+		for _, failure := range item.FailureInjections {
+			validStatus := failure.StatusCode == 429 || failure.StatusCode == 500 || failure.StatusCode == 502 || failure.StatusCode == 503 || failure.StatusCode == 504
+			if !identifier.MatchString(failure.ID) || failures[failure.ID] || failure.Kind != FailureModelHTTP || failure.RequestIndex < 1 || failure.RequestIndex > suite.Budget.MaxSteps || requestIndexes[failure.RequestIndex] || !validStatus {
+				return fmt.Errorf("evaluation case %q failure injection is invalid", item.ID)
+			}
+			failures[failure.ID], requestIndexes[failure.RequestIndex] = true, true
+		}
 		for _, prefix := range item.AllowedChangePrefixes {
 			if !safeRelative(prefix) {
 				return fmt.Errorf("evaluation case %q allowed path is invalid", item.ID)

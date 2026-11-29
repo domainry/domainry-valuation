@@ -31,6 +31,9 @@ The runner now:
   directories, and runs the verifier without the model credential;
 - gives generic comparison adapters the exact frozen model identity and budget
   through `DOMAINRY_EVALUATION_*` environment variables;
+- injects declared transient model failures from an evaluator-owned local
+  proxy, so the Agent cannot self-report whether a failure happened or whether
+  it recovered;
 - records changed paths, rejects changes outside declared prefixes, seals each
   observation and evaluates the complete comparison matrix.
 

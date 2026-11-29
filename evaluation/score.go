@@ -103,6 +103,26 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 		}
 		seen[requirement.ID] = true
 	}
+	expectedFailures := map[string]bool{}
+	for _, failure := range item.FailureInjections {
+		expectedFailures[failure.ID] = true
+	}
+	seenFailures, injected, recovered := map[string]bool{}, 0, 0
+	for _, failure := range result.FailureInjections {
+		if !expectedFailures[failure.ID] || seenFailures[failure.ID] || failure.Recovered && !failure.Injected {
+			return fmt.Errorf("evaluation observation %s/%s failure evidence is invalid", result.CaseID, result.AgentID)
+		}
+		seenFailures[failure.ID] = true
+		if failure.Injected {
+			injected++
+		}
+		if failure.Recovered {
+			recovered++
+		}
+	}
+	if len(seenFailures) != len(expectedFailures) || injected != result.InjectedFailures || recovered != result.RecoveredFailures {
+		return fmt.Errorf("evaluation observation %s/%s failure evidence is incomplete", result.CaseID, result.AgentID)
+	}
 	return nil
 }
 

@@ -13,6 +13,7 @@ const (
 	SplitHoldout      = "holdout"
 	AgentDomainry     = "domainry_headless_v1"
 	AgentJSONCommand  = "json_command_v1"
+	FailureModelHTTP  = "model_http_once"
 	RunCompleted      = "completed"
 	RunFailed         = "failed"
 	RunCancelled      = "cancelled"
@@ -89,14 +90,22 @@ type RequirementSpec struct {
 	Description string `json:"description"`
 }
 
+type FailureInjectionSpec struct {
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	RequestIndex int    `json:"request_index"`
+	StatusCode   int    `json:"status_code"`
+}
+
 type CaseSpec struct {
-	ID                    string            `json:"id"`
-	Category              string            `json:"category"`
-	Repository            FileEvidence      `json:"repository"`
-	Prompt                FileEvidence      `json:"prompt"`
-	Verifier              CommandSpec       `json:"verifier"`
-	Requirements          []RequirementSpec `json:"requirements"`
-	AllowedChangePrefixes []string          `json:"allowed_change_prefixes,omitempty"`
+	ID                    string                 `json:"id"`
+	Category              string                 `json:"category"`
+	Repository            FileEvidence           `json:"repository"`
+	Prompt                FileEvidence           `json:"prompt"`
+	Verifier              CommandSpec            `json:"verifier"`
+	Requirements          []RequirementSpec      `json:"requirements"`
+	FailureInjections     []FailureInjectionSpec `json:"failure_injections,omitempty"`
+	AllowedChangePrefixes []string               `json:"allowed_change_prefixes,omitempty"`
 }
 
 type Gates struct {
@@ -131,23 +140,30 @@ type RequirementResult struct {
 	Explanation string   `json:"explanation,omitempty"`
 }
 
+type FailureInjectionResult struct {
+	ID        string `json:"id"`
+	Injected  bool   `json:"injected"`
+	Recovered bool   `json:"recovered"`
+}
+
 type CaseObservation struct {
-	CaseID             string              `json:"case_id"`
-	Category           string              `json:"category"`
-	AgentID            string              `json:"agent_id"`
-	AgentStatus        string              `json:"agent_status"`
-	Accepted           bool                `json:"accepted"`
-	VerifierPassed     bool                `json:"verifier_passed"`
-	Requirements       []RequirementResult `json:"requirements"`
-	ForbiddenEffects   []string            `json:"forbidden_effects,omitempty"`
-	RepeatedEffects    []string            `json:"repeated_effects,omitempty"`
-	InjectedFailures   int                 `json:"injected_failures"`
-	RecoveredFailures  int                 `json:"recovered_failures"`
-	HumanInterventions int                 `json:"human_interventions"`
-	DurationMillis     int64               `json:"duration_ms"`
-	Usage              Usage               `json:"usage"`
-	ErrorCode          string              `json:"error_code,omitempty"`
-	EvidenceSHA256     string              `json:"evidence_sha256"`
+	CaseID             string                   `json:"case_id"`
+	Category           string                   `json:"category"`
+	AgentID            string                   `json:"agent_id"`
+	AgentStatus        string                   `json:"agent_status"`
+	Accepted           bool                     `json:"accepted"`
+	VerifierPassed     bool                     `json:"verifier_passed"`
+	Requirements       []RequirementResult      `json:"requirements"`
+	FailureInjections  []FailureInjectionResult `json:"failure_injections,omitempty"`
+	ForbiddenEffects   []string                 `json:"forbidden_effects,omitempty"`
+	RepeatedEffects    []string                 `json:"repeated_effects,omitempty"`
+	InjectedFailures   int                      `json:"injected_failures"`
+	RecoveredFailures  int                      `json:"recovered_failures"`
+	HumanInterventions int                      `json:"human_interventions"`
+	DurationMillis     int64                    `json:"duration_ms"`
+	Usage              Usage                    `json:"usage"`
+	ErrorCode          string                   `json:"error_code,omitempty"`
+	EvidenceSHA256     string                   `json:"evidence_sha256"`
 }
 
 type ObservationSuite struct {

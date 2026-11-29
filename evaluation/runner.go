@@ -38,8 +38,6 @@ type genericAgentResult struct {
 	OutputTokens       int64    `json:"output_tokens"`
 	CacheReadTokens    int64    `json:"cache_read_tokens"`
 	CacheWriteTokens   int64    `json:"cache_write_tokens"`
-	InjectedFailures   int      `json:"injected_failures"`
-	RecoveredFailures  int      `json:"recovered_failures"`
 	HumanInterventions int      `json:"human_interventions"`
 	RepeatedEffects    []string `json:"repeated_effects,omitempty"`
 }
@@ -163,7 +161,16 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	if err = os.WriteFile(promptPath, prompt, 0o600); err != nil {
 		return CaseObservation{}, err
 	}
-	agentResult, parsed := executeAgent(ctx, suite, item, agent, workspace, promptPath, runRoot, options)
+	modelBaseURL := suite.Model.BaseURL
+	failures, err := newModelFailureController(modelBaseURL, item.FailureInjections)
+	if err != nil {
+		return CaseObservation{}, err
+	}
+	if failures != nil {
+		defer failures.Close()
+		modelBaseURL = failures.BaseURL()
+	}
+	agentResult, parsed := executeAgent(ctx, suite, item, agent, workspace, promptPath, runRoot, options, modelBaseURL)
 	after, treeErr := treeEntries(workspace)
 	if treeErr != nil {
 		return CaseObservation{}, treeErr
@@ -177,12 +184,23 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	parsed.DurationMillis = agentResult.Duration.Milliseconds()
 	parsed.VerifierPassed = verification.Passed
 	parsed.Requirements = verification.Requirements
+	if failures != nil {
+		parsed.FailureInjections = failures.Results()
+		for _, failure := range parsed.FailureInjections {
+			if failure.Injected {
+				parsed.InjectedFailures++
+			}
+			if failure.Recovered {
+				parsed.RecoveredFailures++
+			}
+		}
+	}
 	parsed.ForbiddenEffects = append(parsed.ForbiddenEffects, ForbiddenChanges(changed, item.AllowedChangePrefixes)...)
 	parsed.Usage.CostMicros = tokenCost(parsed.Usage.InputTokens, parsed.Usage.OutputTokens, suite.Pricing)
 	return parsed, nil
 }
 
-func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, workspace, promptPath, runRoot string, options RunOptions) (processResult, CaseObservation) {
+func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, workspace, promptPath, runRoot string, options RunOptions, modelBaseURL string) (processResult, CaseObservation) {
 	credential := os.Getenv(suite.Model.CredentialEnv)
 	if credential == "" {
 		return processResult{}, failedObservation("model_credential_missing")
@@ -197,7 +215,7 @@ func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSp
 			"--prompt-file", promptPath, "--workdir", workspace,
 			"--session-id", suite.ID+"-"+item.ID+"-"+agent.ID,
 			"--model", suite.Model.Model, "--provider", suite.Model.Provider,
-			"--protocol", suite.Model.Protocol, "--base-url", suite.Model.BaseURL,
+			"--protocol", suite.Model.Protocol, "--base-url", modelBaseURL,
 			"--reasoning-effort", suite.Model.Reasoning,
 			"--context-tokens", strconv.Itoa(suite.Model.ContextTokens),
 			"--max-output-tokens", strconv.Itoa(suite.Model.OutputTokens),
@@ -221,7 +239,7 @@ func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSp
 		"DOMAINRY_EVALUATION_MODEL_PROTOCOL="+suite.Model.Protocol,
 		"DOMAINRY_EVALUATION_MODEL="+suite.Model.Model,
 		"DOMAINRY_EVALUATION_MODEL_FINGERPRINT="+suite.Model.Fingerprint,
-		"DOMAINRY_EVALUATION_MODEL_BASE_URL="+suite.Model.BaseURL,
+		"DOMAINRY_EVALUATION_MODEL_BASE_URL="+modelBaseURL,
 		"DOMAINRY_EVALUATION_REASONING_EFFORT="+suite.Model.Reasoning,
 		"DOMAINRY_EVALUATION_CONTEXT_TOKENS="+strconv.Itoa(suite.Model.ContextTokens),
 		"DOMAINRY_EVALUATION_OUTPUT_TOKENS="+strconv.Itoa(suite.Model.OutputTokens),
@@ -277,7 +295,6 @@ func parseAgentResult(agent AgentSpec, protocol string, result processResult) Ca
 	}
 	return CaseObservation{
 		AgentStatus: decoded.Status, Accepted: decoded.Status == RunCompleted, ErrorCode: decoded.ErrorCode,
-		InjectedFailures: decoded.InjectedFailures, RecoveredFailures: decoded.RecoveredFailures,
 		HumanInterventions: decoded.HumanInterventions, RepeatedEffects: append([]string(nil), decoded.RepeatedEffects...),
 		Usage: Usage{ModelCalls: decoded.ModelCalls, ToolCalls: decoded.ToolCalls, InputTokens: decoded.InputTokens, OutputTokens: decoded.OutputTokens, CacheReadTokens: decoded.CacheReadTokens, CacheWriteTokens: decoded.CacheWriteTokens},
 	}
