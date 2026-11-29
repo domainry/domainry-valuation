@@ -484,14 +484,25 @@ func validateGates(gates Gates) error {
 }
 
 func validEfficiencyLimits(limits EfficiencyLimits) bool {
-	values := []float64{
+	ratios := []float64{
 		limits.MaxModelOperationRatio, limits.MaxModelCallRatio,
 		limits.MaxModelToolCallRatio, limits.MaxToolCallRatio,
 		limits.MaxInputTokenRatio, limits.MaxTotalTokenRatio,
 		limits.MaxP95DurationRatio, limits.MaxCostRatio,
 	}
-	for _, value := range values {
+	for _, value := range ratios {
 		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return false
+		}
+	}
+	deltas := []int64{
+		limits.MaxModelOperationDeltaPerPair, limits.MaxModelCallDeltaPerPair,
+		limits.MaxModelToolCallDeltaPerPair, limits.MaxToolCallDeltaPerPair,
+		limits.MaxInputTokenDeltaPerPair, limits.MaxTotalTokenDeltaPerPair,
+		limits.MaxP95DurationDeltaMillis, limits.MaxCostDeltaMicrosPerPair,
+	}
+	for _, value := range deltas {
+		if value < 0 {
 			return false
 		}
 	}

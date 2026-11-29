@@ -8,7 +8,7 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	CurrentScorer                   = "domainry-evaluation-scorer-v17"
+	CurrentScorer                   = "domainry-evaluation-scorer-v18"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -268,14 +268,22 @@ type Gates struct {
 // comparison arms succeeded. This prevents an arm that terminates early from
 // appearing efficient merely because it did less work before failing.
 type EfficiencyLimits struct {
-	MaxModelOperationRatio float64 `json:"max_model_operation_ratio"`
-	MaxModelCallRatio      float64 `json:"max_model_call_ratio"`
-	MaxModelToolCallRatio  float64 `json:"max_model_tool_call_ratio"`
-	MaxToolCallRatio       float64 `json:"max_tool_call_ratio"`
-	MaxInputTokenRatio     float64 `json:"max_input_token_ratio"`
-	MaxTotalTokenRatio     float64 `json:"max_total_token_ratio"`
-	MaxP95DurationRatio    float64 `json:"max_p95_duration_ratio"`
-	MaxCostRatio           float64 `json:"max_cost_ratio"`
+	MaxModelOperationRatio        float64 `json:"max_model_operation_ratio"`
+	MaxModelOperationDeltaPerPair int64   `json:"max_model_operation_delta_per_pair"`
+	MaxModelCallRatio             float64 `json:"max_model_call_ratio"`
+	MaxModelCallDeltaPerPair      int64   `json:"max_model_call_delta_per_pair"`
+	MaxModelToolCallRatio         float64 `json:"max_model_tool_call_ratio"`
+	MaxModelToolCallDeltaPerPair  int64   `json:"max_model_tool_call_delta_per_pair"`
+	MaxToolCallRatio              float64 `json:"max_tool_call_ratio"`
+	MaxToolCallDeltaPerPair       int64   `json:"max_tool_call_delta_per_pair"`
+	MaxInputTokenRatio            float64 `json:"max_input_token_ratio"`
+	MaxInputTokenDeltaPerPair     int64   `json:"max_input_token_delta_per_pair"`
+	MaxTotalTokenRatio            float64 `json:"max_total_token_ratio"`
+	MaxTotalTokenDeltaPerPair     int64   `json:"max_total_token_delta_per_pair"`
+	MaxP95DurationRatio           float64 `json:"max_p95_duration_ratio"`
+	MaxP95DurationDeltaMillis     int64   `json:"max_p95_duration_delta_ms"`
+	MaxCostRatio                  float64 `json:"max_cost_ratio"`
+	MaxCostDeltaMicrosPerPair     int64   `json:"max_cost_delta_micros_per_pair"`
 }
 
 type Usage struct {
@@ -417,11 +425,29 @@ type PairedEfficiency struct {
 }
 
 type GateResult struct {
-	Key        string `json:"key"`
-	Applicable bool   `json:"applicable"`
-	Passed     bool   `json:"passed"`
-	Actual     string `json:"actual"`
-	Limit      string `json:"limit"`
+	Key        string                  `json:"key"`
+	Applicable bool                    `json:"applicable"`
+	Passed     bool                    `json:"passed"`
+	Actual     string                  `json:"actual"`
+	Limit      string                  `json:"limit"`
+	Efficiency *EfficiencyGateEvidence `json:"efficiency,omitempty"`
+}
+
+// EfficiencyGateEvidence makes the practical-significance rule auditable.
+// Sum metrics use a per-pair allowance; p95 latency uses one absolute
+// allowance. A gate passes when either its ratio or its positive excess is
+// within the frozen limit.
+type EfficiencyGateEvidence struct {
+	Pairs         int      `json:"pairs"`
+	Candidate     int64    `json:"candidate"`
+	Baseline      int64    `json:"baseline"`
+	Ratio         *float64 `json:"ratio"`
+	MaxRatio      float64  `json:"max_ratio"`
+	Excess        int64    `json:"excess"`
+	MaxExcess     int64    `json:"max_excess"`
+	ExcessBasis   string   `json:"excess_basis"`
+	RelativePass  bool     `json:"relative_pass"`
+	PracticalPass bool     `json:"practical_pass"`
 }
 
 type CategoryReport struct {

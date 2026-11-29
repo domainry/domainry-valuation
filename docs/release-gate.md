@@ -77,7 +77,12 @@ gates. A required category with no joint success reports efficiency as `N/A`,
 while its candidate success, requirement, safety and paired-regression gates
 still apply. The method freezes distinct overall and per-category limits for
 model operations, provider calls, model function calls, executed tools, input
-and total tokens, p95 latency and cost.
+and total tokens, p95 latency and cost. Overall efficiency has no absolute
+slack and must satisfy its ratio. A small category fails efficiency only when
+both the ratio and the practical-significance allowance are exceeded. Sum
+metrics scale that allowance by the number of joint-success pairs; p95 uses an
+absolute millisecond allowance. Each gate emits the underlying totals, ratio,
+positive excess, maximum excess and the two pass decisions for audit.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can

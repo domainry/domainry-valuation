@@ -47,7 +47,13 @@ milliseconds. A slice with no joint-success pair reports its efficiency gates
 as explicit, passing `N/A`; candidate success, requirement, safety and paired
 regression gates remain mandatory. Overall and per-category efficiency limits
 are frozen separately because a three-repetition category has more sampling
-variance than the complete matrix.
+variance than the complete matrix. Aggregate gates use only strict relative
+limits. A category gate fails only when it exceeds both its relative limit and
+its frozen practical-significance allowance. The report records candidate and
+baseline totals, ratio, positive excess, maximum excess and which side of that
+two-part rule passed; a small denominator therefore cannot turn one additional
+model round into an arbitrary 2x regression, while a material local increase
+still fails closed.
 
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable

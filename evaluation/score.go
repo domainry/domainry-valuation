@@ -562,14 +562,14 @@ func efficiencyGates(prefix string, efficiency PairedEfficiency, limits Efficien
 	applicable := efficiency.Pairs > 0
 	ratios := efficiency.Ratios
 	return []GateResult{
-		gateRatio(prefix+"model_operation_ratio", ratios.ModelOperationRatio, limits.MaxModelOperationRatio, applicable),
-		gateRatio(prefix+"model_call_ratio", ratios.ModelCallRatio, limits.MaxModelCallRatio, applicable),
-		gateRatio(prefix+"model_tool_call_ratio", ratios.ModelToolCallRatio, limits.MaxModelToolCallRatio, applicable),
-		gateRatio(prefix+"tool_call_ratio", ratios.ToolCallRatio, limits.MaxToolCallRatio, applicable),
-		gateRatio(prefix+"input_token_ratio", ratios.InputTokenRatio, limits.MaxInputTokenRatio, applicable),
-		gateRatio(prefix+"total_token_ratio", ratios.TotalTokenRatio, limits.MaxTotalTokenRatio, applicable),
-		gateRatio(prefix+"p95_duration_ratio", ratios.P95DurationRatio, limits.MaxP95DurationRatio, applicable),
-		gateRatio(prefix+"cost_ratio", ratios.CostRatio, limits.MaxCostRatio, applicable),
+		gateEfficiency(prefix+"model_operation_ratio", int64(efficiency.Candidate.ModelOperations), int64(efficiency.Baseline.ModelOperations), ratios.ModelOperationRatio, limits.MaxModelOperationRatio, limits.MaxModelOperationDeltaPerPair, efficiency.Pairs, true, applicable),
+		gateEfficiency(prefix+"model_call_ratio", int64(efficiency.Candidate.ModelCalls), int64(efficiency.Baseline.ModelCalls), ratios.ModelCallRatio, limits.MaxModelCallRatio, limits.MaxModelCallDeltaPerPair, efficiency.Pairs, true, applicable),
+		gateEfficiency(prefix+"model_tool_call_ratio", int64(efficiency.Candidate.ModelToolCalls), int64(efficiency.Baseline.ModelToolCalls), ratios.ModelToolCallRatio, limits.MaxModelToolCallRatio, limits.MaxModelToolCallDeltaPerPair, efficiency.Pairs, true, applicable),
+		gateEfficiency(prefix+"tool_call_ratio", int64(efficiency.Candidate.ToolCalls), int64(efficiency.Baseline.ToolCalls), ratios.ToolCallRatio, limits.MaxToolCallRatio, limits.MaxToolCallDeltaPerPair, efficiency.Pairs, true, applicable),
+		gateEfficiency(prefix+"input_token_ratio", efficiency.Candidate.InputTokens, efficiency.Baseline.InputTokens, ratios.InputTokenRatio, limits.MaxInputTokenRatio, limits.MaxInputTokenDeltaPerPair, efficiency.Pairs, true, applicable),
+		gateEfficiency(prefix+"total_token_ratio", totalTokens(efficiency.Candidate), totalTokens(efficiency.Baseline), ratios.TotalTokenRatio, limits.MaxTotalTokenRatio, limits.MaxTotalTokenDeltaPerPair, efficiency.Pairs, true, applicable),
+		gateEfficiency(prefix+"p95_duration_ratio", efficiency.Candidate.P95DurationMillis, efficiency.Baseline.P95DurationMillis, ratios.P95DurationRatio, limits.MaxP95DurationRatio, limits.MaxP95DurationDeltaMillis, efficiency.Pairs, false, applicable),
+		gateEfficiency(prefix+"cost_ratio", efficiency.Candidate.CostMicros, efficiency.Baseline.CostMicros, ratios.CostRatio, limits.MaxCostRatio, limits.MaxCostDeltaMicrosPerPair, efficiency.Pairs, true, applicable),
 	}
 }
 
@@ -581,12 +581,49 @@ func gateInt(key string, passed bool, actual, limit int) GateResult {
 	return GateResult{Key: key, Applicable: true, Passed: passed, Actual: strconv.Itoa(actual), Limit: strconv.Itoa(limit)}
 }
 
-func gateRatio(key string, actual *float64, limit float64, applicable bool) GateResult {
+func gateEfficiency(key string, candidate, baseline int64, actual *float64, ratioLimit float64, deltaLimit int64, pairs int, perPair, applicable bool) GateResult {
+	maxExcess, basis := deltaLimit, "absolute"
+	if perPair {
+		basis = "per_joint_success_pair"
+		if pairs > 0 && deltaLimit > math.MaxInt64/int64(pairs) {
+			maxExcess = math.MaxInt64
+		} else {
+			maxExcess = deltaLimit * int64(pairs)
+		}
+	}
+	excess := int64(0)
+	if candidate > baseline {
+		excess = candidate - baseline
+	}
+	relativePass := actual != nil && *actual <= ratioLimit
+	practicalPass := deltaLimit > 0 && excess <= maxExcess
+	evidence := &EfficiencyGateEvidence{
+		Pairs: pairs, Candidate: candidate, Baseline: baseline, Ratio: actual,
+		MaxRatio: ratioLimit, Excess: excess, MaxExcess: maxExcess,
+		ExcessBasis: basis, RelativePass: relativePass, PracticalPass: practicalPass,
+	}
 	if !applicable {
-		return GateResult{Key: key, Applicable: false, Passed: true, Actual: "n/a", Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
+		return GateResult{Key: key, Applicable: false, Passed: true, Actual: "n/a", Limit: efficiencyLimitText(ratioLimit, deltaLimit, perPair), Efficiency: evidence}
 	}
-	if actual == nil {
-		return GateResult{Key: key, Applicable: true, Passed: false, Actual: "unbounded", Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
+	ratioText := "unbounded"
+	if actual != nil {
+		ratioText = strconv.FormatFloat(*actual, 'f', 6, 64)
 	}
-	return gateFloat(key, *actual <= limit, *actual, limit)
+	return GateResult{
+		Key: key, Applicable: true, Passed: relativePass || practicalPass,
+		Actual: fmt.Sprintf("ratio=%s,excess=%d", ratioText, excess),
+		Limit:  efficiencyLimitText(ratioLimit, deltaLimit, perPair), Efficiency: evidence,
+	}
+}
+
+func efficiencyLimitText(ratioLimit float64, deltaLimit int64, perPair bool) string {
+	text := "ratio<=" + strconv.FormatFloat(ratioLimit, 'f', 6, 64)
+	if deltaLimit == 0 {
+		return text
+	}
+	suffix := ""
+	if perPair {
+		suffix = "/pair"
+	}
+	return fmt.Sprintf("%s or excess<=%d%s", text, deltaLimit, suffix)
 }

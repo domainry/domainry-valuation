@@ -34,10 +34,13 @@ Efficiency is gated on joint-success pairs rather than all attempts. The
 complete joint-success aggregate allows at most 5% growth in calls, tokens and
 cost and 10% in p95 latency. Each three-repetition category
 uses a predeclared 15% ceiling (20% for model-issued function calls and p95)
-to catch material local regressions without treating ordinary model sampling
-variance as a release failure. These limits are frozen identically in the
-holdout template before holdout execution; raw all-attempt ratios remain
-diagnostic and cannot make an early failure look efficient.
+plus a practical-significance allowance equivalent to at most one additional
+model/tool call, 5,000 input tokens, 5,500 total tokens, 5 seconds p95 or
+10,000 cost micros per joint-success task. A category fails only if it exceeds
+both limits. This catches material local regressions without treating one
+stochastic extra model round as a release failure. These limits are frozen
+identically in the holdout template before holdout execution; raw all-attempt
+ratios remain diagnostic and cannot make an early failure look efficient.
 
 The seven cases describe the Enterprise contract exercised by the
 evaluation-owned product adapter. Only a sealed record-mode matrix is a

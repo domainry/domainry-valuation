@@ -355,6 +355,26 @@ func TestEvaluateCategoryEfficiencyCannotHideBehindAggregateSavings(t *testing.T
 	}
 }
 
+func TestEfficiencyGateRequiresRelativeOrPracticalSignificance(t *testing.T) {
+	ratioValue := 1.75
+	gate := gateEfficiency("model_tool_call_ratio", 7, 4, &ratioValue, 1.2, 1, 3, true, true)
+	if !gate.Passed || !gate.Applicable || gate.Efficiency == nil || gate.Efficiency.RelativePass || !gate.Efficiency.PracticalPass || gate.Efficiency.Excess != 3 || gate.Efficiency.MaxExcess != 3 || gate.Efficiency.ExcessBasis != "per_joint_success_pair" {
+		t.Fatalf("practically small category delta failed: %+v", gate)
+	}
+	strict := gateEfficiency("model_tool_call_ratio", 7, 4, &ratioValue, 1.2, 0, 3, true, true)
+	if strict.Passed || strict.Efficiency == nil || strict.Efficiency.PracticalPass {
+		t.Fatalf("zero-slack aggregate gate accepted a ratio regression: %+v", strict)
+	}
+	material := gateEfficiency("model_tool_call_ratio", 8, 4, nil, 1.2, 1, 3, true, true)
+	if material.Passed || material.Efficiency == nil || material.Efficiency.Excess != 4 || material.Efficiency.MaxExcess != 3 {
+		t.Fatalf("material category regression passed: %+v", material)
+	}
+	notApplicable := gateEfficiency("model_tool_call_ratio", 0, 0, nil, 1.2, 1, 0, true, false)
+	if notApplicable.Applicable || !notApplicable.Passed || notApplicable.Actual != "n/a" || notApplicable.Efficiency == nil {
+		t.Fatalf("missing comparable pairs were not explicit N/A: %+v", notApplicable)
+	}
+}
+
 func TestEvaluateGatesHumanInterventionModelOperationCallToolAndTokenEfficiency(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -746,6 +766,12 @@ func TestValidateSuiteRejectsHoldoutDriftAndCredentialArguments(t *testing.T) {
 	wrongSchedule, _ = SealSuite(wrongSchedule)
 	if err := ValidateSuite(wrongSchedule); err == nil || !strings.Contains(err.Error(), "comparison identity") {
 		t.Fatalf("uncontrolled execution schedule was accepted: %v", err)
+	}
+	negativePracticalLimit := suite
+	negativePracticalLimit.Gates.CategoryEfficiency.MaxInputTokenDeltaPerPair = -1
+	negativePracticalLimit, _ = SealSuite(negativePracticalLimit)
+	if err := ValidateSuite(negativePracticalLimit); err == nil || !strings.Contains(err.Error(), "gates") {
+		t.Fatalf("negative practical-significance limit was accepted: %v", err)
 	}
 	extraArm := suite
 	extraArm.Agents = append([]AgentSpec(nil), suite.Agents...)
