@@ -110,9 +110,11 @@ workspace during replay. A suite whose `require_live_model` gate is enabled
 cannot pass its release gate from replay results.
 
 `gate` is stricter than detached `score`: it accepts only a frozen holdout with
-`require_live_model`, positive frozen input/output pricing, non-placeholder
-model routing, and record-mode tapes. Invalid release provenance exits 2; valid
-evidence that misses a mechanical gate exits 1.
+`require_live_model`, positive frozen fresh-input, cache-read, cache-write and
+output pricing, non-placeholder model routing, and record-mode tapes. Cached
+tokens are removed from the fresh-input tier before their own rates are
+applied. Invalid release provenance exits 2; valid evidence that misses a
+mechanical gate exits 1.
 
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing

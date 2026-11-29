@@ -3,6 +3,7 @@ package evaluation
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -433,7 +434,9 @@ func validateModelAndBudget(suite Suite) error {
 		return fmt.Errorf("evaluation model protocol is invalid")
 	}
 	budget := suite.Budget
-	if budget.MaxSteps < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.MaxCostMicros < 0 || suite.Pricing.InputMicrosPerMillion < 0 || suite.Pricing.OutputMicrosPerMillion < 0 {
+	pricing := suite.Pricing
+	invalidPrice := func(value int64) bool { return value < 0 || value > math.MaxInt64/1_000_000 }
+	if budget.MaxSteps < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.MaxCostMicros < 0 || invalidPrice(pricing.InputMicrosPerMillion) || invalidPrice(pricing.CacheReadMicrosPerMillion) || invalidPrice(pricing.CacheWriteMicrosPerMillion) || invalidPrice(pricing.OutputMicrosPerMillion) {
 		return fmt.Errorf("evaluation budget or pricing is invalid")
 	}
 	return nil

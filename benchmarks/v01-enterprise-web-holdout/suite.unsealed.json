@@ -6,7 +6,7 @@
   "frozen": true,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v2",
+  "scorer_version": "domainry-evaluation-scorer-v3",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
   "candidate": "enterprise-current",
@@ -23,7 +23,7 @@
     "output_tokens": 32000
   },
   "budget": {"max_steps": 32, "max_tool_calls": 32, "max_input_tokens": 1000000, "max_output_tokens": 100000, "timeout_ms": 600000, "max_cost_micros": 0},
-  "pricing": {"input_micros_per_million": 0, "output_micros_per_million": 0},
+  "pricing": {"input_micros_per_million": 0, "cache_read_micros_per_million": 0, "cache_write_micros_per_million": 0, "output_micros_per_million": 0},
   "agents": [
     {"id": "enterprise-previous", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-previous", "artifact_sha256": "", "profile_version": "enterprise-web-previous-v1", "adapter_version": "enterprise-web-process-v2"},
     {"id": "enterprise-current", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-current", "artifact_sha256": "", "profile_version": "enterprise-web-current-v1", "adapter_version": "enterprise-web-process-v2"}

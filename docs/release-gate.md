@@ -24,7 +24,8 @@ The gate sequence is:
    and baseline executables from the same adapter source with distinct pinned
    Harness dependencies, plus the independent verifier. The script builds with
    `-trimpath -buildvcs=false` and without vendored source.
-2. Replace the template's non-routable model identity and zero pricing.
+2. Replace the template's non-routable model identity and all four zero prices:
+   fresh input, cache read, cache write and output.
 3. Verify both products publish the suite's exact Agent step, tool-call and
    timeout limits through the declared Web execution-environment bindings.
 4. Seal the package once; asset drift after sealing is an error.

@@ -302,7 +302,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
-		Pricing: Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000},
+		Pricing: testPricing(),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentJSONCommand, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "json-v1"},
 			{ID: "candidate", Kind: AgentJSONCommand, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestEvaluationHelperProcess"}, ProfileVersion: "candidate-v1", AdapterVersion: "json-v1"},
@@ -433,7 +433,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
-		Pricing: Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000},
+		Pricing: testPricing(),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "enterprise-web-v1"},
 			{ID: "candidate", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "candidate-v1", AdapterVersion: "enterprise-web-v1"},
@@ -579,7 +579,12 @@ func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *test
 	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "positive frozen model pricing") {
 		t.Fatalf("unpriced live run preflight error=%v", err)
 	}
-	suite.Pricing = Pricing{InputMicrosPerMillion: 1, OutputMicrosPerMillion: 1}
+	suite.Pricing = testPricing()
+	suite.Pricing.CacheReadMicrosPerMillion = 0
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "positive frozen model pricing") {
+		t.Fatalf("incomplete cache pricing preflight error=%v", err)
+	}
+	suite.Pricing = Pricing{InputMicrosPerMillion: 1, CacheReadMicrosPerMillion: 1, CacheWriteMicrosPerMillion: 1, OutputMicrosPerMillion: 1}
 	suite.Model.Model = "replace-before-seal"
 	suite.Model.Fingerprint = "replace-before-seal"
 	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"

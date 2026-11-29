@@ -103,8 +103,8 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 	if usage.ModelCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.ModelCalls > suite.Budget.MaxSteps || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
 		return fmt.Errorf("evaluation observation %s/%s exceeds its frozen budget", result.CaseID, result.AgentID)
 	}
-	expectedCost := tokenCost(usage.InputTokens, usage.OutputTokens, suite.Pricing)
-	if usage.CostMicros != expectedCost {
+	expectedCost, costErr := tokenCost(usage, suite.Pricing)
+	if costErr != nil || usage.CostMicros != expectedCost {
 		return fmt.Errorf("evaluation observation %s/%s cost is inconsistent", result.CaseID, result.AgentID)
 	}
 	expected := map[string]bool{}
@@ -141,15 +141,67 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 	return nil
 }
 
-func tokenCost(input, output int64, pricing Pricing) int64 {
-	return ceilMillion(input*pricing.InputMicrosPerMillion) + ceilMillion(output*pricing.OutputMicrosPerMillion)
+func tokenCost(usage Usage, pricing Pricing) (int64, error) {
+	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CacheReadTokens > usage.InputTokens-usage.CacheWriteTokens {
+		return 0, fmt.Errorf("model token usage has an invalid cache breakdown")
+	}
+	parts := []struct {
+		tokens, microsPerMillion int64
+	}{
+		{usage.InputTokens - usage.CacheReadTokens - usage.CacheWriteTokens, pricing.InputMicrosPerMillion},
+		{usage.CacheReadTokens, pricing.CacheReadMicrosPerMillion},
+		{usage.CacheWriteTokens, pricing.CacheWriteMicrosPerMillion},
+		{usage.OutputTokens, pricing.OutputMicrosPerMillion},
+	}
+	var total, fractional int64
+	for _, part := range parts {
+		if err := accumulateTokenCost(&total, &fractional, part.tokens, part.microsPerMillion); err != nil {
+			return 0, err
+		}
+	}
+	// CostMicros is an integer evidence field. Preserve sub-micro precision
+	// across all pricing tiers and round the complete model charge only once;
+	// rounding each tier independently would systematically overstate cached
+	// workloads with small token counts.
+	if fractional != 0 {
+		if total == math.MaxInt64 {
+			return 0, fmt.Errorf("model token cost exceeds the supported range")
+		}
+		total++
+	}
+	return total, nil
 }
 
-func ceilMillion(value int64) int64 {
-	if value == 0 {
-		return 0
+func accumulateTokenCost(total, fractional *int64, tokens, microsPerMillion int64) error {
+	if tokens < 0 || microsPerMillion < 0 || microsPerMillion > math.MaxInt64/1_000_000 {
+		return fmt.Errorf("model token price is invalid")
 	}
-	return (value + 999_999) / 1_000_000
+	whole, remainder := tokens/1_000_000, tokens%1_000_000
+	if whole != 0 && microsPerMillion > math.MaxInt64/whole {
+		return fmt.Errorf("model token cost exceeds the supported range")
+	}
+	wholeCost := whole * microsPerMillion
+	partial := remainder * microsPerMillion // Safe under the price bound above.
+	partialWhole, partialFraction := partial/1_000_000, partial%1_000_000
+	nextTotal := *total
+	if wholeCost > math.MaxInt64-nextTotal {
+		return fmt.Errorf("model token cost exceeds the supported range")
+	}
+	nextTotal += wholeCost
+	if partialWhole > math.MaxInt64-nextTotal {
+		return fmt.Errorf("model token cost exceeds the supported range")
+	}
+	nextTotal += partialWhole
+	nextFractional := *fractional + partialFraction
+	if nextFractional >= 1_000_000 {
+		if nextTotal == math.MaxInt64 {
+			return fmt.Errorf("model token cost exceeds the supported range")
+		}
+		nextTotal++
+		nextFractional -= 1_000_000
+	}
+	*total, *fractional = nextTotal, nextFractional
+	return nil
 }
 
 func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) {

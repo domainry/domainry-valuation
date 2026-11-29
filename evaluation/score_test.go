@@ -3,11 +3,16 @@ package evaluation
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func testPricing() Pricing {
+	return Pricing{InputMicrosPerMillion: 2_000_000, CacheReadMicrosPerMillion: 500_000, CacheWriteMicrosPerMillion: 3_000_000, OutputMicrosPerMillion: 8_000_000}
+}
 
 func fixtureSuite(t *testing.T) Suite {
 	t.Helper()
@@ -16,7 +21,7 @@ func fixtureSuite(t *testing.T) Suite {
 		ScorerVersion: CurrentScorer, Surface: SurfaceWorkspace, Repetitions: 1, Candidate: "domainry", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "frontier", Fingerprint: "frontier-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 200_000, OutputTokens: 32_000},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
-		Pricing: Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000},
+		Pricing: testPricing(),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentJSONCommand, Executable: "bin/control", ArtifactSHA256: strings.Repeat("1", 64), ProfileVersion: "control-v1", AdapterVersion: "json-v1"},
 			{ID: "domainry", Kind: AgentDomainry, Executable: "bin/domainry-agent-headless", ArtifactSHA256: strings.Repeat("2", 64), ProfileVersion: "domainry-coding-v2", AdapterVersion: "headless-v1"},
@@ -36,11 +41,13 @@ func fixtureSuite(t *testing.T) Suite {
 
 func observation(t *testing.T, agent string, status string, verifier bool, input int64, duration int64) CaseObservation {
 	t.Helper()
+	usage := Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100}
+	usage.CostMicros, _ = tokenCost(usage, testPricing())
 	result := CaseObservation{
 		CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
 		Requirements:   []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
 		DurationMillis: duration, ModelMode: ModelModeLive,
-		Usage: Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100, CostMicros: tokenCost(input, 100, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})},
+		Usage: usage,
 	}
 	if !verifier {
 		for index := range result.Requirements {
@@ -80,7 +87,7 @@ func TestEvaluateGatesHumanInterventionToolAndTotalTokenEfficiency(t *testing.T)
 		{name: "tool calls", gate: "tool_call_ratio", change: func(result *CaseObservation) { result.Usage.ToolCalls = 3 }},
 		{name: "total tokens", gate: "total_token_ratio", change: func(result *CaseObservation) {
 			result.Usage.OutputTokens = 300
-			result.Usage.CostMicros = tokenCost(result.Usage.InputTokens, result.Usage.OutputTokens, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})
+			result.Usage.CostMicros, _ = tokenCost(result.Usage, testPricing())
 		}},
 	}
 	for _, test := range tests {
@@ -107,6 +114,27 @@ func TestEvaluateGatesHumanInterventionToolAndTotalTokenEfficiency(t *testing.T)
 			}
 			t.Fatalf("%s gate is missing: %+v", test.gate, report.Gates)
 		})
+	}
+}
+
+func TestTokenCostUsesCacheSpecificPricing(t *testing.T) {
+	usage := Usage{InputTokens: 100, CacheReadTokens: 30, CacheWriteTokens: 20, OutputTokens: 10}
+	cost, err := tokenCost(usage, testPricing())
+	if err != nil || cost != 255 {
+		t.Fatalf("cache-aware cost = %d, want 255: %v", cost, err)
+	}
+	usage.CacheWriteTokens = 80
+	if _, err = tokenCost(usage, testPricing()); err == nil {
+		t.Fatal("invalid cache token breakdown was priced")
+	}
+	usage = Usage{InputTokens: 3, CacheReadTokens: 1, CacheWriteTokens: 1, OutputTokens: 1}
+	quarterMicroPricing := Pricing{InputMicrosPerMillion: 250_000, CacheReadMicrosPerMillion: 250_000, CacheWriteMicrosPerMillion: 250_000, OutputMicrosPerMillion: 250_000}
+	if cost, err = tokenCost(usage, quarterMicroPricing); err != nil || cost != 1 {
+		t.Fatalf("aggregate fractional cost = %d, want 1: %v", cost, err)
+	}
+	usage = Usage{InputTokens: math.MaxInt64}
+	if _, err = tokenCost(usage, Pricing{InputMicrosPerMillion: math.MaxInt64 / 1_000_000}); err == nil {
+		t.Fatal("overflowing model token cost was accepted")
 	}
 }
 
@@ -282,6 +310,12 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 	unpriced, _ = SealSuite(unpriced)
 	if _, err = GateRelease(makeObservations(ModelModeRecord, unpriced), recordedRoot); err == nil {
 		t.Fatal("unpriced evidence entered the release gate")
+	}
+	incompletePricing := suite
+	incompletePricing.Pricing.CacheWriteMicrosPerMillion = 0
+	incompletePricing, _ = SealSuite(incompletePricing)
+	if _, err = GateRelease(makeObservations(ModelModeRecord, incompletePricing), recordedRoot); err == nil {
+		t.Fatal("incomplete cache pricing entered the release gate")
 	}
 	development := suite
 	development.Split, development.Frozen = SplitDevelopment, false

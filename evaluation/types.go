@@ -8,7 +8,7 @@ const (
 	ObservationSchema = "domainry_evaluation_observations"
 	ReportSchema      = "domainry_evaluation_report"
 	ContractVersion   = 1
-	CurrentScorer     = "domainry-evaluation-scorer-v2"
+	CurrentScorer     = "domainry-evaluation-scorer-v3"
 	SplitDevelopment  = "development"
 	SplitHoldout      = "holdout"
 	SurfaceWorkspace  = "workspace_command_v1"
@@ -69,8 +69,10 @@ type Budget struct {
 }
 
 type Pricing struct {
-	InputMicrosPerMillion  int64 `json:"input_micros_per_million"`
-	OutputMicrosPerMillion int64 `json:"output_micros_per_million"`
+	InputMicrosPerMillion      int64 `json:"input_micros_per_million"`
+	CacheReadMicrosPerMillion  int64 `json:"cache_read_micros_per_million"`
+	CacheWriteMicrosPerMillion int64 `json:"cache_write_micros_per_million"`
+	OutputMicrosPerMillion     int64 `json:"output_micros_per_million"`
 }
 
 type AgentSpec struct {

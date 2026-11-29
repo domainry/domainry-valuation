@@ -152,7 +152,7 @@ func validateRunPreflight(suite Suite, modelMode string) error {
 	if !suite.Gates.RequireLiveModel {
 		return nil
 	}
-	if suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0 {
+	if suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.CacheReadMicrosPerMillion <= 0 || suite.Pricing.CacheWriteMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0 {
 		return fmt.Errorf("live-model evaluation requires positive frozen model pricing")
 	}
 	if placeholderModelRouting(suite.Model) {
@@ -306,7 +306,10 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		}
 	}
 	parsed.ForbiddenEffects = append(parsed.ForbiddenEffects, ForbiddenChanges(changed, item.AllowedChangePrefixes)...)
-	parsed.Usage.CostMicros = tokenCost(parsed.Usage.InputTokens, parsed.Usage.OutputTokens, suite.Pricing)
+	parsed.Usage.CostMicros, err = tokenCost(parsed.Usage, suite.Pricing)
+	if err != nil {
+		return CaseObservation{}, err
+	}
 	return parsed, nil
 }
 

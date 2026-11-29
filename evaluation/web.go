@@ -294,7 +294,10 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 			observation.RecoveredFailures++
 		}
 	}
-	observation.Usage.CostMicros = tokenCost(observation.Usage.InputTokens, observation.Usage.OutputTokens, suite.Pricing)
+	observation.Usage.CostMicros, err = tokenCost(observation.Usage, suite.Pricing)
+	if err != nil {
+		return CaseObservation{}, err
+	}
 	if err = verifyWebArtifactsNoSecrets(runRoot, artifactSecrets); err != nil {
 		return CaseObservation{}, err
 	}
