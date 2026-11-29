@@ -1,0 +1,5 @@
+Complete the in-memory rate limiter. `Limiter.Allow` must be safe under
+concurrent callers, enforce an independent fixed window per key, reset an
+expired window, and reject empty keys, non-positive limits, or non-positive
+window durations. Preserve the existing public API, use only the standard
+library, keep changes inside `ratelimit/`, and run the relevant tests.

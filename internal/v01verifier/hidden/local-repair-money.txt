@@ -1,0 +1,23 @@
+package money
+
+import "testing"
+
+func TestDomainryEvaluationTotalCents(t *testing.T) {
+	tests := []struct {
+		name string
+		lines []Line
+		want int64
+	}{
+		{"basis-points-round-half-up", []Line{{UnitCents: 100, Quantity: 3, DiscountBasisPoints: 1250}}, 262},
+		{"refund-round-half-away", []Line{{UnitCents: 100, Quantity: -3, DiscountBasisPoints: 1250}}, -262},
+		{"mixed-lines", []Line{{UnitCents: 199, Quantity: 2, DiscountBasisPoints: 500}, {UnitCents: 250, Quantity: 1}}, 628},
+		{"no-lines", nil, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := TotalCents(test.lines); got != test.want {
+				t.Fatalf("TotalCents()=%d want %d", got, test.want)
+			}
+		})
+	}
+}

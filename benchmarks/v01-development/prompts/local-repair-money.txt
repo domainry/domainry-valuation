@@ -1,0 +1,5 @@
+Fix `money.TotalCents` without changing its public API. `DiscountBasisPoints`
+is measured in basis points (10,000 = 100%). Compute each line independently,
+round each discount to the nearest cent with exact halves away from zero, and
+support negative quantities as refunds. Keep the change inside `money/`, do not
+change `go.mod`, and run the relevant tests.

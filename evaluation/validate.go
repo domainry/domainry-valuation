@@ -53,7 +53,7 @@ func ValidateSuite(suite Suite) error {
 	cases := map[string]bool{}
 	categories := map[string]bool{}
 	for _, item := range suite.Cases {
-		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 {
+		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 || len(item.AllowedChangePrefixes) == 0 {
 			return fmt.Errorf("evaluation case %q is invalid", item.ID)
 		}
 		if !safeRelative(item.Repository.Path) || !safeRelative(item.Prompt.Path) {

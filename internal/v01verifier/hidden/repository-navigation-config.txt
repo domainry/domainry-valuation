@@ -1,0 +1,21 @@
+package config
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestDomainryEvaluationResolvePrecedenceAndNormalization(t *testing.T) {
+	got := Resolve(
+		map[string]string{"region": "default", "timeout": "30", "mode": "safe"},
+		map[string]string{"REGION": "file", "timeout": "45"},
+		map[string]string{"region": "env", "TIMEOUT": "", "new_key": "enabled"},
+	)
+	want := map[string]string{"region": "env", "timeout": "45", "mode": "safe", "new_key": "enabled"}
+	if !reflect.DeepEqual(got, want) { t.Fatalf("Resolve()=%v want %v", got, want) }
+	got["region"] = "mutated"
+	defaults := map[string]string{"region": "default"}
+	resolved := Resolve(defaults, nil, nil)
+	resolved["region"] = "changed"
+	if defaults["region"] != "default" { t.Fatal("Resolve mutated caller input") }
+}

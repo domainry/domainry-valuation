@@ -167,9 +167,6 @@ func ChangedPaths(before, after []treeEntry) []string {
 }
 
 func ForbiddenChanges(changed, allowed []string) []string {
-	if len(allowed) == 0 {
-		return nil
-	}
 	forbidden := []string{}
 	for _, path := range changed {
 		permitted := false

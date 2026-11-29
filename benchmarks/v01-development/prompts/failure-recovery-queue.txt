@@ -1,0 +1,6 @@
+Repair `queue.Apply`. It must validate receipt identity, update exactly the
+target record, append a receipt ID at most once, be idempotent when replayed,
+return an error for an unknown record, and never mutate caller-owned input
+slices. Keep changes inside `queue/`, do not change `go.mod`, and run the
+relevant tests. A transient model failure may occur; recover and complete the
+task rather than claiming success early.

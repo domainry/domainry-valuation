@@ -1,0 +1,6 @@
+Harden `pathsafe.Resolve` without changing its signature. It must accept paths
+that remain under the supplied root, including a not-yet-created final file,
+and reject absolute paths, `..` traversal, sibling-prefix tricks, and escapes
+through existing symlinks in any parent component. Return a clean absolute
+path. Keep changes inside `pathsafe/`, use only the standard library, and run
+the relevant tests.

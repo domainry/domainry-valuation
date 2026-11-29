@@ -1,0 +1,19 @@
+package queue
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestDomainryEvaluationApplyIsExactAndIdempotent(t *testing.T) {
+	original := []Record{{ID: "job-a", Status: "pending"}, {ID: "job-b", Status: "pending"}}
+	once, err := Apply(original, Receipt{ID: "receipt-1", RecordID: "job-b"})
+	if err != nil { t.Fatal(err) }
+	twice, err := Apply(once, Receipt{ID: "receipt-1", RecordID: "job-b"})
+	if err != nil { t.Fatal(err) }
+	want := []Record{{ID: "job-a", Status: "pending"}, {ID: "job-b", Status: "acknowledged", ReceiptIDs: []string{"receipt-1"}}}
+	if !reflect.DeepEqual(twice, want) { t.Fatalf("Apply twice=%+v want %+v", twice, want) }
+	if original[1].Status != "pending" { t.Fatal("Apply mutated caller input") }
+	if _, err := Apply(original, Receipt{ID: "receipt-x", RecordID: "missing"}); err == nil { t.Fatal("unknown record accepted") }
+	if _, err := Apply(original, Receipt{RecordID: "job-a"}); err == nil { t.Fatal("empty receipt ID accepted") }
+}

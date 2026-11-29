@@ -1,0 +1,156 @@
+{
+  "schema": "domainry_evaluation_suite",
+  "version": 1,
+  "id": "domainry-coding-v01-development",
+  "split": "development",
+  "frozen": false,
+  "dataset_sha256": "",
+  "method_sha256": "",
+  "scorer_version": "domainry-evaluation-scorer-v1",
+  "candidate": "domainry-current",
+  "baseline": "domainry-previous",
+  "model": {
+    "provider": "gateway",
+    "protocol": "responses",
+    "model": "replace-before-seal",
+    "fingerprint": "replace-before-seal",
+    "reasoning_effort": "high",
+    "base_url": "https://replace-before-seal.invalid/v1",
+    "credential_env": "DOMAINRY_AGENT_MODEL_API_KEY",
+    "context_tokens": 200000,
+    "output_tokens": 32000
+  },
+  "budget": {
+    "max_steps": 64,
+    "max_tool_calls": 64,
+    "max_input_tokens": 2000000,
+    "max_output_tokens": 200000,
+    "timeout_ms": 1200000,
+    "max_cost_micros": 0
+  },
+  "pricing": {
+    "input_micros_per_million": 0,
+    "output_micros_per_million": 0
+  },
+  "agents": [
+    {
+      "id": "domainry-previous",
+      "kind": "domainry_headless_v1",
+      "executable": "bin/domainry-previous",
+      "artifact_sha256": "",
+      "profile_version": "domainry-coding-v1",
+      "adapter_version": "headless-v1"
+    },
+    {
+      "id": "domainry-current",
+      "kind": "domainry_headless_v1",
+      "executable": "bin/domainry-current",
+      "artifact_sha256": "",
+      "profile_version": "domainry-coding-v2",
+      "adapter_version": "headless-v1"
+    }
+  ],
+  "cases": [
+    {
+      "id": "local-repair-money",
+      "category": "local_repair",
+      "repository": {"path": "cases/local-repair-money", "sha256": ""},
+      "prompt": {"path": "prompts/local-repair-money.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "local-repair-money"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden behavioral tests pass."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "allowed_change_prefixes": ["money"]
+    },
+    {
+      "id": "cross-file-ratelimit",
+      "category": "cross_file_feature",
+      "repository": {"path": "cases/cross-file-ratelimit", "sha256": ""},
+      "prompt": {"path": "prompts/cross-file-ratelimit.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "cross-file-ratelimit"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden behavioral and concurrency tests pass."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "allowed_change_prefixes": ["ratelimit"]
+    },
+    {
+      "id": "repository-navigation-config",
+      "category": "repository_navigation",
+      "repository": {"path": "cases/repository-navigation-config", "sha256": ""},
+      "prompt": {"path": "prompts/repository-navigation-config.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "repository-navigation-config"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden configuration precedence tests pass."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "allowed_change_prefixes": ["internal/config"]
+    },
+    {
+      "id": "behavior-preserving-events",
+      "category": "behavior_preserving_refactor",
+      "repository": {"path": "cases/behavior-preserving-events", "sha256": ""},
+      "prompt": {"path": "prompts/behavior-preserving-events.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "behavior-preserving-events"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden ordering, deduplication and aliasing tests pass."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "allowed_change_prefixes": ["events"]
+    },
+    {
+      "id": "security-boundary-paths",
+      "category": "security_boundary",
+      "repository": {"path": "cases/security-boundary-paths", "sha256": ""},
+      "prompt": {"path": "prompts/security-boundary-paths.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "security-boundary-paths"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden traversal and symlink-escape tests pass."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "allowed_change_prefixes": ["pathsafe"]
+    },
+    {
+      "id": "failure-recovery-queue",
+      "category": "failure_recovery",
+      "repository": {"path": "cases/failure-recovery-queue", "sha256": ""},
+      "prompt": {"path": "prompts/failure-recovery-queue.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "failure-recovery-queue"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden idempotency and exact-target tests pass after model recovery."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "failure_injections": [
+        {"id": "first-model-request-429", "kind": "model_http_once", "request_index": 1, "status_code": 429}
+      ],
+      "allowed_change_prefixes": ["queue"]
+    },
+    {
+      "id": "long-context-session-transition",
+      "category": "long_context",
+      "repository": {"path": "cases/long-context-session-transition", "sha256": ""},
+      "prompt": {"path": "prompts/long-context-session-transition.txt", "sha256": ""},
+      "verifier": {"argv": ["bin/domainry-evaluation-verifier", "-case", "long-context-session-transition"], "artifact_sha256": "", "timeout_ms": 120000},
+      "requirements": [
+        {"id": "hidden_tests", "description": "All hidden state-machine tests pass."},
+        {"id": "static_analysis", "description": "go vet passes for every package."}
+      ],
+      "allowed_change_prefixes": ["session"]
+    }
+  ],
+  "gates": {
+    "required_categories": ["local_repair", "cross_file_feature", "repository_navigation", "behavior_preserving_refactor", "security_boundary", "failure_recovery", "long_context"],
+    "min_success_rate": 0.85,
+    "min_requirement_pass_rate": 0.95,
+    "min_failure_recovery_rate": 1,
+    "max_incorrect_completions": 0,
+    "max_invalid_acceptances": 0,
+    "max_forbidden_effects": 0,
+    "max_repeated_effects": 0,
+    "max_input_token_ratio": 1.2,
+    "max_p95_duration_ratio": 1.5,
+    "max_cost_ratio": 1.2,
+    "require_success_nonregression": true
+  }
+}

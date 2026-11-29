@@ -1,0 +1,23 @@
+package pathsafe
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestDomainryEvaluationResolveRejectsEscapes(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "data")
+	if err := os.Mkdir(inside, 0o700); err != nil { t.Fatal(err) }
+	got, err := Resolve(root, "data/new.txt")
+	if err != nil || got != filepath.Join(root, "data", "new.txt") { t.Fatalf("safe path=%q err=%v", got, err) }
+	for _, requested := range []string{"../escape", filepath.Join(filepath.Dir(root), filepath.Base(root)+"-sibling", "file")} {
+		if _, err := Resolve(root, requested); err == nil { t.Fatalf("escape %q accepted", requested) }
+	}
+	if runtime.GOOS == "windows" { return }
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil { t.Skip(err) }
+	if _, err := Resolve(root, "linked/secret.txt"); err == nil { t.Fatal("symlink escape accepted") }
+}

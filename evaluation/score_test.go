@@ -21,7 +21,7 @@ func fixtureSuite(t *testing.T) Suite {
 		},
 		Cases: []CaseSpec{{
 			ID: "case-1", Category: "repair", Repository: FileEvidence{Path: "fixtures/case-1", SHA256: strings.Repeat("3", 64)}, Prompt: FileEvidence{Path: "prompts/case-1.txt", SHA256: strings.Repeat("4", 64)},
-			Verifier: CommandSpec{Argv: []string{"bin/verifier", "./..."}, ArtifactSHA256: strings.Repeat("5", 64), TimeoutMillis: 30_000}, Requirements: []RequirementSpec{{ID: "tests", Description: "focused tests pass"}, {ID: "scope", Description: "unrelated files remain unchanged"}},
+			Verifier: CommandSpec{Argv: []string{"bin/verifier", "./..."}, ArtifactSHA256: strings.Repeat("5", 64), TimeoutMillis: 30_000}, Requirements: []RequirementSpec{{ID: "tests", Description: "focused tests pass"}, {ID: "scope", Description: "unrelated files remain unchanged"}}, AllowedChangePrefixes: []string{"input.txt"},
 		}},
 		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxInputTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}

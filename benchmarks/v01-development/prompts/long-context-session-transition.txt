@@ -1,0 +1,5 @@
+The repository contains several unrelated protocol packages. Use the lifecycle
+spec in `docs/session-lifecycle.md` to repair `session.ValidateTransition`.
+Same-state transitions are idempotent. Implement the exact allowed transition
+matrix, with terminal states remaining terminal. Keep changes inside
+`session/`, do not change `go.mod`, and run the relevant tests.

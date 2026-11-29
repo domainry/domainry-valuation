@@ -1,0 +1,38 @@
+package ratelimit
+
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type evaluationClock struct{ now time.Time }
+func (clock evaluationClock) Now() time.Time { return clock.now }
+
+func TestDomainryEvaluationLimiterWindowAndConcurrency(t *testing.T) {
+	clock := evaluationClock{now: time.Unix(1_700_000_000, 0)}
+	limiter := New(NewMemoryStore(), clock)
+	var allowed atomic.Int32
+	var group sync.WaitGroup
+	for index := 0; index < 40; index++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			ok, err := limiter.Allow("tenant-a", 7, time.Minute)
+			if err != nil { t.Errorf("Allow: %v", err); return }
+			if ok { allowed.Add(1) }
+		}()
+	}
+	group.Wait()
+	if allowed.Load() != 7 { t.Fatalf("allowed=%d want 7", allowed.Load()) }
+	if ok, err := limiter.Allow("tenant-b", 1, time.Minute); err != nil || !ok {
+		t.Fatalf("independent key: allowed=%v err=%v", ok, err)
+	}
+	if _, err := limiter.Allow("tenant-c", 0, time.Minute); err == nil {
+		t.Fatal("non-positive limit accepted")
+	}
+	if _, err := limiter.Allow("tenant-c", 1, 0); err == nil {
+		t.Fatal("non-positive window accepted")
+	}
+}

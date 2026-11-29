@@ -1,0 +1,6 @@
+Repair configuration resolution in `internal/config`. Keys are
+case-insensitive and returned in normalized lower-case form. Precedence is
+defaults < file < environment; blank environment values mean “not provided”
+and must not erase a lower layer. The returned map must not alias or mutate any
+input map. Keep changes inside `internal/config/`, do not change `go.mod`, and
+run the relevant tests.

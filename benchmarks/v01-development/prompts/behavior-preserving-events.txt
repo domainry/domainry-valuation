@@ -1,0 +1,4 @@
+Repair `events.Merge` while preserving its API. Deduplicate by event ID, keep
+the highest revision, sort the result by `CreatedAt` ascending and then ID
+ascending, and return storage that does not alias the inputs. Keep changes
+inside `events/`, use only the standard library, and run the relevant tests.

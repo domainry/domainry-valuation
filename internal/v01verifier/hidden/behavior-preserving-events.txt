@@ -1,0 +1,16 @@
+package events
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestDomainryEvaluationMergeStableHighestRevision(t *testing.T) {
+	left := []Event{{ID: "a", Revision: 1, CreatedAt: 20, Payload: "old-a"}, {ID: "b", Revision: 2, CreatedAt: 10, Payload: "b"}}
+	right := []Event{{ID: "a", Revision: 3, CreatedAt: 20, Payload: "new-a"}, {ID: "c", Revision: 1, CreatedAt: 20, Payload: "c"}, {ID: "b", Revision: 1, CreatedAt: 5, Payload: "stale-b"}}
+	got := Merge(left, right)
+	want := []Event{{ID: "b", Revision: 2, CreatedAt: 10, Payload: "b"}, {ID: "a", Revision: 3, CreatedAt: 20, Payload: "new-a"}, {ID: "c", Revision: 1, CreatedAt: 20, Payload: "c"}}
+	if !reflect.DeepEqual(got, want) { t.Fatalf("Merge()=%+v want %+v", got, want) }
+	got[0].Payload = "changed"
+	if left[1].Payload != "b" { t.Fatal("Merge result aliases its input") }
+}
