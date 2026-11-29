@@ -385,11 +385,11 @@
       "password_env": "DOMAINRY_EVALUATION_WEB_ADMIN_PASSWORD",
       "login_id_field": "login",
       "password_field": "password",
-      "token_path": "session.access_token",
+      "token_path": "access_token",
       "token_header": "Authorization",
       "token_prefix": "Bearer ",
       "workspace_header": "X-Workspace-ID",
-      "workspace_path": "session.workspace_id"
+      "workspace_path": "workspace_id"
     }
   },
   "gates": {

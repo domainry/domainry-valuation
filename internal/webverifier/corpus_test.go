@@ -32,6 +32,8 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertCorpusCategories(t, holdout, wantCategories)
 	assertCorpusAssets(t, developmentRoot, development)
 	assertCorpusAssets(t, holdoutRoot, holdout)
+	assertCorpusLoginContract(t, development)
+	assertCorpusLoginContract(t, holdout)
 	assertCorpusInteractiveContracts(t, development, map[string]interactiveCaseContract{
 		"authorized-evidence-read": {objectKey: "quota_snapshot", requiresSystemEvidence: true},
 		"permission-isolation":     {permissionAudit: true},
@@ -86,6 +88,19 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	holdoutLong := readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "long_context_continuity").WebExpectation.Path))
 	if !expectationContainsValue(developmentLong, "AURORA-731") || !expectationContainsValue(holdoutLong, "NEBULA-284") || expectationContainsValue(holdoutLong, "AURORA-731") {
 		t.Fatal("long-context gold facts are missing or shared across splits")
+	}
+}
+
+func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
+	t.Helper()
+	if suite.Web == nil {
+		t.Fatalf("suite %s has no Web contract", suite.ID)
+	}
+	login := suite.Web.Login
+	if login.Method != "POST" || login.Path != "/api/auth/login" || login.LoginIDField != "login" || login.PasswordField != "password" ||
+		login.TokenPath != "access_token" || login.TokenHeader != "Authorization" || login.TokenPrefix != "Bearer " ||
+		login.WorkspacePath != "workspace_id" || login.WorkspaceHeader != "X-Workspace-ID" {
+		t.Fatalf("suite %s login projection does not match Runtime: %+v", suite.ID, login)
 	}
 }
 
