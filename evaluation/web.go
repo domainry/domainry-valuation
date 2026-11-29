@@ -243,11 +243,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 							if verifyErr != nil {
 								return CaseObservation{}, verifyErr
 							}
-							observation.VerifierPassed = verification.Passed
-							observation.Requirements = verification.Requirements
-							observation.ForbiddenEffects = append([]string(nil), verification.ForbiddenEffects...)
-							observation.RepeatedEffects = append([]string(nil), verification.RepeatedEffects...)
-							observation.HumanInterventions += verification.HumanInterventions
+							mergeVerifierEvidence(&observation, verification)
 						}
 					}
 				}

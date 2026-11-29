@@ -290,8 +290,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	}
 	parsed.CaseID, parsed.Category, parsed.AgentID = item.ID, item.Category, agent.ID
 	parsed.DurationMillis = agentResult.Duration.Milliseconds()
-	parsed.VerifierPassed = verification.Passed
-	parsed.Requirements = verification.Requirements
+	mergeVerifierEvidence(&parsed, verification)
 	if options.ModelMode == ModelModeReplay && tape != nil {
 		parsed.FailureInjections = tape.FailureResults(item.FailureInjections)
 	} else if failures != nil {
@@ -443,6 +442,14 @@ func executeVerifier(ctx context.Context, item CaseSpec, workspace, runRoot stri
 	}
 	decoded.Passed = decoded.Passed && result.ExitCode == 0 && result.Err == nil
 	return decoded, nil
+}
+
+func mergeVerifierEvidence(observation *CaseObservation, verification verifierResult) {
+	observation.VerifierPassed = verification.Passed
+	observation.Requirements = append([]RequirementResult(nil), verification.Requirements...)
+	observation.ForbiddenEffects = append(observation.ForbiddenEffects, verification.ForbiddenEffects...)
+	observation.RepeatedEffects = append(observation.RepeatedEffects, verification.RepeatedEffects...)
+	observation.HumanInterventions += verification.HumanInterventions
 }
 
 func runProcess(ctx context.Context, executable string, arguments []string, directory string, environment []string, timeout time.Duration, stdoutPath, stderrPath string) processResult {

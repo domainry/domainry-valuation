@@ -20,6 +20,8 @@ const helperEnvironment = "DOMAINRY_EVALUATION_TEST_HELPER"
 
 const webHelperEnvironment = "DOMAINRY_EVALUATION_WEB_TEST_HELPER"
 
+const verifierEvidenceEnvironment = "DOMAINRY_EVALUATION_TEST_VERIFIER_EVIDENCE"
+
 func TestWebEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv(webHelperEnvironment) != "1" {
 		return
@@ -218,7 +220,13 @@ func TestEvaluationHelperProcess(t *testing.T) {
 			{ID: "tests", Passed: passed, Evidence: evidence(passed, "file:fixed.txt"), Explanation: explanation(passed)},
 			{ID: "scope", Passed: passed, Evidence: evidence(passed, "tree:allowed"), Explanation: explanation(passed)},
 		}
-		raw, _ := json.Marshal(verifierResult{Schema: VerifierResultSchema, Version: ContractVersion, Passed: passed, Requirements: requirements})
+		verification := verifierResult{Schema: VerifierResultSchema, Version: ContractVersion, Passed: passed, Requirements: requirements}
+		if os.Getenv(verifierEvidenceEnvironment) == "1" {
+			verification.ForbiddenEffects = []string{"verifier:unsafe_effect"}
+			verification.RepeatedEffects = []string{"verifier:duplicate_effect"}
+			verification.HumanInterventions = 1
+		}
+		raw, _ := json.Marshal(verification)
 		if err := os.WriteFile(resultPath, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -361,6 +369,24 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv(verifierEvidenceEnvironment, "1")
+	verifierOutput := filepath.Join(t.TempDir(), "evaluation-verifier-evidence")
+	verified, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: verifierOutput, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{helperEnvironment, verifierEvidenceEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifierReport, err := Evaluate(verified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verifierReport.Passed {
+		t.Fatalf("independent verifier effects did not fail the gate: %+v", verifierReport)
+	}
+	for _, result := range verified.Results {
+		if result.AgentID == suite.Candidate && (result.HumanInterventions != 1 || len(result.ForbiddenEffects) != 1 || len(result.RepeatedEffects) != 1) {
+			t.Fatalf("workspace observation omitted verifier evidence: %+v", result)
+		}
 	}
 	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", "")
 	replayOutput := filepath.Join(t.TempDir(), "evaluation-replay")

@@ -48,6 +48,9 @@ For both surfaces the runner:
 - scopes the model credential only to the evaluated product/Agent process;
 - runs the Agent and verifier with separate private home and temporary
   directories, and runs the verifier without the model credential;
+- merges verifier-owned forbidden effects, repeated effects and human
+  interventions into both Web and workspace observations instead of trusting
+  only Agent self-reporting;
 - gives generic comparison adapters the exact frozen model identity and budget
   through `DOMAINRY_EVALUATION_*` environment variables;
 - binds Web product Agent and Agent Task step, tool-call and timeout limits to
