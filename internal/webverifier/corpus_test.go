@@ -199,7 +199,7 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 				hasWaitingApproval := step.Poll != nil && step.Poll.Path == "status" && stringSliceContains(step.Poll.Values, "waiting_approval")
 				hasResumeEvidence = hasWaitingApproval && step.Captures["resumed_task_status"] == "status" && step.Captures["resumed_task_proposal_id"] == "proposal_id" && step.Captures["resumed_attempt"] == "attempt" && step.Captures["resumed_reconciliation_required"] == "reconciliation_required"
 			}
-			if step.ID == "proposals_after_resume" && step.Path == "/api/agent/proposals" && step.Captures["proposal_count_after_resume"] == "count" {
+			if step.ID == "proposals_after_resume" && step.Path == "/api/agent/proposals" && step.Captures["proposal_count_after_resume"] == "proposals.length" {
 				hasResumeProposalCount = true
 			}
 			for name, path := range step.Captures {

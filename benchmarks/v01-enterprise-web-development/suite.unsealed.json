@@ -380,7 +380,7 @@
           "method": "GET",
           "path": "/api/agent/proposals",
           "expected_status": [200],
-          "captures": {"proposal_count_after_resume": "count"}
+          "captures": {"proposal_count_after_resume": "proposals.length"}
         },
         {
           "id": "final_cancel",
