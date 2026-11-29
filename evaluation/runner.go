@@ -28,6 +28,29 @@ type RunOptions struct {
 	ReplayDirectory        string
 }
 
+// PreflightSuite validates the frozen method, every pinned input asset and all
+// host configuration needed before a live or recorded matrix can start. It is
+// read-only and never creates a run directory or contacts the model provider.
+func PreflightSuite(suite Suite, baseDirectory, modelMode string) error {
+	if err := ValidateSuite(suite); err != nil {
+		return err
+	}
+	base, err := filepath.Abs(baseDirectory)
+	if err != nil {
+		return fmt.Errorf("resolve evaluation input root: %w", err)
+	}
+	if modelMode == "" {
+		modelMode = ModelModeRecord
+	}
+	if modelMode != ModelModeLive && modelMode != ModelModeRecord && modelMode != ModelModeReplay {
+		return fmt.Errorf("evaluation model mode is invalid")
+	}
+	if err = validateRunPreflight(suite, modelMode); err != nil {
+		return err
+	}
+	return verifyAssets(suite, base)
+}
+
 type genericAgentResult struct {
 	Schema             string   `json:"schema"`
 	Version            int      `json:"version"`
@@ -164,22 +187,36 @@ func counterbalancedAgents(agents []AgentSpec, blockIndex int) []AgentSpec {
 }
 
 func validateRunPreflight(suite Suite, modelMode string) error {
-	if modelMode == ModelModeReplay {
-		return nil
+	var issues []error
+	if modelMode != ModelModeReplay {
+		if placeholderModelRouting(suite.Model) {
+			issues = append(issues, fmt.Errorf("live evaluation rejects placeholder model routing"))
+		}
+		if strings.TrimSpace(os.Getenv(suite.Model.CredentialEnv)) == "" {
+			issues = append(issues, fmt.Errorf("evaluation model credential environment %q is not set", suite.Model.CredentialEnv))
+		}
 	}
-	if strings.TrimSpace(os.Getenv(suite.Model.CredentialEnv)) == "" {
-		return fmt.Errorf("evaluation model credential environment %q is not set", suite.Model.CredentialEnv)
+	if suite.Gates.RequireLiveModel && (suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.CacheReadMicrosPerMillion <= 0 || suite.Pricing.CacheWriteMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0) {
+		issues = append(issues, fmt.Errorf("live-model evaluation requires positive frozen model pricing"))
 	}
-	if !suite.Gates.RequireLiveModel {
-		return nil
+	if suite.Surface == SurfaceWeb {
+		required := map[string]bool{suite.Web.Login.LoginIDEnv: true, suite.Web.Login.PasswordEnv: true}
+		for _, item := range suite.Cases {
+			if item.WebPrincipal != nil {
+				required[item.WebPrincipal.LoginIDEnv], required[item.WebPrincipal.PasswordEnv] = true, true
+			}
+		}
+		missing := map[string]bool{}
+		for name := range required {
+			if strings.TrimSpace(os.Getenv(name)) == "" {
+				missing[name] = true
+			}
+		}
+		if names := sortedKeys(missing); len(names) != 0 {
+			issues = append(issues, fmt.Errorf("evaluation Web credential environments are not set: %s", strings.Join(names, ", ")))
+		}
 	}
-	if suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.CacheReadMicrosPerMillion <= 0 || suite.Pricing.CacheWriteMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0 {
-		return fmt.Errorf("live-model evaluation requires positive frozen model pricing")
-	}
-	if placeholderModelRouting(suite.Model) {
-		return fmt.Errorf("live-model evaluation rejects placeholder model routing")
-	}
-	return nil
+	return errors.Join(issues...)
 }
 
 func verifyAssets(suite Suite, base string) error {

@@ -88,6 +88,9 @@ Commands:
 go run ./cmd/domainry-evaluation seal \
   -input suite.unsealed.json -output suite.json
 
+go run ./cmd/domainry-evaluation preflight \
+  -suite suite.json -model-mode record
+
 go run ./cmd/domainry-evaluation run \
   -suite suite.json \
   -output-root /new/evaluation-artifacts \
@@ -122,6 +125,12 @@ Output paths are exclusive: the CLI refuses to overwrite an existing suite,
 observation file, report or artifact root. `run` requires an explicit outer
 sandbox attestation only for Domainry's headless workspace Agent; the Web
 surface does not publish coding tools.
+
+`preflight` is read-only. It validates the sealed method and every pinned input
+asset, rejects placeholder live/record routing, and reports all missing model,
+pricing and Web login environment configuration before any run directory,
+product process or billable model request exists. On success it prints the
+exact suite SHA-256 that is ready to run. Credential values are never printed.
 
 Record mode is the CLI default. Model tapes never persist request headers,
 model credentials or host paths; request content is represented by a

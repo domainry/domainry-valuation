@@ -328,6 +328,9 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	}
 	t.Setenv(helperEnvironment, "1")
 	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", "sentinel-evaluation-credential")
+	if err = PreflightSuite(suite, base, ModelModeRecord); err != nil {
+		t.Fatalf("valid workspace suite failed preflight: %v", err)
+	}
 	output := filepath.Join(t.TempDir(), "evaluation-output")
 	observations, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: output, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{helperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
 	if err != nil {
@@ -534,6 +537,9 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", "restricted@example.com")
 	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_PASSWORD", "Restricted!123")
 	t.Setenv("DOMAINRY_EVALUATION_WEB_EXPECTATION", "/must-not-reach-product")
+	if err = PreflightSuite(suite, base, ModelModeRecord); err != nil {
+		t.Fatalf("valid Enterprise Web suite failed preflight: %v", err)
+	}
 	recordRoot := filepath.Join(t.TempDir(), "record")
 	options := RunOptions{BaseDirectory: base, OutputDirectory: recordRoot, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{webHelperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}}
 	recorded, err := RunSuite(t.Context(), suite, options)
@@ -626,6 +632,28 @@ func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *test
 	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"
 	if err := validateRunPreflight(suite, ModelModeLive); err == nil || !strings.Contains(err.Error(), "placeholder model routing") {
 		t.Fatalf("placeholder live run preflight error=%v", err)
+	}
+}
+
+func TestRunPreflightAggregatesMissingEnterpriseConfiguration(t *testing.T) {
+	suite := webFixtureSuite(t)
+	suite.Gates.RequireLiveModel = true
+	suite.Pricing = Pricing{}
+	suite.Model.Model = "replace-before-seal"
+	suite.Model.Fingerprint = "replace-before-seal"
+	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"
+	suite.Cases[0].WebPrincipal = &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_VIEWER_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_VIEWER_PASSWORD"}
+	for _, name := range []string{suite.Model.CredentialEnv, suite.Web.Login.LoginIDEnv, suite.Web.Login.PasswordEnv, suite.Cases[0].WebPrincipal.LoginIDEnv, suite.Cases[0].WebPrincipal.PasswordEnv} {
+		t.Setenv(name, "")
+	}
+	err := validateRunPreflight(suite, ModelModeRecord)
+	if err == nil {
+		t.Fatal("incomplete Enterprise configuration passed preflight")
+	}
+	for _, expected := range []string{"placeholder model routing", "positive frozen model pricing", suite.Model.CredentialEnv, suite.Web.Login.LoginIDEnv, suite.Web.Login.PasswordEnv, suite.Cases[0].WebPrincipal.LoginIDEnv, suite.Cases[0].WebPrincipal.PasswordEnv} {
+		if !strings.Contains(err.Error(), expected) {
+			t.Fatalf("preflight omitted %q: %v", expected, err)
+		}
 	}
 }
 

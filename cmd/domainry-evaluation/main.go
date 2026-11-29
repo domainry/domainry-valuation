@@ -24,7 +24,7 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|run|score|gate|verify-report> [flags]")
+		fmt.Fprintln(stderr, "usage: domainry-evaluation <seal|preflight|run|score|gate|verify-report> [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -32,6 +32,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return sealCommand(args[1:], stdout, stderr)
 	case "run":
 		return runCommand(ctx, args[1:], stdout, stderr)
+	case "preflight":
+		return preflightCommand(args[1:], stdout, stderr)
 	case "score":
 		return scoreCommand(args[1:], stdout, stderr, false)
 	case "gate":
@@ -42,6 +44,37 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "unknown domainry-evaluation command")
 		return 2
 	}
+}
+
+func preflightCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("preflight", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	suitePath := flags.String("suite", "", "sealed suite JSON")
+	modelMode := flags.String("model-mode", evaluation.ModelModeRecord, "model traffic mode: live, record, or replay")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *suitePath == "" {
+		return 2
+	}
+	var suite evaluation.Suite
+	if err := decodeFile(*suitePath, &suite); err != nil {
+		fmt.Fprintln(stderr, "decode suite:", err)
+		return 2
+	}
+	absSuite, err := filepath.Abs(*suitePath)
+	if err != nil {
+		fmt.Fprintln(stderr, "resolve suite:", err)
+		return 2
+	}
+	if err = evaluation.PreflightSuite(suite, filepath.Dir(absSuite), *modelMode); err != nil {
+		fmt.Fprintln(stderr, "preflight suite:", err)
+		return 2
+	}
+	suiteSHA256, err := evaluation.SuiteSHA256(suite)
+	if err != nil {
+		fmt.Fprintln(stderr, "hash suite:", err)
+		return 2
+	}
+	fmt.Fprintln(stdout, suiteSHA256)
+	return 0
 }
 
 func verifyReportCommand(args []string, stdout, stderr io.Writer) int {
