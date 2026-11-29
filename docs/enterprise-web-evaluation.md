@@ -150,7 +150,10 @@ proxy. Declared transient failures are injected before the real provider and
 recorded in sequence. Model call count, model-issued tool-call count and token
 use are derived from JSON or SSE provider traffic in the tape, overriding
 product self-reporting. Release gating re-derives those values from the sealed
-tape and rejects any mismatch.
+tape and rejects any mismatch. Every tape also carries the sealed dataset hash,
+method hash and complete suite hash, so evidence recorded under a different
+Agent binary, budget, model route, gate or suite cannot be replayed or admitted
+to a release report.
 
 Replay mode serves only the recorded sequence and rejects request drift,
 missing requests or extra requests. Replay is diagnostic evidence and cannot

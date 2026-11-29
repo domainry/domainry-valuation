@@ -23,6 +23,8 @@ The first contract freezes:
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
 only; credential values are never valid manifest or report fields.
+The method hash includes the model-tape contract version, so a record/replay
+evidence-format change always requires a newly sealed method.
 
 The runner now supports two explicitly sealed surfaces:
 
@@ -50,8 +52,9 @@ For both surfaces the runner:
 - injects declared transient model failures from an evaluator-owned local
   proxy, so the Agent cannot self-report whether a failure happened or whether
   it recovered;
-- records sanitized model-response tapes with request hashes and replays them
-  only when every normalized request matches in sequence;
+- records sanitized model-response tapes bound to the exact dataset, method and
+  complete suite hashes, and replays them only when every normalized request
+  matches in sequence;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
 - records changed paths for workspace tasks, captures only suite-declared Web

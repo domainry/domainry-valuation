@@ -26,6 +26,10 @@ func DatasetSHA256(suite Suite) (string, error) {
 }
 
 func MethodSHA256(suite Suite) (string, error) {
+	return methodSHA256(suite, modelTapeVersion)
+}
+
+func methodSHA256(suite Suite, tapeVersion int) (string, error) {
 	type agentMethod struct {
 		ID, Kind, ArtifactSHA256, ProfileVersion, AdapterVersion string
 		PublicArguments                                          []string
@@ -40,6 +44,7 @@ func MethodSHA256(suite Suite) (string, error) {
 	}
 	projection := struct {
 		ScorerVersion       string
+		ModelTapeVersion    int
 		Surface             string
 		Repetitions         int
 		Candidate, Baseline string
@@ -49,7 +54,11 @@ func MethodSHA256(suite Suite) (string, error) {
 		Agents              []agentMethod
 		Web                 *WebSpec
 		Gates               Gates
-	}{suite.ScorerVersion, suite.Surface, suite.Repetitions, suite.Candidate, suite.Baseline, suite.Model, suite.Budget, suite.Pricing, agents, suite.Web, suite.Gates}
+	}{
+		ScorerVersion: suite.ScorerVersion, ModelTapeVersion: tapeVersion, Surface: suite.Surface,
+		Repetitions: suite.Repetitions, Candidate: suite.Candidate, Baseline: suite.Baseline,
+		Model: suite.Model, Budget: suite.Budget, Pricing: suite.Pricing, Agents: agents, Web: suite.Web, Gates: suite.Gates,
+	}
 	return hashJSON(projection)
 }
 

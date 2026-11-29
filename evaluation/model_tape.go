@@ -21,7 +21,7 @@ import (
 
 const (
 	modelTapeSchema  = "domainry_evaluation_model_tape"
-	modelTapeVersion = 1
+	modelTapeVersion = 2
 	maxModelTapeBody = 16 * 1024 * 1024
 	failureHeader    = "X-Domainry-Evaluation-Failure-ID"
 	workspaceMarker  = "${DOMAINRY_EVALUATION_WORKSPACE}"
@@ -32,6 +32,8 @@ type modelTape struct {
 	Schema           string              `json:"schema"`
 	Version          int                 `json:"version"`
 	DatasetSHA256    string              `json:"dataset_sha256"`
+	MethodSHA256     string              `json:"method_sha256"`
+	SuiteSHA256      string              `json:"suite_sha256"`
 	CaseID           string              `json:"case_id"`
 	AgentID          string              `json:"agent_id"`
 	Repetition       int                 `json:"repetition"`
@@ -77,9 +79,13 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	if err != nil {
 		return nil, err
 	}
+	suiteSHA256, err := SuiteSHA256(suite)
+	if err != nil {
+		return nil, fmt.Errorf("hash evaluation suite for model tape: %w", err)
+	}
 	controller := &modelTapeController{
 		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), workspace: workspace, runRoot: runRoot, credential: credential,
-		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol},
+		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol},
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
@@ -572,7 +578,8 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 }
 
 func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec, repetition int) error {
-	if tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || tape.DatasetSHA256 != suite.DatasetSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Protocol != suite.Model.Protocol {
+	suiteSHA256, err := SuiteSHA256(suite)
+	if err != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Protocol != suite.Model.Protocol {
 		return fmt.Errorf("evaluation model tape identity is invalid")
 	}
 	sealed, err := sealModelTape(tape)

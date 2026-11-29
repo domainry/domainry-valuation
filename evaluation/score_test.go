@@ -233,8 +233,9 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 		}
 		for index := range observations.Results {
 			result := &observations.Results[index]
+			suiteSHA256, _ := SuiteSHA256(observations.Suite)
 			tape := modelTape{
-				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256,
+				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, SuiteSHA256: suiteSHA256,
 				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, ModelFingerprint: observations.Suite.Model.Fingerprint, Protocol: observations.Suite.Model.Protocol,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {

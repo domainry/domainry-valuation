@@ -34,7 +34,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"output_path":"`+recordWorkspace+`/result.txt","echo":"`+credential+`","usage":{"input_tokens":21,"output_tokens":8,"input_tokens_details":{"cached_tokens":5}}}`)
 	}))
 	defer upstream.Close()
-	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Fingerprint: "fixture-1", Protocol: "responses"}}
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("1", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Fingerprint: "fixture-1", Protocol: "responses"}}
 	item := CaseSpec{ID: "case-1"}
 	agent := AgentSpec{ID: "candidate"}
 	recorder, err := newRecordingModelTapeController(upstream.URL+"/gateway/v1", suite, item, agent, 1, recordWorkspace, recordRunRoot, credential)
@@ -84,6 +84,14 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 			t.Fatalf("model tape contains forbidden value %q", forbidden)
 		}
 	}
+	var recorded modelTape
+	if err = json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	suiteSHA256, _ := SuiteSHA256(suite)
+	if recorded.DatasetSHA256 != suite.DatasetSHA256 || recorded.MethodSHA256 != suite.MethodSHA256 || recorded.SuiteSHA256 != suiteSHA256 {
+		t.Fatalf("model tape provenance is incomplete: %+v", recorded)
+	}
 
 	replayWorkspace := filepath.Join(t.TempDir(), "replay", "workspace")
 	replayRunRoot := filepath.Dir(replayWorkspace)
@@ -115,14 +123,25 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	if replayedDigest != digest || replayedExchanges != exchanges {
 		t.Fatalf("replayed tape changed: digest=%s/%s exchanges=%d/%d", digest, replayedDigest, exchanges, replayedExchanges)
 	}
+	methodDrift := suite
+	methodDrift.MethodSHA256 = strings.Repeat("2", 64)
+	if _, err = newReplayModelTapeController(tapePath, methodDrift, item, agent, 1, replayWorkspace, replayRunRoot); err == nil || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("method-drifted model tape was accepted: %v", err)
+	}
+	suiteDrift := suite
+	suiteDrift.Frozen = true
+	if _, err = newReplayModelTapeController(tapePath, suiteDrift, item, agent, 1, replayWorkspace, replayRunRoot); err == nil || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("suite-drifted model tape was accepted: %v", err)
+	}
 }
 
 func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "workspace")
-	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Fingerprint: "fixture-2", Protocol: "responses"}}
+	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Fingerprint: "fixture-2", Protocol: "responses"}}
 	item, agent := CaseSpec{ID: "case-2"}, AgentSpec{ID: "candidate"}
+	suiteSHA256, _ := SuiteSHA256(suite)
 	tape := modelTape{
-		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol,
+		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol,
 		Exchanges: []modelTapeExchange{{Sequence: 1, Method: http.MethodPost, Path: "/v1/responses", RequestSHA256: digestBytes([]byte(`{"expected":true}`)), ResponseStatus: 200, ResponseBody: []byte(`{}`), ResponseSHA256: digestBytes([]byte(`{}`))}},
 	}
 	tape, _ = sealModelTape(tape)
