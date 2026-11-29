@@ -22,6 +22,8 @@ const webHelperEnvironment = "DOMAINRY_EVALUATION_WEB_TEST_HELPER"
 
 const verifierEvidenceEnvironment = "DOMAINRY_EVALUATION_TEST_VERIFIER_EVIDENCE"
 
+const credentialLeakEnvironment = "DOMAINRY_EVALUATION_TEST_LEAK_CREDENTIAL"
+
 func TestWebEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv(webHelperEnvironment) != "1" {
 		return
@@ -243,6 +245,11 @@ func TestEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv("DOMAINRY_AGENT_MODEL_API_KEY") == "" {
 		t.Fatal("model credential did not reach Agent")
 	}
+	if os.Getenv(credentialLeakEnvironment) == "1" {
+		if err := os.WriteFile(filepath.Join(workspace, "leaked-model-key.txt"), []byte(os.Getenv("DOMAINRY_AGENT_MODEL_API_KEY")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if os.Getenv("DOMAINRY_EVALUATION_MAX_STEPS") != "8" || os.Getenv("DOMAINRY_EVALUATION_MAX_MODEL_CALLS") != "8" {
 		t.Fatal("distinct frozen step and model-call budgets did not reach Agent adapter")
 	}
@@ -426,6 +433,12 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		if replayed.Results[index].ModelMode != ModelModeReplay || replayed.Results[index].ModelTapeSHA256 != observations.Results[index].ModelTapeSHA256 {
 			t.Fatalf("replay tape drift at %d: record=%+v replay=%+v", index, observations.Results[index], replayed.Results[index])
 		}
+	}
+	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", "sentinel-evaluation-credential")
+	t.Setenv(credentialLeakEnvironment, "1")
+	leakOutput := filepath.Join(t.TempDir(), "evaluation-leaked-credential")
+	if _, leakErr := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: leakOutput, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{helperEnvironment, credentialLeakEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}}); leakErr == nil || !strings.Contains(leakErr.Error(), "sensitive value") {
+		t.Fatalf("persisted workspace model credential was accepted: %v", leakErr)
 	}
 }
 
@@ -705,7 +718,7 @@ func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
 	if err := os.WriteFile(path, []byte("prefix "+secret+" suffix"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyWebArtifactsNoSecrets(root, []string{secret}); err == nil || !strings.Contains(err.Error(), "sensitive value") {
+	if err := verifyEvaluationArtifactsNoSecrets(root, []string{secret}); err == nil || !strings.Contains(err.Error(), "sensitive value") {
 		t.Fatalf("persisted Web secret was accepted: %v", err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -729,7 +742,7 @@ func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
 	if info.Size() <= maxWebLogBytes || info.Size() > maxWebLogBytes+128 {
 		t.Fatalf("bounded log size=%d", info.Size())
 	}
-	if err = verifyWebArtifactsNoSecrets(root, []string{secret}); err != nil {
+	if err = verifyEvaluationArtifactsNoSecrets(root, []string{secret}); err != nil {
 		t.Fatalf("clean bounded artifact rejected: %v", err)
 	}
 }

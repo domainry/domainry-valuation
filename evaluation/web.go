@@ -22,7 +22,6 @@ import (
 const (
 	maxWebResponseBytes = 16 * 1024 * 1024
 	maxWebLogBytes      = 16 * 1024 * 1024
-	maxWebArtifactBytes = 64 * 1024 * 1024
 )
 
 type webTrace struct {
@@ -295,7 +294,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	if err != nil {
 		return CaseObservation{}, err
 	}
-	if err = verifyWebArtifactsNoSecrets(runRoot, artifactSecrets); err != nil {
+	if err = verifyEvaluationArtifactsNoSecrets(runRoot, artifactSecrets); err != nil {
 		return CaseObservation{}, err
 	}
 	return observation, nil
@@ -988,43 +987,6 @@ func writeWebCaptures(path, caseID, agentID string, repetition int, values map[s
 	}
 	raw = append(raw, '\n')
 	return os.WriteFile(path, raw, 0o600)
-}
-
-func verifyWebArtifactsNoSecrets(root string, values []string) error {
-	secrets := make([][]byte, 0, len(values))
-	seen := map[string]bool{}
-	for _, value := range values {
-		if len(value) < 8 || seen[value] {
-			continue
-		}
-		seen[value] = true
-		secrets = append(secrets, []byte(value))
-	}
-	return filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if info.IsDir() {
-			return nil
-		}
-		relative, _ := filepath.Rel(root, path)
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("web evaluation artifact %s is not a regular file", filepath.ToSlash(relative))
-		}
-		if info.Size() > maxWebArtifactBytes {
-			return fmt.Errorf("web evaluation artifact %s exceeds %d bytes", filepath.ToSlash(relative), maxWebArtifactBytes)
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, secret := range secrets {
-			if bytes.Contains(raw, secret) {
-				return fmt.Errorf("web evaluation artifact %s contains a sensitive value", filepath.ToSlash(relative))
-			}
-		}
-		return nil
-	})
 }
 
 func failedRequirementResults(item CaseSpec, code string) []RequirementResult {

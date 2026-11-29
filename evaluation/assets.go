@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -12,10 +13,49 @@ import (
 	"strings"
 )
 
+const maxEvaluationArtifactBytes = 64 * 1024 * 1024
+
 type treeEntry struct {
 	Path       string `json:"path"`
 	SHA256     string `json:"sha256"`
 	Executable bool   `json:"executable"`
+}
+
+func verifyEvaluationArtifactsNoSecrets(root string, values []string) error {
+	secrets := make([][]byte, 0, len(values))
+	seen := map[string]bool{}
+	for _, value := range values {
+		if len(value) < 8 || seen[value] {
+			continue
+		}
+		seen[value] = true
+		secrets = append(secrets, []byte(value))
+	}
+	return filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.IsDir() {
+			return nil
+		}
+		relative, _ := filepath.Rel(root, path)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("evaluation artifact %s is not a regular file", filepath.ToSlash(relative))
+		}
+		if info.Size() > maxEvaluationArtifactBytes {
+			return fmt.Errorf("evaluation artifact %s exceeds %d bytes", filepath.ToSlash(relative), maxEvaluationArtifactBytes)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, secret := range secrets {
+			if bytes.Contains(raw, secret) {
+				return fmt.Errorf("evaluation artifact %s contains a sensitive value", filepath.ToSlash(relative))
+			}
+		}
+		return nil
+	})
 }
 
 func FileSHA256(path string) (string, error) {

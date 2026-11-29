@@ -371,6 +371,9 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 	if err != nil {
 		return CaseObservation{}, err
 	}
+	if err = verifyEvaluationArtifactsNoSecrets(runRoot, []string{credential}); err != nil {
+		return CaseObservation{}, err
+	}
 	return parsed, nil
 }
 

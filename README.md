@@ -55,6 +55,9 @@ For both surfaces the runner:
 - scopes the model credential only to the evaluated product/Agent process;
 - runs the Agent and verifier with separate private home and temporary
   directories, and runs the verifier without the model credential;
+- scans every retained run artifact before accepting an observation, rejects
+  persisted model or Web credentials, and rejects symlinks, special files or
+  individual artifacts larger than 64 MiB on both evaluation surfaces;
 - merges verifier-owned forbidden effects, repeated effects and human
   interventions into both Web and workspace observations instead of trusting
   only Agent self-reporting;
