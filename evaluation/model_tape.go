@@ -21,7 +21,7 @@ import (
 
 const (
 	modelTapeSchema  = "domainry_evaluation_model_tape"
-	modelTapeVersion = 4
+	modelTapeVersion = 5
 	maxModelTapeBody = 16 * 1024 * 1024
 	failureHeader    = "X-Domainry-Evaluation-Failure-ID"
 	workspaceMarker  = "${DOMAINRY_EVALUATION_WORKSPACE}"
@@ -49,6 +49,7 @@ type modelTape struct {
 
 type modelTapeExchange struct {
 	Sequence          int                 `json:"sequence"`
+	ConcurrencyGroup  int                 `json:"concurrency_group"`
 	Method            string              `json:"method"`
 	Path              string              `json:"path"`
 	RequestModel      string              `json:"request_model"`
@@ -75,6 +76,9 @@ type modelTapeController struct {
 	credential   string
 	tape         modelTape
 	next         int
+	inFlight     int
+	recordGroup  int
+	consumed     []bool
 	firstErr     error
 }
 
@@ -122,7 +126,7 @@ func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent
 	if err != nil {
 		return nil, err
 	}
-	controller := &modelTapeController{mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, tape: tape}
+	controller := &modelTapeController{mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, tape: tape, consumed: make([]bool, len(tape.Exchanges))}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.replay))
 	return controller, nil
 }
@@ -155,13 +159,14 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		return
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
-	sequence, err := controller.reserveSequence()
+	sequence, concurrencyGroup, err := controller.reserveSequence()
 	if err != nil {
 		controller.fail(writer, http.StatusTooManyRequests, err)
 		return
 	}
+	defer controller.finishRequest()
 	exchange := modelTapeExchange{
-		Sequence: sequence, Method: request.Method, Path: request.URL.RequestURI(),
+		Sequence: sequence, ConcurrencyGroup: concurrencyGroup, Method: request.Method, Path: request.URL.RequestURI(),
 		RequestModel: identity.Model, RequestReasoning: identity.Reasoning, RequestMaxOutput: identity.MaxOutputTokens,
 		RequestSHA256: digestBytes(controller.normalize(body)),
 	}
@@ -212,15 +217,33 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 		controller.fail(writer, http.StatusConflict, errors.New("model replay exhausted"))
 		return
 	}
-	exchange := controller.tape.Exchanges[controller.next]
-	controller.next++
 	actualDigest := digestBytes(controller.normalize(body))
-	if exchange.Sequence != controller.next || exchange.Method != request.Method || exchange.Path != request.URL.RequestURI() || exchange.RequestModel != identity.Model || exchange.RequestReasoning != identity.Reasoning || exchange.RequestMaxOutput != identity.MaxOutputTokens || exchange.RequestSHA256 != actualDigest {
-		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from its tape", controller.next))
+	activeGroup := 0
+	for index, exchange := range controller.tape.Exchanges {
+		if !controller.consumed[index] {
+			activeGroup = exchange.ConcurrencyGroup
+			break
+		}
+	}
+	matched := -1
+	for index, exchange := range controller.tape.Exchanges {
+		if controller.consumed[index] || exchange.ConcurrencyGroup != activeGroup {
+			continue
+		}
+		if exchange.Method == request.Method && exchange.Path == request.URL.RequestURI() && exchange.RequestModel == identity.Model && exchange.RequestReasoning == identity.Reasoning && exchange.RequestMaxOutput == identity.MaxOutputTokens && exchange.RequestSHA256 == actualDigest {
+			matched = index
+			break
+		}
+	}
+	if matched < 0 {
+		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from concurrency group %d", controller.next+1, activeGroup))
 		controller.mu.Unlock()
 		controller.fail(writer, http.StatusConflict, errors.New("model replay request drift"))
 		return
 	}
+	exchange := controller.tape.Exchanges[matched]
+	controller.consumed[matched] = true
+	controller.next++
 	controller.mu.Unlock()
 	writeProxyResponse(writer, exchange.ResponseStatus, exchange.ResponseHeaders, controller.denormalize(exchange.ResponseBody))
 }
@@ -407,14 +430,28 @@ func decodeNestedJSONStringField(fields map[string]json.RawMessage, objectName, 
 	return decodeJSONStringField(nested, fieldName, false)
 }
 
-func (controller *modelTapeController) reserveSequence() (int, error) {
+func (controller *modelTapeController) reserveSequence() (int, int, error) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
 	if controller.next >= controller.tape.MaxModelCalls {
-		return 0, fmt.Errorf("evaluation model request exceeds frozen model call limit")
+		return 0, 0, fmt.Errorf("evaluation model request exceeds frozen model call limit")
+	}
+	if controller.inFlight == 0 {
+		controller.recordGroup++
 	}
 	controller.next++
-	return controller.next, nil
+	controller.inFlight++
+	return controller.next, controller.recordGroup, nil
+}
+
+func (controller *modelTapeController) finishRequest() {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if controller.inFlight < 1 {
+		controller.firstErrorLocked(fmt.Errorf("evaluation model request concurrency state is invalid"))
+		return
+	}
+	controller.inFlight--
 }
 
 func (controller *modelTapeController) addExchange(exchange modelTapeExchange) {
@@ -461,10 +498,12 @@ func (controller *modelTapeController) Write(path string) (string, int, error) {
 		return "", 0, firstErr
 	}
 	sort.Slice(tape.Exchanges, func(i, j int) bool { return tape.Exchanges[i].Sequence < tape.Exchanges[j].Sequence })
+	previousGroup := 0
 	for index, exchange := range tape.Exchanges {
-		if exchange.Sequence != index+1 || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
+		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
 			return "", 0, fmt.Errorf("evaluation model tape exchange sequence is invalid")
 		}
+		previousGroup = exchange.ConcurrencyGroup
 	}
 	sealed, err := sealModelTape(tape)
 	if err != nil {
@@ -809,11 +848,22 @@ func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSp
 		return fmt.Errorf("evaluation model tape evidence is invalid")
 	}
 	for index, exchange := range tape.Exchanges {
-		if exchange.Sequence != index+1 || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
+		previousGroup := 0
+		if index > 0 {
+			previousGroup = tape.Exchanges[index-1].ConcurrencyGroup
+		}
+		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
 			return fmt.Errorf("evaluation model tape exchange %d is invalid", index+1)
 		}
 	}
 	return nil
+}
+
+func validNextConcurrencyGroup(previous, current int) bool {
+	if previous == 0 {
+		return current == 1
+	}
+	return current == previous || current == previous+1
 }
 
 func modelProtocolEndpointPathFromURL(raw, protocol string) (string, error) {

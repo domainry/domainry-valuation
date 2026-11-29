@@ -71,8 +71,9 @@ For both surfaces the runner:
   endpoint, model name or protocol-specific reasoning effort differs from the
   frozen suite, requires every request to carry a positive output-token limit
   no larger than the frozen model limit, stops model traffic at the frozen
-  model-call budget, and replays only when every normalized request matches in
-  sequence;
+  model-call budget, and records overlapping calls as a concurrency group;
+  replay preserves strict order between groups while allowing the same
+  normalized requests within one concurrent group to arrive in either order;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
 - executes one case/repetition block at a time and rotates the frozen Agent

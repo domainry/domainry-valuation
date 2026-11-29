@@ -473,7 +473,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 				}
 				response := []byte(fmt.Sprintf(`{"sequence":%d,"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, input, output))
 				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
-					Sequence: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
+					Sequence: sequence, ConcurrencyGroup: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
 					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
 				})
 			}

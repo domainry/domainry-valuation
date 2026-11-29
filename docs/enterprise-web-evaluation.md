@@ -174,9 +174,14 @@ An injected failure is counted as recovered only when a later model exchange
 returns a 2xx provider status. A second failed retry is not recovery; final task
 success and effect correctness remain separate verifier-backed gates.
 
-Replay mode serves only the recorded sequence and rejects request drift,
-missing requests or extra requests. Replay is diagnostic evidence and cannot
-satisfy a live-model release gate.
+The tape assigns strict sequence numbers and also groups model requests whose
+lifetimes overlap. Replay preserves order between those concurrency groups but
+matches requests by their normalized identity within a group, so scheduler
+jitter between independent sub-Agents does not create false drift. A request
+from a later sequential group is still rejected until every predecessor group
+request has been consumed. Missing, extra or semantically changed requests are
+rejected. Replay is diagnostic evidence and cannot satisfy a live-model release
+gate.
 
 The selected terminal Web observation still declares a tool-call path so live
 development runs can fail closed without a tape. Record and replay runs replace
