@@ -459,9 +459,10 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			result := &observations.Results[index]
 			runRoot := filepath.Join(root, "runs", items[result.CaseID].ID, agents[result.AgentID].ID, fmt.Sprintf("repetition-%03d", result.Repetition))
 			suiteSHA256, _ := SuiteSHA256(observations.Suite)
+			modelPath, _ := modelProtocolEndpointPathFromURL(observations.Suite.Model.BaseURL, observations.Suite.Model.Protocol)
 			tape := modelTape{
 				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, SuiteSHA256: suiteSHA256,
-				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, ModelFingerprint: observations.Suite.Model.Fingerprint, Protocol: observations.Suite.Model.Protocol,
+				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, Model: observations.Suite.Model.Model, ModelFingerprint: observations.Suite.Model.Fingerprint, Reasoning: observations.Suite.Model.Reasoning, Protocol: observations.Suite.Model.Protocol,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
 				input := result.Usage.InputTokens / int64(result.Usage.ModelCalls)
@@ -472,7 +473,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 				}
 				response := []byte(fmt.Sprintf(`{"sequence":%d,"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, input, output))
 				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
-					Sequence: sequence, Method: "POST", Path: "/v1/responses", RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
+					Sequence: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
 					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
 				})
 			}

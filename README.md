@@ -67,8 +67,10 @@ For both surfaces the runner:
   later retry attempt, and declared injections must reach 100% coverage before
   recovery gates can pass;
 - records sanitized model-response tapes bound to the exact dataset, method and
-  complete suite hashes, and replays them only when every normalized request
-  matches in sequence;
+  complete suite hashes; the evaluator rejects any request whose protocol
+  endpoint, model name or protocol-specific reasoning effort differs from the
+  frozen suite, and replays only when every normalized request matches in
+  sequence;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
 - executes one case/repetition block at a time and rotates the frozen Agent

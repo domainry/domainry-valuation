@@ -21,7 +21,7 @@ import (
 
 const (
 	modelTapeSchema  = "domainry_evaluation_model_tape"
-	modelTapeVersion = 2
+	modelTapeVersion = 3
 	maxModelTapeBody = 16 * 1024 * 1024
 	failureHeader    = "X-Domainry-Evaluation-Failure-ID"
 	workspaceMarker  = "${DOMAINRY_EVALUATION_WORKSPACE}"
@@ -37,7 +37,9 @@ type modelTape struct {
 	CaseID           string              `json:"case_id"`
 	AgentID          string              `json:"agent_id"`
 	Repetition       int                 `json:"repetition"`
+	Model            string              `json:"model"`
 	ModelFingerprint string              `json:"model_fingerprint"`
+	Reasoning        string              `json:"reasoning_effort"`
 	Protocol         string              `json:"protocol"`
 	Exchanges        []modelTapeExchange `json:"exchanges"`
 	EvidenceSHA256   string              `json:"evidence_sha256"`
@@ -47,6 +49,8 @@ type modelTapeExchange struct {
 	Sequence          int                 `json:"sequence"`
 	Method            string              `json:"method"`
 	Path              string              `json:"path"`
+	RequestModel      string              `json:"request_model"`
+	RequestReasoning  string              `json:"request_reasoning_effort"`
 	RequestSHA256     string              `json:"request_sha256"`
 	ResponseStatus    int                 `json:"response_status"`
 	ResponseHeaders   map[string][]string `json:"response_headers,omitempty"`
@@ -56,18 +60,19 @@ type modelTapeExchange struct {
 }
 
 type modelTapeController struct {
-	mu         sync.Mutex
-	server     *httptest.Server
-	closeOnce  sync.Once
-	mode       string
-	upstream   *url.URL
-	basePath   string
-	workspace  string
-	runRoot    string
-	credential string
-	tape       modelTape
-	next       int
-	firstErr   error
+	mu           sync.Mutex
+	server       *httptest.Server
+	closeOnce    sync.Once
+	mode         string
+	upstream     *url.URL
+	basePath     string
+	expectedPath string
+	workspace    string
+	runRoot      string
+	credential   string
+	tape         modelTape
+	next         int
+	firstErr     error
 }
 
 func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string) (*modelTapeController, error) {
@@ -83,9 +88,13 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	if err != nil {
 		return nil, fmt.Errorf("hash evaluation suite for model tape: %w", err)
 	}
+	expectedPath, err := modelProtocolEndpointPath(original.EscapedPath(), suite.Model.Protocol)
+	if err != nil {
+		return nil, err
+	}
 	controller := &modelTapeController{
-		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), workspace: workspace, runRoot: runRoot, credential: credential,
-		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol},
+		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential,
+		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol},
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
@@ -106,7 +115,11 @@ func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent
 	if err != nil {
 		return nil, err
 	}
-	controller := &modelTapeController{mode: ModelModeReplay, basePath: original.EscapedPath(), workspace: workspace, runRoot: runRoot, tape: tape}
+	expectedPath, err := modelProtocolEndpointPath(original.EscapedPath(), suite.Model.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	controller := &modelTapeController{mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, tape: tape}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.replay))
 	return controller, nil
 }
@@ -133,10 +146,16 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		controller.fail(writer, http.StatusRequestEntityTooLarge, err)
 		return
 	}
+	identity, err := controller.validateRequest(request, body)
+	if err != nil {
+		controller.fail(writer, http.StatusBadRequest, err)
+		return
+	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
 	sequence := controller.reserveSequence()
 	exchange := modelTapeExchange{
 		Sequence: sequence, Method: request.Method, Path: request.URL.RequestURI(),
+		RequestModel: identity.Model, RequestReasoning: identity.Reasoning,
 		RequestSHA256: digestBytes(controller.normalize(body)),
 	}
 	outgoing := request.Clone(request.Context())
@@ -174,6 +193,11 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 		controller.fail(writer, http.StatusRequestEntityTooLarge, err)
 		return
 	}
+	identity, err := controller.validateRequest(request, body)
+	if err != nil {
+		controller.fail(writer, http.StatusBadRequest, err)
+		return
+	}
 	controller.mu.Lock()
 	if controller.next >= len(controller.tape.Exchanges) {
 		controller.firstErrorLocked(fmt.Errorf("evaluation model replay received an unexpected request %d", controller.next+1))
@@ -184,7 +208,7 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 	exchange := controller.tape.Exchanges[controller.next]
 	controller.next++
 	actualDigest := digestBytes(controller.normalize(body))
-	if exchange.Sequence != controller.next || exchange.Method != request.Method || exchange.Path != request.URL.RequestURI() || exchange.RequestSHA256 != actualDigest {
+	if exchange.Sequence != controller.next || exchange.Method != request.Method || exchange.Path != request.URL.RequestURI() || exchange.RequestModel != identity.Model || exchange.RequestReasoning != identity.Reasoning || exchange.RequestSHA256 != actualDigest {
 		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from its tape", controller.next))
 		controller.mu.Unlock()
 		controller.fail(writer, http.StatusConflict, errors.New("model replay request drift"))
@@ -192,6 +216,130 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 	}
 	controller.mu.Unlock()
 	writeProxyResponse(writer, exchange.ResponseStatus, exchange.ResponseHeaders, controller.denormalize(exchange.ResponseBody))
+}
+
+type modelRequestIdentity struct {
+	Model     string
+	Reasoning string
+}
+
+func (controller *modelTapeController) validateRequest(request *http.Request, body []byte) (modelRequestIdentity, error) {
+	if request.Method != http.MethodPost || request.URL.RequestURI() != controller.expectedPath {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request endpoint does not match frozen protocol")
+	}
+	identity, err := parseModelRequestIdentity(body, controller.tape.Protocol)
+	if err != nil {
+		return modelRequestIdentity{}, err
+	}
+	if identity.Model != controller.tape.Model {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request does not match frozen model")
+	}
+	if identity.Reasoning != controller.tape.Reasoning {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request does not match frozen reasoning effort")
+	}
+	return identity, nil
+}
+
+func modelProtocolEndpointPath(basePath, protocol string) (string, error) {
+	suffixes := map[string]string{
+		"chat_completions": "/chat/completions",
+		"messages":         "/messages",
+		"responses":        "/responses",
+	}
+	suffix, ok := suffixes[protocol]
+	if !ok {
+		return "", fmt.Errorf("evaluation model protocol is invalid")
+	}
+	return strings.TrimRight(basePath, "/") + suffix, nil
+}
+
+func parseModelRequestIdentity(body []byte, protocol string) (modelRequestIdentity, error) {
+	fields, err := decodeJSONObject(body)
+	if err != nil {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request is not a JSON object: %w", err)
+	}
+	model, err := decodeJSONStringField(fields, "model", true)
+	if err != nil {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request model is invalid: %w", err)
+	}
+	var reasoning string
+	switch protocol {
+	case "chat_completions":
+		reasoning, err = decodeJSONStringField(fields, "reasoning_effort", false)
+	case "messages":
+		reasoning, err = decodeNestedJSONStringField(fields, "output_config", "effort")
+	case "responses":
+		reasoning, err = decodeNestedJSONStringField(fields, "reasoning", "effort")
+	default:
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model protocol is invalid")
+	}
+	if err != nil {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request reasoning effort is invalid: %w", err)
+	}
+	return modelRequestIdentity{Model: model, Reasoning: reasoning}, nil
+}
+
+func decodeJSONObject(raw []byte) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return nil, fmt.Errorf("expected object")
+	}
+	fields := map[string]json.RawMessage{}
+	for decoder.More() {
+		token, tokenErr := decoder.Token()
+		if tokenErr != nil {
+			return nil, tokenErr
+		}
+		name, ok := token.(string)
+		if !ok {
+			return nil, fmt.Errorf("object field name is invalid")
+		}
+		if _, duplicate := fields[name]; duplicate {
+			return nil, fmt.Errorf("duplicate object field %q", name)
+		}
+		var value json.RawMessage
+		if err = decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[name] = value
+	}
+	closing, err := decoder.Token()
+	if err != nil || closing != json.Delim('}') {
+		return nil, fmt.Errorf("object is incomplete")
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("JSON document has trailing content")
+	}
+	return fields, nil
+}
+
+func decodeJSONStringField(fields map[string]json.RawMessage, name string, required bool) (string, error) {
+	raw, ok := fields[name]
+	if !ok {
+		if required {
+			return "", fmt.Errorf("field %q is required", name)
+		}
+		return "", nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("field %q must be a string", name)
+	}
+	return value, nil
+}
+
+func decodeNestedJSONStringField(fields map[string]json.RawMessage, objectName, fieldName string) (string, error) {
+	raw, ok := fields[objectName]
+	if !ok {
+		return "", nil
+	}
+	nested, err := decodeJSONObject(raw)
+	if err != nil {
+		return "", fmt.Errorf("field %q is invalid: %w", objectName, err)
+	}
+	return decodeJSONStringField(nested, fieldName, false)
 }
 
 func (controller *modelTapeController) reserveSequence() int {
@@ -584,7 +732,8 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 
 func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec, repetition int) error {
 	suiteSHA256, err := SuiteSHA256(suite)
-	if err != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Protocol != suite.Model.Protocol {
+	expectedPath, pathErr := modelProtocolEndpointPathFromURL(suite.Model.BaseURL, suite.Model.Protocol)
+	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol {
 		return fmt.Errorf("evaluation model tape identity is invalid")
 	}
 	sealed, err := sealModelTape(tape)
@@ -592,11 +741,19 @@ func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSp
 		return fmt.Errorf("evaluation model tape evidence is invalid")
 	}
 	for index, exchange := range tape.Exchanges {
-		if exchange.Sequence != index+1 || exchange.Method == "" || exchange.Path == "" || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
+		if exchange.Sequence != index+1 || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
 			return fmt.Errorf("evaluation model tape exchange %d is invalid", index+1)
 		}
 	}
 	return nil
+}
+
+func modelProtocolEndpointPathFromURL(raw, protocol string) (string, error) {
+	endpoint, err := parseTapeEndpoint(raw)
+	if err != nil {
+		return "", err
+	}
+	return modelProtocolEndpointPath(endpoint.EscapedPath(), protocol)
 }
 
 func sealModelTape(tape modelTape) (modelTape, error) {

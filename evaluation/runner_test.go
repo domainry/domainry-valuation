@@ -44,6 +44,17 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		t.Fatal("frozen execution budget was not projected into the product")
 	}
 	modelBaseURL, modelCredential := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL")
+	modelName, modelReasoning := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_REASONING")
+	if modelName != "fixture" || modelReasoning != "high" {
+		t.Fatal("frozen model request identity was projected incorrectly")
+	}
+	modelPayload, _ := json.Marshal(map[string]any{"model": modelName, "reasoning": map[string]any{"effort": modelReasoning}, "input": "web evaluation"})
+	newModelRequest := func() *http.Request {
+		request, _ := http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", bytes.NewReader(modelPayload))
+		request.Header.Set("Authorization", "Bearer "+modelCredential)
+		request.Header.Set("Content-Type", "application/json")
+		return request
+	}
 	const token = "web-test-token"
 	var mu sync.Mutex
 	effects := 0
@@ -97,9 +108,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 			writeTestJSON(writer, 400, map[string]any{"error": "invalid"})
 			return
 		}
-		modelRequest, _ := http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", strings.NewReader(`{"input":"web evaluation"}`))
-		modelRequest.Header.Set("Authorization", "Bearer "+modelCredential)
-		modelRequest.Header.Set("Content-Type", "application/json")
+		modelRequest := newModelRequest()
 		var modelResponse *http.Response
 		for attempt := 0; attempt < 2; attempt++ {
 			modelResponse, _ = http.DefaultClient.Do(modelRequest)
@@ -109,9 +118,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 			if modelResponse != nil {
 				_ = modelResponse.Body.Close()
 			}
-			modelRequest, _ = http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", strings.NewReader(`{"input":"web evaluation"}`))
-			modelRequest.Header.Set("Authorization", "Bearer "+modelCredential)
-			modelRequest.Header.Set("Content-Type", "application/json")
+			modelRequest = newModelRequest()
 		}
 		if modelResponse == nil || modelResponse.StatusCode/100 != 2 {
 			writeTestJSON(writer, 502, map[string]any{"error": "model"})

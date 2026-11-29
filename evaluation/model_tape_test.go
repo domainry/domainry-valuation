@@ -34,7 +34,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"output_path":"`+recordWorkspace+`/result.txt","echo":"`+credential+`","usage":{"input_tokens":21,"output_tokens":8,"input_tokens_details":{"cached_tokens":5}}}`)
 	}))
 	defer upstream.Close()
-	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("1", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Fingerprint: "fixture-1", Protocol: "responses"}}
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("1", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Model: "fixture-model", Fingerprint: "fixture-1", Reasoning: "high", Protocol: "responses"}}
 	item := CaseSpec{ID: "case-1"}
 	agent := AgentSpec{ID: "candidate"}
 	recorder, err := newRecordingModelTapeController(upstream.URL+"/gateway/v1", suite, item, agent, 1, recordWorkspace, recordRunRoot, credential)
@@ -43,7 +43,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	}
 	client := &http.Client{}
 	request := func(base, workspace string) *http.Response {
-		req, requestErr := http.NewRequest(http.MethodPost, base+"/responses", strings.NewReader(`{"workspace":"`+workspace+`"}`))
+		req, requestErr := http.NewRequest(http.MethodPost, base+"/responses", strings.NewReader(`{"model":"fixture-model","reasoning":{"effort":"high"},"workspace":"`+workspace+`"}`))
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
@@ -92,6 +92,9 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	if recorded.DatasetSHA256 != suite.DatasetSHA256 || recorded.MethodSHA256 != suite.MethodSHA256 || recorded.SuiteSHA256 != suiteSHA256 {
 		t.Fatalf("model tape provenance is incomplete: %+v", recorded)
 	}
+	if recorded.Model != suite.Model.Model || recorded.Reasoning != suite.Model.Reasoning || len(recorded.Exchanges) != 2 || recorded.Exchanges[0].RequestModel != suite.Model.Model || recorded.Exchanges[0].RequestReasoning != suite.Model.Reasoning {
+		t.Fatalf("model tape request identity is incomplete: %+v", recorded)
+	}
 
 	replayWorkspace := filepath.Join(t.TempDir(), "replay", "workspace")
 	replayRunRoot := filepath.Dir(replayWorkspace)
@@ -137,12 +140,13 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 
 func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "workspace")
-	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Fingerprint: "fixture-2", Protocol: "responses"}}
+	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "fixture-model", Fingerprint: "fixture-2", Reasoning: "high", Protocol: "responses"}}
 	item, agent := CaseSpec{ID: "case-2"}, AgentSpec{ID: "candidate"}
 	suiteSHA256, _ := SuiteSHA256(suite)
+	expectedRequest := []byte(`{"model":"fixture-model","reasoning":{"effort":"high"},"expected":true}`)
 	tape := modelTape{
-		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol,
-		Exchanges: []modelTapeExchange{{Sequence: 1, Method: http.MethodPost, Path: "/v1/responses", RequestSHA256: digestBytes([]byte(`{"expected":true}`)), ResponseStatus: 200, ResponseBody: []byte(`{}`), ResponseSHA256: digestBytes([]byte(`{}`))}},
+		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol,
+		Exchanges: []modelTapeExchange{{Sequence: 1, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestSHA256: digestBytes(expectedRequest), ResponseStatus: 200, ResponseBody: []byte(`{}`), ResponseSHA256: digestBytes([]byte(`{}`))}},
 	}
 	tape, _ = sealModelTape(tape)
 	path := filepath.Join(t.TempDir(), "model.tape.json")
@@ -155,13 +159,85 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer replay.Close()
-	response, err := http.Post(replay.BaseURL()+"/responses", "application/json", strings.NewReader(`{"expected":false}`))
+	response, err := http.Post(replay.BaseURL()+"/responses", "application/json", strings.NewReader(`{"model":"fixture-model","reasoning":{"effort":"high"},"expected":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusConflict || replay.AssertConsumed() == nil {
 		t.Fatalf("request drift was accepted: status=%d", response.StatusCode)
+	}
+}
+
+func TestModelRequestIdentityUsesProtocolSpecificReasoning(t *testing.T) {
+	tests := []struct {
+		protocol string
+		body     string
+	}{
+		{protocol: "chat_completions", body: `{"model":"frozen","reasoning_effort":"high"}`},
+		{protocol: "messages", body: `{"model":"frozen","output_config":{"effort":"high"}}`},
+		{protocol: "responses", body: `{"model":"frozen","reasoning":{"effort":"high"}}`},
+	}
+	for _, test := range tests {
+		t.Run(test.protocol, func(t *testing.T) {
+			identity, err := parseModelRequestIdentity([]byte(test.body), test.protocol)
+			if err != nil || identity.Model != "frozen" || identity.Reasoning != "high" {
+				t.Fatalf("identity=%+v err=%v", identity, err)
+			}
+		})
+	}
+	if _, err := parseModelRequestIdentity([]byte(`{"model":"frozen","model":"other","reasoning":{"effort":"high"}}`), "responses"); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate model field was accepted: %v", err)
+	}
+	if _, err := parseModelRequestIdentity([]byte(`{"model":"frozen","reasoning":{"effort":"high","effort":"low"}}`), "responses"); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate reasoning field was accepted: %v", err)
+	}
+}
+
+func TestModelTapeRejectsRequestsOutsideFrozenModelContract(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		upstreamCalls.Add(1)
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("c", 64), MethodSHA256: strings.Repeat("4", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-3", Reasoning: "high", Protocol: "responses"}}
+	item, agent := CaseSpec{ID: "case-3"}, AgentSpec{ID: "candidate"}
+	tests := []struct {
+		name, method, path, body, want string
+	}{
+		{name: "model", method: http.MethodPost, path: "/responses", body: `{"model":"other","reasoning":{"effort":"high"}}`, want: "frozen model"},
+		{name: "reasoning", method: http.MethodPost, path: "/responses", body: `{"model":"frozen","reasoning":{"effort":"low"}}`, want: "reasoning effort"},
+		{name: "missing reasoning", method: http.MethodPost, path: "/responses", body: `{"model":"frozen"}`, want: "reasoning effort"},
+		{name: "endpoint", method: http.MethodPost, path: "/chat/completions", body: `{"model":"frozen","reasoning":{"effort":"high"}}`, want: "endpoint"},
+		{name: "query", method: http.MethodPost, path: "/responses?route=other", body: `{"model":"frozen","reasoning":{"effort":"high"}}`, want: "endpoint"},
+		{name: "method", method: http.MethodPut, path: "/responses", body: `{"model":"frozen","reasoning":{"effort":"high"}}`, want: "endpoint"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer controller.Close()
+			request, err := http.NewRequest(test.method, controller.BaseURL()+test.path, strings.NewReader(test.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status=%d", response.StatusCode)
+			}
+			if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("invalid request did not poison tape: %v", err)
+			}
+		})
+	}
+	if upstreamCalls.Load() != 0 {
+		t.Fatalf("invalid model requests reached upstream: %d", upstreamCalls.Load())
 	}
 }
 
