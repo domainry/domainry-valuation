@@ -80,8 +80,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
-github.com/domainry/domainry-agent v0.1.114-0.20261129212732-f734dabfc09f h1:QWW6GzOzSaFTlkAi7oOzx/EmgD3zUIFzr+STlHrgm/g=
-github.com/domainry/domainry-agent v0.1.114-0.20261129212732-f734dabfc09f/go.mod h1:nEL3yUoY1peKM0mYZA6gjjydPAzOBVww7uwCXOfAlpM=
+github.com/domainry/domainry-agent v0.1.115-0.20261129220038-187a6cdff620 h1:vjLn1l/+AHg84XS/VWILnWLV07kr3ZguuORb3q2CD2I=
+github.com/domainry/domainry-agent v0.1.115-0.20261129220038-187a6cdff620/go.mod h1:nEL3yUoY1peKM0mYZA6gjjydPAzOBVww7uwCXOfAlpM=
 github.com/domainry/domainry-agent-sdk v0.1.66-0.20261129204437-06e29aec0694 h1:32z9mRqKFF6QTl31XXhPGjOHmh3lwBzZKQ6h95uHq+Y=
 github.com/domainry/domainry-agent-sdk v0.1.66-0.20261129204437-06e29aec0694/go.mod h1:R+CON4e9ct2W+GjWD0+qI7HdPe87Wz6UTX82BJQiozc=
 github.com/domainry/domainry-audit v0.1.47 h1:6y9fI+jw+rJvMLkJhbcmXwQrXYFLiZHEtFcWQkh3px0=
