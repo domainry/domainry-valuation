@@ -36,7 +36,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"output_path":"`+recordWorkspace+`/result.txt","echo":"`+credential+`","usage":{"input_tokens":21,"output_tokens":8,"input_tokens_details":{"cached_tokens":5}}}`)
 	}))
 	defer upstream.Close()
-	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("1", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Model: "fixture-model", Fingerprint: "fixture-1", Reasoning: "high", Protocol: "responses", OutputTokens: 8_192}, Budget: Budget{MaxSteps: 2}}
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("1", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Model: "fixture-model", Fingerprint: "fixture-1", Reasoning: "high", Protocol: "responses", OutputTokens: 8_192}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 2}}
 	item := CaseSpec{ID: "case-1"}
 	agent := AgentSpec{ID: "candidate"}
 	recorder, err := newRecordingModelTapeController(upstream.URL+"/gateway/v1", suite, item, agent, 1, recordWorkspace, recordRunRoot, credential)
@@ -44,21 +44,22 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{}
-	request := func(base, workspace string) *http.Response {
+	request := func(base, workspace, operationKey string) *http.Response {
 		req, requestErr := http.NewRequest(http.MethodPost, base+"/responses", strings.NewReader(`{"model":"fixture-model","reasoning":{"effort":"high"},"max_output_tokens":4096,"workspace":"`+workspace+`"}`))
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
 		req.Header.Set("Authorization", "Bearer "+credential)
+		req.Header.Set("Idempotency-Key", operationKey)
 		response, requestErr := client.Do(req)
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
 		return response
 	}
-	first := request(recorder.BaseURL(), recordWorkspace)
+	first := request(recorder.BaseURL(), recordWorkspace, "record-operation-1")
 	_ = first.Body.Close()
-	second := request(recorder.BaseURL(), recordWorkspace)
+	second := request(recorder.BaseURL(), recordWorkspace, "record-operation-1")
 	recordedResponse, _ := io.ReadAll(second.Body)
 	_ = second.Body.Close()
 	if !strings.Contains(string(recordedResponse), recordWorkspace) {
@@ -74,14 +75,14 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 		t.Fatalf("tape digest=%q exchanges=%d", digest, exchanges)
 	}
 	observedUsage, err := recorder.ObservedUsage()
-	if err != nil || observedUsage.ModelCalls != 2 || observedUsage.InputTokens != 21 || observedUsage.OutputTokens != 8 || observedUsage.CacheReadTokens != 5 {
+	if err != nil || observedUsage.Steps != 0 || observedUsage.ModelOperations != 1 || observedUsage.ModelCalls != 2 || observedUsage.InputTokens != 21 || observedUsage.OutputTokens != 8 || observedUsage.CacheReadTokens != 5 {
 		t.Fatalf("observed usage=%+v err=%v", observedUsage, err)
 	}
 	raw, err := os.ReadFile(tapePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{recordWorkspace, credential, "response-secret"} {
+	for _, forbidden := range []string{recordWorkspace, credential, "response-secret", "record-operation-1"} {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("model tape contains forbidden value %q", forbidden)
 		}
@@ -94,7 +95,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	if recorded.DatasetSHA256 != suite.DatasetSHA256 || recorded.MethodSHA256 != suite.MethodSHA256 || recorded.SuiteSHA256 != suiteSHA256 {
 		t.Fatalf("model tape provenance is incomplete: %+v", recorded)
 	}
-	if recorded.Model != suite.Model.Model || recorded.Reasoning != suite.Model.Reasoning || recorded.MaxModelCalls != suite.Budget.MaxSteps || recorded.MaxOutputTokens != suite.Model.OutputTokens || len(recorded.Exchanges) != 2 || recorded.Exchanges[0].RequestModel != suite.Model.Model || recorded.Exchanges[0].RequestReasoning != suite.Model.Reasoning || recorded.Exchanges[0].RequestMaxOutput != 4_096 {
+	if recorded.Model != suite.Model.Model || recorded.Reasoning != suite.Model.Reasoning || recorded.MaxModelCalls != suite.Budget.MaxModelCalls || recorded.MaxOutputTokens != suite.Model.OutputTokens || len(recorded.Exchanges) != 2 || recorded.Exchanges[0].RequestModel != suite.Model.Model || recorded.Exchanges[0].RequestReasoning != suite.Model.Reasoning || recorded.Exchanges[0].RequestMaxOutput != 4_096 || recorded.Exchanges[0].RequestOperation != 1 || recorded.Exchanges[1].RequestOperation != 1 {
 		t.Fatalf("model tape request identity is incomplete: %+v", recorded)
 	}
 
@@ -104,9 +105,9 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayedFirst := request(replay.BaseURL(), replayWorkspace)
+	replayedFirst := request(replay.BaseURL(), replayWorkspace, "replay-operation-1")
 	_ = replayedFirst.Body.Close()
-	replayedSecond := request(replay.BaseURL(), replayWorkspace)
+	replayedSecond := request(replay.BaseURL(), replayWorkspace, "replay-operation-1")
 	replayedBody, _ := io.ReadAll(replayedSecond.Body)
 	_ = replayedSecond.Body.Close()
 	if !strings.Contains(string(replayedBody), replayWorkspace) || strings.Contains(string(replayedBody), recordWorkspace) {
@@ -142,13 +143,13 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 
 func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "workspace")
-	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "fixture-model", Fingerprint: "fixture-2", Reasoning: "high", Protocol: "responses", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1}}
+	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "fixture-model", Fingerprint: "fixture-2", Reasoning: "high", Protocol: "responses", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
 	item, agent := CaseSpec{ID: "case-2"}, AgentSpec{ID: "candidate"}
 	suiteSHA256, _ := SuiteSHA256(suite)
 	expectedRequest := []byte(`{"model":"fixture-model","reasoning":{"effort":"high"},"max_output_tokens":2048,"expected":true}`)
 	tape := modelTape{
-		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxSteps, MaxOutputTokens: suite.Model.OutputTokens,
-		Exchanges: []modelTapeExchange{{Sequence: 1, ConcurrencyGroup: 1, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestMaxOutput: 2_048, RequestSHA256: digestBytes(expectedRequest), ResponseStatus: 200, ResponseBody: []byte(`{}`), ResponseSHA256: digestBytes([]byte(`{}`))}},
+		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxModelCalls, MaxOutputTokens: suite.Model.OutputTokens,
+		Exchanges: []modelTapeExchange{{Sequence: 1, ConcurrencyGroup: 1, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestMaxOutput: 2_048, RequestOperation: 1, RequestSHA256: digestBytes(expectedRequest), ResponseStatus: 200, ResponseBody: []byte(`{}`), ResponseSHA256: digestBytes([]byte(`{}`))}},
 	}
 	tape, _ = sealModelTape(tape)
 	path := filepath.Join(t.TempDir(), "model.tape.json")
@@ -161,7 +162,13 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer replay.Close()
-	response, err := http.Post(replay.BaseURL()+"/responses", "application/json", strings.NewReader(`{"model":"fixture-model","reasoning":{"effort":"high"},"max_output_tokens":2048,"expected":false}`))
+	request, err := http.NewRequest(http.MethodPost, replay.BaseURL()+"/responses", strings.NewReader(`{"model":"fixture-model","reasoning":{"effort":"high"},"max_output_tokens":2048,"expected":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "replay-drift-step")
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,10 +209,11 @@ func TestModelTapeRejectsRequestsOutsideFrozenModelContract(t *testing.T) {
 		upstreamCalls.Add(1)
 	}))
 	defer upstream.Close()
-	suite := Suite{DatasetSHA256: strings.Repeat("c", 64), MethodSHA256: strings.Repeat("4", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-3", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1}}
+	suite := Suite{DatasetSHA256: strings.Repeat("c", 64), MethodSHA256: strings.Repeat("4", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-3", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
 	item, agent := CaseSpec{ID: "case-3"}, AgentSpec{ID: "candidate"}
 	tests := []struct {
-		name, method, path, body, want string
+		name, method, path, body, want          string
+		omitOperationKey, duplicateOperationKey bool
 	}{
 		{name: "model", method: http.MethodPost, path: "/responses", body: `{"model":"other","reasoning":{"effort":"high"},"max_output_tokens":512}`, want: "frozen model"},
 		{name: "reasoning", method: http.MethodPost, path: "/responses", body: `{"model":"frozen","reasoning":{"effort":"low"},"max_output_tokens":512}`, want: "reasoning effort"},
@@ -215,6 +223,8 @@ func TestModelTapeRejectsRequestsOutsideFrozenModelContract(t *testing.T) {
 		{name: "endpoint", method: http.MethodPost, path: "/chat/completions", body: `{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`, want: "endpoint"},
 		{name: "query", method: http.MethodPost, path: "/responses?route=other", body: `{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`, want: "endpoint"},
 		{name: "method", method: http.MethodPut, path: "/responses", body: `{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`, want: "endpoint"},
+		{name: "missing operation identity", method: http.MethodPost, path: "/responses", body: `{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`, want: "operation identity", omitOperationKey: true},
+		{name: "ambiguous operation identity", method: http.MethodPost, path: "/responses", body: `{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`, want: "operation identity", duplicateOperationKey: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -226,6 +236,12 @@ func TestModelTapeRejectsRequestsOutsideFrozenModelContract(t *testing.T) {
 			request, err := http.NewRequest(test.method, controller.BaseURL()+test.path, strings.NewReader(test.body))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !test.omitOperationKey {
+				request.Header.Set("Idempotency-Key", "contract-operation")
+			}
+			if test.duplicateOperationKey {
+				request.Header.Add("Idempotency-Key", "other-operation")
 			}
 			response, err := http.DefaultClient.Do(request)
 			if err != nil {
@@ -252,14 +268,20 @@ func TestModelTapeBlocksRequestsBeyondFrozenModelCallLimit(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
 	}))
 	defer upstream.Close()
-	suite := Suite{DatasetSHA256: strings.Repeat("d", 64), MethodSHA256: strings.Repeat("5", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-4", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1}}
+	suite := Suite{DatasetSHA256: strings.Repeat("d", 64), MethodSHA256: strings.Repeat("5", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-4", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
 	controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, CaseSpec{ID: "case-4"}, AgentSpec{ID: "candidate"}, 1, t.TempDir(), t.TempDir(), "credential")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer controller.Close()
 	request := func() *http.Response {
-		response, requestErr := http.Post(controller.BaseURL()+"/responses", "application/json", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`))
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "capped-operation")
+		response, requestErr := http.DefaultClient.Do(req)
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
@@ -274,6 +296,143 @@ func TestModelTapeBlocksRequestsBeyondFrozenModelCallLimit(t *testing.T) {
 	}
 	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), "model call limit") {
 		t.Fatalf("model call overflow did not poison tape: %v", err)
+	}
+}
+
+func TestModelTapeRejectsOperationIdentityReuseWithDifferentContent(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		_, _ = io.WriteString(writer, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("8", 64), MethodSHA256: strings.Repeat("9", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-identity", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 2}}
+	controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, CaseSpec{ID: "identity-reuse"}, AgentSpec{ID: "candidate"}, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	request := func(value string) *http.Response {
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512,"value":"`+value+`"}`))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "stable-operation")
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		return response
+	}
+	first := request("first")
+	_ = first.Body.Close()
+	second := request("changed")
+	_ = second.Body.Close()
+	if first.StatusCode != http.StatusOK || second.StatusCode != http.StatusConflict || upstreamCalls.Load() != 1 {
+		t.Fatalf("changed operation content reached upstream: first=%d second=%d upstream=%d", first.StatusCode, second.StatusCode, upstreamCalls.Load())
+	}
+	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), "reused an operation identity") {
+		t.Fatalf("changed operation identity reuse did not poison tape: %v", err)
+	}
+}
+
+func TestModelTapeRejectsAmbiguousConcurrentOperations(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		close(started)
+		<-release
+		_, _ = io.WriteString(writer, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("7", 64), MethodSHA256: strings.Repeat("8", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-concurrent-identity", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 2, MaxModelCalls: 2}}
+	controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, CaseSpec{ID: "concurrent-identity"}, AgentSpec{ID: "candidate"}, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	newRequest := func(key string) *http.Request {
+		request, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", key)
+		return request
+	}
+	type responseResult struct {
+		response *http.Response
+		err      error
+	}
+	firstRequest := newRequest("concurrent-operation-one")
+	secondRequest := newRequest("concurrent-operation-two")
+	firstResult := make(chan responseResult, 1)
+	go func() {
+		response, requestErr := http.DefaultClient.Do(firstRequest)
+		firstResult <- responseResult{response: response, err: requestErr}
+	}()
+	<-started
+	second, secondErr := http.DefaultClient.Do(secondRequest)
+	if secondErr != nil {
+		close(release)
+		t.Fatal(secondErr)
+	}
+	_ = second.Body.Close()
+	close(release)
+	first := <-firstResult
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	_ = first.response.Body.Close()
+	if first.response.StatusCode != http.StatusOK || second.StatusCode != http.StatusConflict || upstreamCalls.Load() != 1 {
+		t.Fatalf("ambiguous concurrent operations were accepted: first=%d second=%d upstream=%d", first.response.StatusCode, second.StatusCode, upstreamCalls.Load())
+	}
+	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), "ambiguous concurrent operation identity") {
+		t.Fatalf("ambiguous concurrent operations did not poison tape: %v", err)
+	}
+}
+
+func TestModelTapeKeepsOperationsIndependentFromExecutionSteps(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		_, _ = io.WriteString(writer, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("0", 64), MethodSHA256: strings.Repeat("a", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-operation-count", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 2}}
+	controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, CaseSpec{ID: "operation-count"}, AgentSpec{ID: "candidate"}, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	request := func(operationKey string) *http.Response {
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512}`))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", operationKey)
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		return response
+	}
+	first := request("operation-one")
+	_ = first.Body.Close()
+	second := request("operation-two")
+	_ = second.Body.Close()
+	if first.StatusCode != http.StatusOK || second.StatusCode != http.StatusOK || upstreamCalls.Load() != 2 {
+		t.Fatalf("model operations were conflated with execution steps: first=%d second=%d upstream=%d", first.StatusCode, second.StatusCode, upstreamCalls.Load())
+	}
+	usage, usageErr := controller.ObservedUsage()
+	if usageErr != nil || usage.Steps != 0 || usage.ModelOperations != 2 || usage.ModelCalls != 2 {
+		t.Fatalf("independent model operation usage=%+v err=%v", usage, usageErr)
+	}
+	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err != nil {
+		t.Fatalf("valid independent model operations poisoned tape: %v", err)
 	}
 }
 
@@ -298,14 +457,20 @@ func TestModelTapeReplaysConcurrentRequestsIndependentOfArrivalOrder(t *testing.
 		_, _ = fmt.Fprintf(writer, `{"request":%q,"usage":{"input_tokens":1,"output_tokens":1}}`, requestID)
 	}))
 	defer upstream.Close()
-	suite := Suite{DatasetSHA256: strings.Repeat("e", 64), MethodSHA256: strings.Repeat("6", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-5", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 2}}
+	suite := Suite{DatasetSHA256: strings.Repeat("e", 64), MethodSHA256: strings.Repeat("6", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-5", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 2, MaxModelCalls: 2}}
 	item, agent := CaseSpec{ID: "case-5"}, AgentSpec{ID: "candidate"}
 	recorder, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := func(baseURL, requestID string) (string, int, error) {
-		response, requestErr := http.Post(baseURL+"/responses", "application/json", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512,"request":"`+requestID+`"}`))
+		req, requestErr := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512,"request":"`+requestID+`"}`))
+		if requestErr != nil {
+			return "", 0, requestErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "concurrent-operation-"+requestID)
+		response, requestErr := http.DefaultClient.Do(req)
 		if requestErr != nil {
 			return "", 0, requestErr
 		}
@@ -363,7 +528,7 @@ func TestModelTapeReplaysConcurrentRequestsIndependentOfArrivalOrder(t *testing.
 }
 
 func TestModelTapeReplayPreservesSequentialGroupOrder(t *testing.T) {
-	suite := Suite{DatasetSHA256: strings.Repeat("f", 64), MethodSHA256: strings.Repeat("7", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "frozen", Fingerprint: "fixture-6", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 2}}
+	suite := Suite{DatasetSHA256: strings.Repeat("f", 64), MethodSHA256: strings.Repeat("7", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "frozen", Fingerprint: "fixture-6", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 2, MaxModelCalls: 2}}
 	item, agent := CaseSpec{ID: "case-6"}, AgentSpec{ID: "candidate"}
 	suiteSHA256, _ := SuiteSHA256(suite)
 	requestBody := func(requestID string) []byte {
@@ -372,10 +537,10 @@ func TestModelTapeReplayPreservesSequentialGroupOrder(t *testing.T) {
 	responseBody := []byte(`{"usage":{"input_tokens":1,"output_tokens":1}}`)
 	tape := modelTape{
 		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256,
-		CaseID: item.ID, AgentID: agent.ID, Repetition: 1, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxSteps, MaxOutputTokens: suite.Model.OutputTokens,
+		CaseID: item.ID, AgentID: agent.ID, Repetition: 1, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxModelCalls, MaxOutputTokens: suite.Model.OutputTokens,
 		Exchanges: []modelTapeExchange{
-			{Sequence: 1, ConcurrencyGroup: 1, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestMaxOutput: 512, RequestSHA256: digestBytes(requestBody("a")), ResponseStatus: 200, ResponseBody: responseBody, ResponseSHA256: digestBytes(responseBody)},
-			{Sequence: 2, ConcurrencyGroup: 2, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestMaxOutput: 512, RequestSHA256: digestBytes(requestBody("b")), ResponseStatus: 200, ResponseBody: responseBody, ResponseSHA256: digestBytes(responseBody)},
+			{Sequence: 1, ConcurrencyGroup: 1, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestMaxOutput: 512, RequestOperation: 1, RequestSHA256: digestBytes(requestBody("a")), ResponseStatus: 200, ResponseBody: responseBody, ResponseSHA256: digestBytes(responseBody)},
+			{Sequence: 2, ConcurrencyGroup: 2, Method: http.MethodPost, Path: "/v1/responses", RequestModel: suite.Model.Model, RequestReasoning: suite.Model.Reasoning, RequestMaxOutput: 512, RequestOperation: 2, RequestSHA256: digestBytes(requestBody("b")), ResponseStatus: 200, ResponseBody: responseBody, ResponseSHA256: digestBytes(responseBody)},
 		},
 	}
 	tape, _ = sealModelTape(tape)
@@ -389,7 +554,13 @@ func TestModelTapeReplayPreservesSequentialGroupOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer replay.Close()
-	response, err := http.Post(replay.BaseURL()+"/responses", "application/json", bytes.NewReader(requestBody("b")))
+	request, err := http.NewRequest(http.MethodPost, replay.BaseURL()+"/responses", bytes.NewReader(requestBody("b")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "sequential-operation-b")
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,17 +572,18 @@ func TestModelTapeReplayPreservesSequentialGroupOrder(t *testing.T) {
 
 func TestFailureResultsRequireSuccessfulProviderResponse(t *testing.T) {
 	exchanges := []modelTapeExchange{
-		{Sequence: 1, ResponseStatus: http.StatusTooManyRequests, InjectedFailureID: "transient"},
-		{Sequence: 2, ResponseStatus: http.StatusServiceUnavailable},
+		{Sequence: 1, RequestOperation: 1, ResponseStatus: http.StatusTooManyRequests, InjectedFailureID: "transient"},
+		{Sequence: 2, RequestOperation: 1, ResponseStatus: http.StatusServiceUnavailable},
+		{Sequence: 3, RequestOperation: 2, ResponseStatus: http.StatusOK},
 	}
 	results := failureResultsFromExchanges(exchanges, []FailureInjectionSpec{{ID: "transient"}})
 	if len(results) != 1 || !results[0].Injected || results[0].Recovered {
-		t.Fatalf("failed provider retry was reported as recovery: %+v", results)
+		t.Fatalf("failed same-operation retry or unrelated success was reported as recovery: %+v", results)
 	}
-	exchanges = append(exchanges, modelTapeExchange{Sequence: 3, ResponseStatus: http.StatusOK})
+	exchanges = append(exchanges, modelTapeExchange{Sequence: 4, RequestOperation: 1, ResponseStatus: http.StatusOK})
 	results = failureResultsFromExchanges(exchanges, []FailureInjectionSpec{{ID: "transient"}})
 	if len(results) != 1 || !results[0].Recovered {
-		t.Fatalf("successful provider retry was not reported as recovery: %+v", results)
+		t.Fatalf("successful same-operation provider retry was not reported as recovery: %+v", results)
 	}
 }
 

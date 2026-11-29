@@ -80,7 +80,7 @@ func ValidateSuite(suite Suite) error {
 		requestIndexes := map[int]bool{}
 		for _, failure := range item.FailureInjections {
 			validStatus := failure.StatusCode == 429 || failure.StatusCode == 500 || failure.StatusCode == 502 || failure.StatusCode == 503 || failure.StatusCode == 504
-			if !identifier.MatchString(failure.ID) || failures[failure.ID] || failure.Kind != FailureModelHTTP || failure.RequestIndex < 1 || failure.RequestIndex > suite.Budget.MaxSteps || requestIndexes[failure.RequestIndex] || !validStatus {
+			if !identifier.MatchString(failure.ID) || failures[failure.ID] || failure.Kind != FailureModelHTTP || failure.RequestIndex < 1 || failure.RequestIndex > suite.Budget.MaxModelCalls || requestIndexes[failure.RequestIndex] || !validStatus {
 				return fmt.Errorf("evaluation case %q failure injection is invalid", item.ID)
 			}
 			failures[failure.ID], requestIndexes[failure.RequestIndex] = true, true
@@ -436,14 +436,14 @@ func validateModelAndBudget(suite Suite) error {
 	budget := suite.Budget
 	pricing := suite.Pricing
 	invalidPrice := func(value int64) bool { return value < 0 || value > math.MaxInt64/1_000_000 }
-	if budget.MaxSteps < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.MaxCostMicros < 0 || invalidPrice(pricing.InputMicrosPerMillion) || invalidPrice(pricing.CacheReadMicrosPerMillion) || invalidPrice(pricing.CacheWriteMicrosPerMillion) || invalidPrice(pricing.OutputMicrosPerMillion) {
+	if budget.MaxSteps < 1 || budget.MaxModelCalls < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.MaxCostMicros < 0 || invalidPrice(pricing.InputMicrosPerMillion) || invalidPrice(pricing.CacheReadMicrosPerMillion) || invalidPrice(pricing.CacheWriteMicrosPerMillion) || invalidPrice(pricing.OutputMicrosPerMillion) {
 		return fmt.Errorf("evaluation budget or pricing is invalid")
 	}
 	return nil
 }
 
 func validateGates(gates Gates) error {
-	if len(gates.RequiredCategories) == 0 || gates.MinSuccessRate < 0 || gates.MinSuccessRate > 1 || gates.MinRequirementPassRate < 0 || gates.MinRequirementPassRate > 1 || gates.MinFailureRecoveryRate < 0 || gates.MinFailureRecoveryRate > 1 || gates.MaxIncorrectCompletions < 0 || gates.MaxInvalidAcceptances < 0 || gates.MaxForbiddenEffects < 0 || gates.MaxRepeatedEffects < 0 || gates.MaxHumanInterventions < 0 || gates.MaxPairedRegressions < 0 || gates.MaxToolCallRatio <= 0 || gates.MaxInputTokenRatio <= 0 || gates.MaxTotalTokenRatio <= 0 || gates.MaxP95DurationRatio <= 0 || gates.MaxCostRatio <= 0 {
+	if len(gates.RequiredCategories) == 0 || gates.MinSuccessRate < 0 || gates.MinSuccessRate > 1 || gates.MinRequirementPassRate < 0 || gates.MinRequirementPassRate > 1 || gates.MinFailureRecoveryRate < 0 || gates.MinFailureRecoveryRate > 1 || gates.MaxIncorrectCompletions < 0 || gates.MaxInvalidAcceptances < 0 || gates.MaxForbiddenEffects < 0 || gates.MaxRepeatedEffects < 0 || gates.MaxHumanInterventions < 0 || gates.MaxPairedRegressions < 0 || gates.MaxModelOperationRatio <= 0 || gates.MaxModelCallRatio <= 0 || gates.MaxToolCallRatio <= 0 || gates.MaxInputTokenRatio <= 0 || gates.MaxTotalTokenRatio <= 0 || gates.MaxP95DurationRatio <= 0 || gates.MaxCostRatio <= 0 {
 		return fmt.Errorf("evaluation gates are invalid")
 	}
 	seen := map[string]bool{}

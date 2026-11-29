@@ -8,7 +8,7 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	CurrentScorer                   = "domainry-evaluation-scorer-v12"
+	CurrentScorer                   = "domainry-evaluation-scorer-v13"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -63,6 +63,7 @@ type ModelSpec struct {
 
 type Budget struct {
 	MaxSteps        int   `json:"max_steps"`
+	MaxModelCalls   int   `json:"max_model_calls"`
 	MaxToolCalls    int   `json:"max_tool_calls"`
 	MaxInputTokens  int64 `json:"max_input_tokens"`
 	MaxOutputTokens int64 `json:"max_output_tokens"`
@@ -252,6 +253,8 @@ type Gates struct {
 	MaxRepeatedEffects       int      `json:"max_repeated_effects"`
 	MaxHumanInterventions    int      `json:"max_human_interventions"`
 	MaxPairedRegressions     int      `json:"max_paired_regressions"`
+	MaxModelOperationRatio   float64  `json:"max_model_operation_ratio"`
+	MaxModelCallRatio        float64  `json:"max_model_call_ratio"`
 	MaxToolCallRatio         float64  `json:"max_tool_call_ratio"`
 	MaxInputTokenRatio       float64  `json:"max_input_token_ratio"`
 	MaxTotalTokenRatio       float64  `json:"max_total_token_ratio"`
@@ -262,6 +265,8 @@ type Gates struct {
 }
 
 type Usage struct {
+	Steps            int   `json:"steps"`
+	ModelOperations  int   `json:"model_operations"`
 	ModelCalls       int   `json:"model_calls"`
 	ToolCalls        int   `json:"tool_calls"`
 	InputTokens      int64 `json:"input_tokens"`
@@ -281,7 +286,7 @@ type RequirementResult struct {
 type FailureInjectionResult struct {
 	ID        string `json:"id"`
 	Injected  bool   `json:"injected"`
-	Recovered bool   `json:"recovered"` // A later provider response completed with a 2xx status.
+	Recovered bool   `json:"recovered"` // A later attempt of the same model operation completed with a 2xx provider status.
 }
 
 type CaseObservation struct {
@@ -335,6 +340,8 @@ type ArmMetrics struct {
 	FailureInjectionRate float64 `json:"failure_injection_rate"`
 	FailureRecoveryRate  float64 `json:"failure_recovery_rate"`
 	HumanInterventions   int     `json:"human_interventions"`
+	Steps                int     `json:"steps"`
+	ModelOperations      int     `json:"model_operations"`
 	ModelCalls           int     `json:"model_calls"`
 	ToolCalls            int     `json:"tool_calls"`
 	InputTokens          int64   `json:"input_tokens"`
@@ -346,13 +353,16 @@ type ArmMetrics struct {
 }
 
 type Comparison struct {
-	SuccessRateDelta float64        `json:"success_rate_delta"`
-	PairedOutcomes   PairedOutcomes `json:"paired_outcomes"`
-	ToolCallRatio    *float64       `json:"tool_call_ratio"`
-	InputTokenRatio  *float64       `json:"input_token_ratio"`
-	TotalTokenRatio  *float64       `json:"total_token_ratio"`
-	P95DurationRatio *float64       `json:"p95_duration_ratio"`
-	CostRatio        *float64       `json:"cost_ratio"`
+	SuccessRateDelta    float64        `json:"success_rate_delta"`
+	PairedOutcomes      PairedOutcomes `json:"paired_outcomes"`
+	StepRatio           *float64       `json:"step_ratio"`
+	ModelOperationRatio *float64       `json:"model_operation_ratio"`
+	ModelCallRatio      *float64       `json:"model_call_ratio"`
+	ToolCallRatio       *float64       `json:"tool_call_ratio"`
+	InputTokenRatio     *float64       `json:"input_token_ratio"`
+	TotalTokenRatio     *float64       `json:"total_token_ratio"`
+	P95DurationRatio    *float64       `json:"p95_duration_ratio"`
+	CostRatio           *float64       `json:"cost_ratio"`
 }
 
 type PairedOutcomes struct {

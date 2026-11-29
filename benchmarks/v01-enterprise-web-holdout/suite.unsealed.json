@@ -6,7 +6,7 @@
   "frozen": true,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v12",
+  "scorer_version": "domainry-evaluation-scorer-v13",
   "execution_schedule": "counterbalanced_rotation_v1",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
@@ -23,7 +23,7 @@
     "context_tokens": 200000,
     "output_tokens": 32000
   },
-  "budget": {"max_steps": 32, "max_tool_calls": 32, "max_input_tokens": 1000000, "max_output_tokens": 100000, "timeout_ms": 600000, "max_cost_micros": 0},
+  "budget": {"max_steps": 32, "max_model_calls": 32, "max_tool_calls": 32, "max_input_tokens": 1000000, "max_output_tokens": 100000, "timeout_ms": 600000, "max_cost_micros": 0},
   "pricing": {"input_micros_per_million": 0, "cache_read_micros_per_million": 0, "cache_write_micros_per_million": 0, "output_micros_per_million": 0},
   "agents": [
     {"id": "enterprise-previous", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-previous", "artifact_sha256": "", "profile_version": "enterprise-web-previous-v1", "adapter_version": "enterprise-web-process-v2"},
@@ -186,6 +186,8 @@
     "max_repeated_effects": 0,
     "max_human_interventions": 0,
     "max_paired_regressions": 0,
+    "max_model_operation_ratio": 1,
+    "max_model_call_ratio": 1,
     "max_tool_call_ratio": 1,
     "max_input_token_ratio": 1,
     "max_total_token_ratio": 1,

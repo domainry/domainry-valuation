@@ -145,7 +145,7 @@ func placeholderModelRouting(model ModelSpec) bool {
 }
 
 func releaseUsageMatches(surface string, observed, recorded Usage) bool {
-	return observed.ModelCalls == recorded.ModelCalls &&
+	return observed.ModelOperations == recorded.ModelOperations && observed.ModelCalls == recorded.ModelCalls &&
 		(surface != SurfaceWeb || observed.ToolCalls == recorded.ToolCalls) &&
 		observed.InputTokens == recorded.InputTokens && observed.OutputTokens == recorded.OutputTokens &&
 		observed.CacheReadTokens == recorded.CacheReadTokens && observed.CacheWriteTokens == recorded.CacheWriteTokens

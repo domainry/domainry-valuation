@@ -163,7 +163,7 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 		return fmt.Errorf("evaluation observation %s/%s model call evidence is incomplete", result.CaseID, result.AgentID)
 	}
 	usage := result.Usage
-	if usage.ModelCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.ModelCalls > suite.Budget.MaxSteps || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
+	if usage.Steps < 0 || usage.ModelOperations < 0 || usage.ModelCalls < 0 || usage.ModelOperations > usage.ModelCalls || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.Steps > suite.Budget.MaxSteps || usage.ModelCalls > suite.Budget.MaxModelCalls || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
 		return fmt.Errorf("evaluation observation %s/%s exceeds its frozen budget", result.CaseID, result.AgentID)
 	}
 	expectedCost, costErr := tokenCost(usage, suite.Pricing)
@@ -295,6 +295,8 @@ func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) erro
 	delta.InjectedFailures = result.InjectedFailures
 	delta.RecoveredFailures = result.RecoveredFailures
 	delta.HumanInterventions = result.HumanInterventions
+	delta.Steps = result.Usage.Steps
+	delta.ModelOperations = result.Usage.ModelOperations
 	delta.ModelCalls = result.Usage.ModelCalls
 	delta.ToolCalls = result.Usage.ToolCalls
 	delta.InputTokens = result.Usage.InputTokens
@@ -332,7 +334,7 @@ func addArmMetrics(metrics *ArmMetrics, delta ArmMetrics) error {
 		{&metrics.InvalidAcceptances, delta.InvalidAcceptances}, {&metrics.ForbiddenEffects, delta.ForbiddenEffects},
 		{&metrics.RepeatedEffects, delta.RepeatedEffects}, {&metrics.ExpectedFailures, delta.ExpectedFailures},
 		{&metrics.InjectedFailures, delta.InjectedFailures}, {&metrics.RecoveredFailures, delta.RecoveredFailures},
-		{&metrics.HumanInterventions, delta.HumanInterventions}, {&metrics.ModelCalls, delta.ModelCalls},
+		{&metrics.HumanInterventions, delta.HumanInterventions}, {&metrics.Steps, delta.Steps}, {&metrics.ModelOperations, delta.ModelOperations}, {&metrics.ModelCalls, delta.ModelCalls},
 		{&metrics.ToolCalls, delta.ToolCalls},
 	}
 	maxInt := int(^uint(0) >> 1)
@@ -407,12 +409,15 @@ func totalTokens(metrics ArmMetrics) int64 {
 
 func compareArms(candidate, baseline ArmMetrics) Comparison {
 	return Comparison{
-		SuccessRateDelta: candidate.SuccessRate - baseline.SuccessRate,
-		ToolCallRatio:    ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
-		InputTokenRatio:  ratio(candidate.InputTokens, baseline.InputTokens),
-		TotalTokenRatio:  ratio(totalTokens(candidate), totalTokens(baseline)),
-		P95DurationRatio: ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
-		CostRatio:        ratio(candidate.CostMicros, baseline.CostMicros),
+		SuccessRateDelta:    candidate.SuccessRate - baseline.SuccessRate,
+		StepRatio:           ratio(int64(candidate.Steps), int64(baseline.Steps)),
+		ModelOperationRatio: ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
+		ModelCallRatio:      ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
+		ToolCallRatio:       ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
+		InputTokenRatio:     ratio(candidate.InputTokens, baseline.InputTokens),
+		TotalTokenRatio:     ratio(totalTokens(candidate), totalTokens(baseline)),
+		P95DurationRatio:    ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
+		CostRatio:           ratio(candidate.CostMicros, baseline.CostMicros),
 	}
 }
 
@@ -463,6 +468,8 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		gateInt("repeated_effects", candidate.RepeatedEffects <= gates.MaxRepeatedEffects, candidate.RepeatedEffects, gates.MaxRepeatedEffects),
 		gateInt("human_interventions", candidate.HumanInterventions <= gates.MaxHumanInterventions, candidate.HumanInterventions, gates.MaxHumanInterventions),
 		gateInt("paired_success_regressions", comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
+		gateRatio("model_operation_ratio", comparison.ModelOperationRatio, gates.MaxModelOperationRatio),
+		gateRatio("model_call_ratio", comparison.ModelCallRatio, gates.MaxModelCallRatio),
 		gateRatio("tool_call_ratio", comparison.ToolCallRatio, gates.MaxToolCallRatio),
 		gateRatio("input_token_ratio", comparison.InputTokenRatio, gates.MaxInputTokenRatio),
 		gateRatio("total_token_ratio", comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),
@@ -488,6 +495,8 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 			gateFloat(prefix+"success_rate", categoryCandidate.SuccessRate >= gates.MinSuccessRate, categoryCandidate.SuccessRate, gates.MinSuccessRate),
 			gateFloat(prefix+"requirement_pass_rate", categoryCandidate.RequirementPassRate >= gates.MinRequirementPassRate, categoryCandidate.RequirementPassRate, gates.MinRequirementPassRate),
 			gateInt(prefix+"paired_success_regressions", category.Comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, category.Comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
+			gateRatio(prefix+"model_operation_ratio", category.Comparison.ModelOperationRatio, gates.MaxModelOperationRatio),
+			gateRatio(prefix+"model_call_ratio", category.Comparison.ModelCallRatio, gates.MaxModelCallRatio),
 			gateRatio(prefix+"tool_call_ratio", category.Comparison.ToolCallRatio, gates.MaxToolCallRatio),
 			gateRatio(prefix+"input_token_ratio", category.Comparison.InputTokenRatio, gates.MaxInputTokenRatio),
 			gateRatio(prefix+"total_token_ratio", category.Comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),

@@ -53,6 +53,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		request, _ := http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", bytes.NewReader(modelPayload))
 		request.Header.Set("Authorization", "Bearer "+modelCredential)
 		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", "web-evaluation-step-1")
 		return request
 	}
 	const token = "web-test-token"
@@ -242,6 +243,9 @@ func TestEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv("DOMAINRY_AGENT_MODEL_API_KEY") == "" {
 		t.Fatal("model credential did not reach Agent")
 	}
+	if os.Getenv("DOMAINRY_EVALUATION_MAX_STEPS") != "8" || os.Getenv("DOMAINRY_EVALUATION_MAX_MODEL_CALLS") != "8" {
+		t.Fatal("distinct frozen step and model-call budgets did not reach Agent adapter")
+	}
 	agentID := os.Getenv("DOMAINRY_EVALUATION_AGENT_ID")
 	passed := agentID == "candidate"
 	if passed {
@@ -251,7 +255,7 @@ func TestEvaluationHelperProcess(t *testing.T) {
 	}
 	result := genericAgentResult{
 		Schema: GenericAgentResultSchema, Version: ContractVersion, Status: map[bool]string{true: RunCompleted, false: RunFailed}[passed],
-		ProfileVersion: agentID + "-v1", ModelCalls: 0, ToolCalls: map[bool]int{true: 1, false: 2}[passed],
+		ProfileVersion: agentID + "-v1", Steps: 0, ModelCalls: 0, ToolCalls: map[bool]int{true: 1, false: 2}[passed],
 		InputTokens: map[bool]int64{true: 900, false: 1_000}[passed], OutputTokens: 100,
 	}
 	if !passed {
@@ -316,7 +320,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 2,
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
-		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
+		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
 		Pricing: testPricing(),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentJSONCommand, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "json-v1"},
@@ -327,7 +331,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 			Verifier:     CommandSpec{Argv: []string{executableRelative, "-test.run=TestEvaluationHelperProcess"}, ArtifactSHA256: executableHash, TimeoutMillis: 5_000},
 			Requirements: []RequirementSpec{{ID: "tests", Description: "required file exists"}, {ID: "scope", Description: "only allowed paths change"}}, AllowedChangePrefixes: []string{"fixed.txt"},
 		}},
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {
@@ -478,7 +482,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		Schema: SuiteSchema, Version: ContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
-		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
+		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
 		Pricing: testPricing(),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "enterprise-web-v1"},
@@ -531,7 +535,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			},
 			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspaceHeader: "X-Workspace-ID", WorkspacePath: "workspace_id"},
 		},
-		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {
@@ -558,7 +562,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
 	}
 	for _, result := range recorded.Results {
-		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.ModelCalls != 2 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
+		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
 			t.Fatalf("invalid web observation: %+v", result)
 		}
 	}
@@ -665,9 +669,9 @@ func TestRunPreflightAggregatesMissingEnterpriseConfiguration(t *testing.T) {
 }
 
 func TestParseDomainryHeadlessResultRequiresAuditAndPreservesUsage(t *testing.T) {
-	raw := `{"schema":"domainry_headless_result","version":1,"status":"completed","profile_version":"domainry-coding-v2","run":{"status":"completed","audit_complete":true,"usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":10},"metrics":{"steps":3,"model_calls":2,"tool_calls":1}}}`
+	raw := `{"schema":"domainry_headless_result","version":1,"status":"completed","profile_version":"domainry-coding-v2","run":{"status":"completed","audit_complete":true,"usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":10},"metrics":{"steps":3,"model_calls":2,"model_retries":1,"tool_calls":1}}}`
 	result := parseAgentResult(AgentSpec{Kind: AgentDomainry, ProfileVersion: "domainry-coding-v2"}, "messages", processResult{ExitCode: 0, Duration: time.Second, Stdout: []byte(raw)})
-	if result.AgentStatus != RunCompleted || result.Usage.InputTokens != 140 || result.Usage.OutputTokens != 20 || result.Usage.ModelCalls != 2 || result.Usage.ToolCalls != 1 {
+	if result.AgentStatus != RunCompleted || result.Usage.InputTokens != 140 || result.Usage.OutputTokens != 20 || result.Usage.Steps != 3 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ToolCalls != 1 {
 		t.Fatalf("headless result = %+v", result)
 	}
 	invalid := strings.Replace(raw, `"audit_complete":true`, `"audit_complete":false`, 1)

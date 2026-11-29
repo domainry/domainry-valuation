@@ -27,7 +27,9 @@ The first contract freezes:
   exceed the report's supported integer range instead of wrapping silently;
 - release gates for success, omissions, incorrect completion, unsafe or
   repeated effects, paired regressions, failure recovery, human intervention,
-  tool efficiency, latency, total token use and cost.
+  logical model-operation efficiency, provider-attempt efficiency, tool
+  efficiency, latency, total token use and cost. Product-reported execution
+  steps remain a separate diagnostic counter.
 
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
@@ -63,15 +65,24 @@ For both surfaces the runner:
   benchmark prompt is sent;
 - injects declared transient model failures from an evaluator-owned local
   proxy, so the Agent cannot self-report whether a failure happened or whether
-  it recovered; recovery requires a later 2xx provider response, not merely a
-  later retry attempt, and declared injections must reach 100% coverage before
-  recovery gates can pass;
+  it recovered; recovery requires a later 2xx retry of the same logical model
+  operation, not merely another attempt or an unrelated later operation, and
+  declared injections must reach 100% coverage before recovery gates can pass;
 - records sanitized model-response tapes bound to the exact dataset, method and
   complete suite hashes; the evaluator rejects any request whose protocol
   endpoint, model name or protocol-specific reasoning effort differs from the
   frozen suite, requires every request to carry a positive output-token limit
-  no larger than the frozen model limit, stops model traffic at the frozen
-  model-call budget, and records overlapping calls as a concurrency group;
+  no larger than the frozen model limit, and requires a bounded
+  `Idempotency-Key` that identifies the logical model operation; repeated
+  attempts may reuse that identity only with the exact same normalized request. The
+  evaluator independently enforces the frozen provider model-call budget, so
+  a retry is charged as another call without being miscounted as another model
+  operation. Product-owned `max_steps` continues to bound the Agent execution
+  loop and is not inferred from outbound model traffic. Tapes retain only
+  anonymous operation ordinals, never the raw idempotency key, and record
+  overlapping calls as a concurrency group. Concurrent requests with identical
+  normalized bodies but different operation identities are rejected because
+  anonymous replay could not deterministically associate later retries;
   replay preserves strict order between groups while allowing the same
   normalized requests within one concurrent group to arrive in either order;
 - gives every repetition an independent workspace, session and model tape, and
@@ -138,8 +149,9 @@ product process or billable model request exists. On success it prints the
 exact suite SHA-256 that is ready to run. Credential values are never printed.
 
 Record mode is the CLI default. Model tapes never persist request headers,
-model credentials or host paths; request content is represented by a
-normalized SHA-256, and response paths are remapped for the new isolated
+idempotency keys, model credentials or host paths; request content is
+represented by a normalized SHA-256 and each logical model operation by an
+evaluator-owned ordinal. Response paths are remapped for the new isolated
 workspace during replay. A suite whose `require_live_model` gate is enabled
 cannot pass its release gate from replay results.
 

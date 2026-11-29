@@ -52,12 +52,17 @@ The gate sequence is:
 The mechanical gate rejects regressions in success or requirements, category
 failures hidden by aggregate averages, missing failure injection, incorrect
 completion, invalid acceptance, forbidden or repeated effects, failed recovery,
-human intervention, tool calls, input and total tokens, p95 latency, or cost.
+human intervention, logical model operations, provider model-call attempts,
+tool calls, input and total tokens, p95 latency, or cost. Product execution
+steps are retained in the report as a diagnostic counter but are not a release
+ratio gate because the Enterprise Web surface does not currently expose an
+evaluator-verifiable step count.
 Every case/repetition is also paired by identity: a Candidate loss where the
 baseline succeeds is counted separately and cannot be cancelled by a Candidate
-win on another task. Human intervention is an absolute candidate limit; tool,
-token, latency and cost limits compare the candidate with the frozen baseline
-both across the complete matrix and inside every required category.
+win on another task. Human intervention is an absolute candidate limit;
+model-operation, model-call, tool, token, latency and cost limits compare the
+candidate with the frozen baseline both across the complete matrix and inside
+every required category.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can

@@ -20,12 +20,19 @@ import (
 )
 
 const (
-	modelTapeSchema  = "domainry_evaluation_model_tape"
-	modelTapeVersion = 5
-	maxModelTapeBody = 16 * 1024 * 1024
-	failureHeader    = "X-Domainry-Evaluation-Failure-ID"
-	workspaceMarker  = "${DOMAINRY_EVALUATION_WORKSPACE}"
-	runRootMarker    = "${DOMAINRY_EVALUATION_RUN_ROOT}"
+	modelTapeSchema      = "domainry_evaluation_model_tape"
+	modelTapeVersion     = 6
+	maxModelTapeBody     = 16 * 1024 * 1024
+	maxOperationKeyBytes = 512
+	failureHeader        = "X-Domainry-Evaluation-Failure-ID"
+	workspaceMarker      = "${DOMAINRY_EVALUATION_WORKSPACE}"
+	runRootMarker        = "${DOMAINRY_EVALUATION_RUN_ROOT}"
+)
+
+var (
+	errModelCallLimit          = errors.New("evaluation model request exceeds frozen model call limit")
+	errModelOperationConflict  = errors.New("evaluation model request reused an operation identity with different content")
+	errModelConcurrentIdentity = errors.New("evaluation model request has an ambiguous concurrent operation identity")
 )
 
 type modelTape struct {
@@ -55,6 +62,7 @@ type modelTapeExchange struct {
 	RequestModel      string              `json:"request_model"`
 	RequestReasoning  string              `json:"request_reasoning_effort"`
 	RequestMaxOutput  int64               `json:"request_max_output_tokens"`
+	RequestOperation  int                 `json:"request_operation"`
 	RequestSHA256     string              `json:"request_sha256"`
 	ResponseStatus    int                 `json:"response_status"`
 	ResponseHeaders   map[string][]string `json:"response_headers,omitempty"`
@@ -64,22 +72,29 @@ type modelTapeExchange struct {
 }
 
 type modelTapeController struct {
-	mu           sync.Mutex
-	server       *httptest.Server
-	closeOnce    sync.Once
-	mode         string
-	upstream     *url.URL
-	basePath     string
-	expectedPath string
-	workspace    string
-	runRoot      string
-	credential   string
-	tape         modelTape
-	next         int
-	inFlight     int
-	recordGroup  int
-	consumed     []bool
-	firstErr     error
+	mu                   sync.Mutex
+	server               *httptest.Server
+	closeOnce            sync.Once
+	mode                 string
+	upstream             *url.URL
+	basePath             string
+	expectedPath         string
+	workspace            string
+	runRoot              string
+	credential           string
+	tape                 modelTape
+	next                 int
+	inFlight             int
+	recordGroup          int
+	consumed             []bool
+	recordOperationByKey map[string]int
+	recordSHAByKey       map[string]string
+	recordSHAByOperation map[int]string
+	activeOperations     map[int]int
+	replayOperationByKey map[string]int
+	replayKeyByOperation map[int]string
+	replaySHAByKey       map[string]string
+	firstErr             error
 }
 
 func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string) (*modelTapeController, error) {
@@ -101,7 +116,8 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	}
 	controller := &modelTapeController{
 		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential,
-		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxSteps, MaxOutputTokens: suite.Model.OutputTokens},
+		tape:                 modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxModelCalls, MaxOutputTokens: suite.Model.OutputTokens},
+		recordOperationByKey: map[string]int{}, recordSHAByKey: map[string]string{}, recordSHAByOperation: map[int]string{}, activeOperations: map[int]int{},
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
@@ -126,7 +142,10 @@ func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent
 	if err != nil {
 		return nil, err
 	}
-	controller := &modelTapeController{mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, tape: tape, consumed: make([]bool, len(tape.Exchanges))}
+	controller := &modelTapeController{
+		mode: ModelModeReplay, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, tape: tape, consumed: make([]bool, len(tape.Exchanges)),
+		replayOperationByKey: map[string]int{}, replayKeyByOperation: map[int]string{}, replaySHAByKey: map[string]string{},
+	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.replay))
 	return controller, nil
 }
@@ -159,16 +178,21 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		return
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
-	sequence, concurrencyGroup, err := controller.reserveSequence()
+	requestSHA256 := digestBytes(controller.normalize(body))
+	sequence, concurrencyGroup, requestOperation, err := controller.reserveSequence(identity.OperationKey, requestSHA256)
 	if err != nil {
-		controller.fail(writer, http.StatusTooManyRequests, err)
+		status := http.StatusTooManyRequests
+		if errors.Is(err, errModelOperationConflict) || errors.Is(err, errModelConcurrentIdentity) {
+			status = http.StatusConflict
+		}
+		controller.fail(writer, status, err)
 		return
 	}
-	defer controller.finishRequest()
+	defer controller.finishRequest(requestOperation)
 	exchange := modelTapeExchange{
 		Sequence: sequence, ConcurrencyGroup: concurrencyGroup, Method: request.Method, Path: request.URL.RequestURI(),
-		RequestModel: identity.Model, RequestReasoning: identity.Reasoning, RequestMaxOutput: identity.MaxOutputTokens,
-		RequestSHA256: digestBytes(controller.normalize(body)),
+		RequestModel: identity.Model, RequestReasoning: identity.Reasoning, RequestMaxOutput: identity.MaxOutputTokens, RequestOperation: requestOperation,
+		RequestSHA256: requestSHA256,
 	}
 	outgoing := request.Clone(request.Context())
 	outgoing.RequestURI = ""
@@ -230,7 +254,7 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 		if controller.consumed[index] || exchange.ConcurrencyGroup != activeGroup {
 			continue
 		}
-		if exchange.Method == request.Method && exchange.Path == request.URL.RequestURI() && exchange.RequestModel == identity.Model && exchange.RequestReasoning == identity.Reasoning && exchange.RequestMaxOutput == identity.MaxOutputTokens && exchange.RequestSHA256 == actualDigest {
+		if exchange.Method == request.Method && exchange.Path == request.URL.RequestURI() && exchange.RequestModel == identity.Model && exchange.RequestReasoning == identity.Reasoning && exchange.RequestMaxOutput == identity.MaxOutputTokens && exchange.RequestSHA256 == actualDigest && controller.replayOperationCompatibleLocked(identity.OperationKey, actualDigest, exchange.RequestOperation) {
 			matched = index
 			break
 		}
@@ -242,6 +266,7 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 		return
 	}
 	exchange := controller.tape.Exchanges[matched]
+	controller.bindReplayOperationLocked(identity.OperationKey, actualDigest, exchange.RequestOperation)
 	controller.consumed[matched] = true
 	controller.next++
 	controller.mu.Unlock()
@@ -252,6 +277,7 @@ type modelRequestIdentity struct {
 	Model           string
 	Reasoning       string
 	MaxOutputTokens int64
+	OperationKey    string
 }
 
 func (controller *modelTapeController) validateRequest(request *http.Request, body []byte) (modelRequestIdentity, error) {
@@ -270,6 +296,14 @@ func (controller *modelTapeController) validateRequest(request *http.Request, bo
 	}
 	if identity.MaxOutputTokens < 1 || identity.MaxOutputTokens > int64(controller.tape.MaxOutputTokens) {
 		return modelRequestIdentity{}, fmt.Errorf("evaluation model request exceeds frozen output token limit")
+	}
+	operationKeys := request.Header.Values("Idempotency-Key")
+	if len(operationKeys) != 1 {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request operation identity is invalid")
+	}
+	identity.OperationKey = operationKeys[0]
+	if identity.OperationKey != strings.TrimSpace(identity.OperationKey) || identity.OperationKey == "" || len(identity.OperationKey) > maxOperationKeyBytes {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request operation identity is invalid")
 	}
 	return identity, nil
 }
@@ -430,28 +464,63 @@ func decodeNestedJSONStringField(fields map[string]json.RawMessage, objectName, 
 	return decodeJSONStringField(nested, fieldName, false)
 }
 
-func (controller *modelTapeController) reserveSequence() (int, int, error) {
+func (controller *modelTapeController) reserveSequence(operationKey, requestSHA256 string) (int, int, int, error) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
 	if controller.next >= controller.tape.MaxModelCalls {
-		return 0, 0, fmt.Errorf("evaluation model request exceeds frozen model call limit")
+		return 0, 0, 0, errModelCallLimit
+	}
+	requestOperation, exists := controller.recordOperationByKey[operationKey]
+	if exists {
+		if controller.recordSHAByKey[operationKey] != requestSHA256 {
+			return 0, 0, 0, errModelOperationConflict
+		}
+	} else {
+		for operation, active := range controller.activeOperations {
+			if active > 0 && controller.recordSHAByOperation[operation] == requestSHA256 {
+				return 0, 0, 0, errModelConcurrentIdentity
+			}
+		}
+		requestOperation = len(controller.recordOperationByKey) + 1
+		controller.recordOperationByKey[operationKey] = requestOperation
+		controller.recordSHAByKey[operationKey] = requestSHA256
+		controller.recordSHAByOperation[requestOperation] = requestSHA256
 	}
 	if controller.inFlight == 0 {
 		controller.recordGroup++
 	}
 	controller.next++
 	controller.inFlight++
-	return controller.next, controller.recordGroup, nil
+	controller.activeOperations[requestOperation]++
+	return controller.next, controller.recordGroup, requestOperation, nil
 }
 
-func (controller *modelTapeController) finishRequest() {
+func (controller *modelTapeController) replayOperationCompatibleLocked(operationKey, requestSHA256 string, requestOperation int) bool {
+	if operation, exists := controller.replayOperationByKey[operationKey]; exists {
+		return operation == requestOperation && controller.replaySHAByKey[operationKey] == requestSHA256
+	}
+	_, bound := controller.replayKeyByOperation[requestOperation]
+	return !bound
+}
+
+func (controller *modelTapeController) bindReplayOperationLocked(operationKey, requestSHA256 string, requestOperation int) {
+	if _, exists := controller.replayOperationByKey[operationKey]; exists {
+		return
+	}
+	controller.replayOperationByKey[operationKey] = requestOperation
+	controller.replayKeyByOperation[requestOperation] = operationKey
+	controller.replaySHAByKey[operationKey] = requestSHA256
+}
+
+func (controller *modelTapeController) finishRequest(requestOperation int) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
-	if controller.inFlight < 1 {
+	if controller.inFlight < 1 || controller.activeOperations[requestOperation] < 1 {
 		controller.firstErrorLocked(fmt.Errorf("evaluation model request concurrency state is invalid"))
 		return
 	}
 	controller.inFlight--
+	controller.activeOperations[requestOperation]--
 }
 
 func (controller *modelTapeController) addExchange(exchange modelTapeExchange) {
@@ -499,8 +568,11 @@ func (controller *modelTapeController) Write(path string) (string, int, error) {
 	}
 	sort.Slice(tape.Exchanges, func(i, j int) bool { return tape.Exchanges[i].Sequence < tape.Exchanges[j].Sequence })
 	previousGroup := 0
+	requestSHAByOperation := map[int]string{}
+	operationByConcurrentRequest := map[string]int{}
+	maxOperation := 0
 	for index, exchange := range tape.Exchanges {
-		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
+		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !validRequestOperation(requestSHAByOperation, &maxOperation, exchange.RequestOperation, exchange.RequestSHA256, tape.MaxModelCalls) || !validConcurrentOperation(operationByConcurrentRequest, exchange) || !sha256Text.MatchString(exchange.RequestSHA256) || !sha256Text.MatchString(exchange.ResponseSHA256) {
 			return "", 0, fmt.Errorf("evaluation model tape exchange sequence is invalid")
 		}
 		previousGroup = exchange.ConcurrencyGroup
@@ -546,7 +618,9 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 	protocol := controller.tape.Protocol
 	controller.mu.Unlock()
 	usage := Usage{ModelCalls: len(exchanges)}
+	operations := map[int]bool{}
 	for _, exchange := range exchanges {
+		operations[exchange.RequestOperation] = true
 		if exchange.ResponseStatus < 200 || exchange.ResponseStatus >= 300 {
 			continue
 		}
@@ -560,6 +634,7 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 		usage.CacheReadTokens += observed.CacheReadTokens
 		usage.CacheWriteTokens += observed.CacheWriteTokens
 	}
+	usage.ModelOperations = len(operations)
 	return usage, nil
 }
 
@@ -823,7 +898,7 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 			if exchange.InjectedFailureID == spec.ID {
 				result.Injected = true
 				for _, later := range exchanges[index+1:] {
-					if later.ResponseStatus >= 200 && later.ResponseStatus < 300 {
+					if later.RequestOperation == exchange.RequestOperation && later.ResponseStatus >= 200 && later.ResponseStatus < 300 {
 						result.Recovered = true
 						break
 					}
@@ -840,23 +915,50 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec, repetition int) error {
 	suiteSHA256, err := SuiteSHA256(suite)
 	expectedPath, pathErr := modelProtocolEndpointPathFromURL(suite.Model.BaseURL, suite.Model.Protocol)
-	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol || tape.MaxModelCalls != suite.Budget.MaxSteps || tape.MaxOutputTokens != suite.Model.OutputTokens || len(tape.Exchanges) > tape.MaxModelCalls {
+	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol || tape.MaxModelCalls != suite.Budget.MaxModelCalls || tape.MaxOutputTokens != suite.Model.OutputTokens || len(tape.Exchanges) > tape.MaxModelCalls {
 		return fmt.Errorf("evaluation model tape identity is invalid")
 	}
 	sealed, err := sealModelTape(tape)
 	if err != nil || sealed.EvidenceSHA256 != tape.EvidenceSHA256 {
 		return fmt.Errorf("evaluation model tape evidence is invalid")
 	}
+	requestSHAByOperation := map[int]string{}
+	operationByConcurrentRequest := map[string]int{}
+	maxOperation := 0
 	for index, exchange := range tape.Exchanges {
 		previousGroup := 0
 		if index > 0 {
 			previousGroup = tape.Exchanges[index-1].ConcurrencyGroup
 		}
-		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
+		if exchange.Sequence != index+1 || !validNextConcurrencyGroup(previousGroup, exchange.ConcurrencyGroup) || !validRequestOperation(requestSHAByOperation, &maxOperation, exchange.RequestOperation, exchange.RequestSHA256, tape.MaxModelCalls) || !validConcurrentOperation(operationByConcurrentRequest, exchange) || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
 			return fmt.Errorf("evaluation model tape exchange %d is invalid", index+1)
 		}
 	}
 	return nil
+}
+
+func validRequestOperation(requestSHAByOperation map[int]string, maxOperation *int, operation int, requestSHA256 string, limit int) bool {
+	if operation < 1 || operation > limit {
+		return false
+	}
+	if prior, exists := requestSHAByOperation[operation]; exists {
+		return prior == requestSHA256
+	}
+	if operation != *maxOperation+1 {
+		return false
+	}
+	requestSHAByOperation[operation] = requestSHA256
+	*maxOperation = operation
+	return true
+}
+
+func validConcurrentOperation(operationByRequest map[string]int, exchange modelTapeExchange) bool {
+	key := strconv.Itoa(exchange.ConcurrencyGroup) + "\x00" + exchange.RequestSHA256
+	if operation, exists := operationByRequest[key]; exists {
+		return operation == exchange.RequestOperation
+	}
+	operationByRequest[key] = exchange.RequestOperation
+	return true
 }
 
 func validNextConcurrencyGroup(previous, current int) bool {

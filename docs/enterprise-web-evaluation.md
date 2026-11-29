@@ -156,23 +156,31 @@ POST endpoint, top-level model name and protocol-specific reasoning effort
 (`reasoning_effort`, `output_config.effort` or `reasoning.effort`). A mismatched
 or ambiguous request poisons the run and never reaches the provider. Each
 request must also carry the protocol-specific output-token field with a positive
-integer no greater than the frozen model maximum; a smaller per-step value is a
-valid Agent strategy. The proxy refuses the first request beyond the frozen
-model-call budget, so an overlong loop cannot continue spending provider quota
-and merely fail after the fact. Model call count, model-issued tool-call count
-and token use are derived from JSON or SSE provider traffic in the tape,
-overriding product self-reporting. Release gating re-derives those values from
-the sealed tape and rejects any mismatch. Every tape also carries the sealed
-dataset hash, method hash and complete suite hash, so evidence recorded under a
-different Agent binary, budget, model route, gate or suite cannot be replayed
-or admitted to a release report. The fingerprint is still a frozen route
-declaration rather than provider attestation; the tape proves the exact
-requested model and reasoning level, not an undisclosed provider-side alias
-implementation.
+integer no greater than the frozen model maximum; a smaller per-operation
+value is a valid Agent strategy. Every request must also carry a nonempty,
+bounded `Idempotency-Key`. The proxy maps that key to an anonymous logical
+model-operation ordinal; the raw key is never written to the tape. A retry may
+reuse the key only when its normalized request is identical. A changed request
+under the same key poisons the run. The proxy refuses the first provider attempt beyond
+`max_model_calls`, so recovery attempts are billed and bounded without being
+misreported as new model operations. The distinct model-operation count,
+provider attempt count, model-issued tool-call count and token use are derived
+from JSON or SSE provider traffic in the tape, overriding product
+self-reporting. Product-owned `max_steps` separately bounds the execution loop;
+summary, memory-ranking and planning requests may legitimately create more
+model operations than execution steps. Release gating re-derives
+evaluator-owned values from the sealed tape and rejects any mismatch. Every
+tape also carries the sealed dataset hash, method hash and complete suite hash,
+so evidence recorded under a different Agent binary, budget, model route, gate
+or suite cannot be replayed or admitted to a release report. The fingerprint
+is still a frozen route declaration rather than provider attestation; the tape
+proves the exact requested model and reasoning level, not an undisclosed
+provider-side alias implementation.
 
-An injected failure is counted as recovered only when a later model exchange
-returns a 2xx provider status. A second failed retry is not recovery; final task
-success and effect correctness remain separate verifier-backed gates.
+An injected failure is counted as recovered only when a later exchange for the
+same logical model operation returns a 2xx provider status. A second failed
+retry or a successful unrelated operation is not recovery; final task success
+and effect correctness remain separate verifier-backed gates.
 
 The tape assigns strict sequence numbers and also groups model requests whose
 lifetimes overlap. Replay preserves order between those concurrency groups but
@@ -180,8 +188,11 @@ matches requests by their normalized identity within a group, so scheduler
 jitter between independent sub-Agents does not create false drift. A request
 from a later sequential group is still rejected until every predecessor group
 request has been consumed. Missing, extra or semantically changed requests are
-rejected. Replay is diagnostic evidence and cannot satisfy a live-model release
-gate.
+rejected. Two overlapping requests with identical normalized bodies but
+different operation identities are also rejected during recording: after raw
+keys are removed, associating a later retry with either operation would be
+ambiguous. Replay is diagnostic evidence and cannot satisfy a live-model
+release gate.
 
 The selected terminal Web observation still declares a tool-call path so live
 development runs can fail closed without a tape. Record and replay runs replace

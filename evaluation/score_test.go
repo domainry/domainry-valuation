@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ func fixtureSuite(t *testing.T) Suite {
 		Schema: SuiteSchema, Version: ContractVersion, ID: "coding-core-v1", Split: SplitHoldout, Frozen: true,
 		ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWorkspace, Repetitions: 1, Candidate: "domainry", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "frontier", Fingerprint: "frontier-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 200_000, OutputTokens: 32_000},
-		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
+		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
 		Pricing: testPricing(),
 		Agents: []AgentSpec{
 			{ID: "control", Kind: AgentJSONCommand, Executable: "bin/control", ArtifactSHA256: strings.Repeat("1", 64), ProfileVersion: "control-v1", AdapterVersion: "json-v1"},
@@ -30,7 +31,7 @@ func fixtureSuite(t *testing.T) Suite {
 			ID: "case-1", Category: "repair", Repository: FileEvidence{Path: "fixtures/case-1", SHA256: strings.Repeat("3", 64)}, Prompt: FileEvidence{Path: "prompts/case-1.txt", SHA256: strings.Repeat("4", 64)},
 			Verifier: CommandSpec{Argv: []string{"bin/verifier", "./..."}, ArtifactSHA256: strings.Repeat("5", 64), TimeoutMillis: 30_000}, Requirements: []RequirementSpec{{ID: "tests", Description: "focused tests pass"}, {ID: "scope", Description: "unrelated files remain unchanged"}}, AllowedChangePrefixes: []string{"input.txt"},
 		}},
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxHumanInterventions: 0, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1, RequireSuccessNonregress: true},
 	}
 	sealed, err := SealSuite(suite)
 	if err != nil {
@@ -41,7 +42,7 @@ func fixtureSuite(t *testing.T) Suite {
 
 func observation(t *testing.T, agent string, status string, verifier bool, input int64, duration int64) CaseObservation {
 	t.Helper()
-	usage := Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100}
+	usage := Usage{Steps: 2, ModelOperations: 2, ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100}
 	usage.CostMicros, _ = tokenCost(usage, testPricing())
 	result := CaseObservation{
 		CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
@@ -72,7 +73,7 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
+	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.StepRatio == nil || *report.Comparison.StepRatio != 1 || report.Comparison.ModelOperationRatio == nil || *report.Comparison.ModelOperationRatio != 1 || report.Comparison.ModelCallRatio == nil || *report.Comparison.ModelCallRatio != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 }
@@ -234,13 +235,15 @@ func TestEvaluateCategoryEfficiencyCannotHideBehindAggregateSavings(t *testing.T
 	}
 }
 
-func TestEvaluateGatesHumanInterventionToolAndTotalTokenEfficiency(t *testing.T) {
+func TestEvaluateGatesHumanInterventionModelOperationCallToolAndTokenEfficiency(t *testing.T) {
 	tests := []struct {
 		name   string
 		gate   string
 		change func(*CaseObservation)
 	}{
 		{name: "human intervention", gate: "human_interventions", change: func(result *CaseObservation) { result.HumanInterventions = 1 }},
+		{name: "model operations", gate: "model_operation_ratio", change: func(result *CaseObservation) { result.Usage.ModelOperations = 3; result.Usage.ModelCalls = 3 }},
+		{name: "provider model calls", gate: "model_call_ratio", change: func(result *CaseObservation) { result.Usage.ModelCalls = 3 }},
 		{name: "tool calls", gate: "tool_call_ratio", change: func(result *CaseObservation) { result.Usage.ToolCalls = 3 }},
 		{name: "total tokens", gate: "total_token_ratio", change: func(result *CaseObservation) {
 			result.Usage.OutputTokens = 300
@@ -336,6 +339,24 @@ func TestEvaluateRejectsMissingTamperedAndOverBudgetEvidence(t *testing.T) {
 		{"over budget", []CaseObservation{observation(t, "control", RunFailed, false, 1_000, 2_000), func() CaseObservation {
 			changed := valid
 			changed.Usage.ToolCalls = 99
+			changed, _ = SealObservation(changed)
+			return changed
+		}()}},
+		{"over step budget", []CaseObservation{observation(t, "control", RunFailed, false, 1_000, 2_000), func() CaseObservation {
+			changed := valid
+			changed.Usage.Steps = suite.Budget.MaxSteps + 1
+			changed, _ = SealObservation(changed)
+			return changed
+		}()}},
+		{"over model call budget", []CaseObservation{observation(t, "control", RunFailed, false, 1_000, 2_000), func() CaseObservation {
+			changed := valid
+			changed.Usage.ModelCalls = suite.Budget.MaxModelCalls + 1
+			changed, _ = SealObservation(changed)
+			return changed
+		}()}},
+		{"more model operations than calls", []CaseObservation{observation(t, "control", RunFailed, false, 1_000, 2_000), func() CaseObservation {
+			changed := valid
+			changed.Usage.ModelOperations = changed.Usage.ModelCalls + 1
 			changed, _ = SealObservation(changed)
 			return changed
 		}()}},
@@ -462,7 +483,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			modelPath, _ := modelProtocolEndpointPathFromURL(observations.Suite.Model.BaseURL, observations.Suite.Model.Protocol)
 			tape := modelTape{
 				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, SuiteSHA256: suiteSHA256,
-				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, Model: observations.Suite.Model.Model, ModelFingerprint: observations.Suite.Model.Fingerprint, Reasoning: observations.Suite.Model.Reasoning, Protocol: observations.Suite.Model.Protocol, MaxModelCalls: observations.Suite.Budget.MaxSteps, MaxOutputTokens: observations.Suite.Model.OutputTokens,
+				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, Model: observations.Suite.Model.Model, ModelFingerprint: observations.Suite.Model.Fingerprint, Reasoning: observations.Suite.Model.Reasoning, Protocol: observations.Suite.Model.Protocol, MaxModelCalls: observations.Suite.Budget.MaxModelCalls, MaxOutputTokens: observations.Suite.Model.OutputTokens,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
 				input := result.Usage.InputTokens / int64(result.Usage.ModelCalls)
@@ -473,7 +494,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 				}
 				response := []byte(fmt.Sprintf(`{"sequence":%d,"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, input, output))
 				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
-					Sequence: sequence, ConcurrencyGroup: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
+					Sequence: sequence, ConcurrencyGroup: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestOperation: sequence, RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
 					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
 				})
 			}
@@ -611,6 +632,29 @@ func TestValidateSuiteRejectsHoldoutDriftAndCredentialArguments(t *testing.T) {
 	extraArm, _ = SealSuite(extraArm)
 	if err := ValidateSuite(extraArm); err == nil || !strings.Contains(err.Error(), "exactly one candidate") {
 		t.Fatalf("unpaired comparison arm was accepted: %v", err)
+	}
+	invalidBudget := suite
+	invalidBudget.Budget.MaxModelCalls = 0
+	invalidBudget, _ = SealSuite(invalidBudget)
+	if err := ValidateSuite(invalidBudget); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("zero model-call budget was accepted: %v", err)
+	}
+	independentBudgets := suite
+	independentBudgets.Budget.MaxSteps, independentBudgets.Budget.MaxModelCalls = 8, 2
+	independentBudgets, _ = SealSuite(independentBudgets)
+	if err := ValidateSuite(independentBudgets); err != nil {
+		t.Fatalf("independent execution-step and model-call budgets were rejected: %v", err)
+	}
+}
+
+func TestValidateSuiteAllowsFailureInjectionOnRetryCall(t *testing.T) {
+	suite := fixtureSuite(t)
+	suite.Budget.MaxSteps, suite.Budget.MaxModelCalls = 1, 2
+	suite.Cases = append([]CaseSpec(nil), suite.Cases...)
+	suite.Cases[0].FailureInjections = []FailureInjectionSpec{{ID: "retry-429", Kind: FailureModelHTTP, RequestIndex: 2, StatusCode: http.StatusTooManyRequests}}
+	suite, _ = SealSuite(suite)
+	if err := ValidateSuite(suite); err != nil {
+		t.Fatalf("failure injection on a retry call was rejected: %v", err)
 	}
 }
 
@@ -826,7 +870,7 @@ func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
 }
 
 func TestReleaseUsageRequiresEvaluatorOwnedWebToolCalls(t *testing.T) {
-	observed := Usage{ModelCalls: 2, ToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
+	observed := Usage{Steps: 2, ModelOperations: 2, ModelCalls: 2, ToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
 	recorded := observed
 	recorded.ToolCalls = 2
 	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
@@ -834,6 +878,11 @@ func TestReleaseUsageRequiresEvaluatorOwnedWebToolCalls(t *testing.T) {
 	}
 	if !releaseUsageMatches(SurfaceWorkspace, observed, recorded) {
 		t.Fatal("workspace release incorrectly treated model-issued calls as executed tool calls")
+	}
+	recorded = observed
+	recorded.ModelOperations++
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
+		t.Fatal("Web release accepted model-operation drift")
 	}
 	recorded = observed
 	recorded.InputTokens++

@@ -57,6 +57,8 @@ type genericAgentResult struct {
 	Status             string   `json:"status"`
 	ErrorCode          string   `json:"error_code,omitempty"`
 	ProfileVersion     string   `json:"profile_version"`
+	Steps              int      `json:"steps"`
+	ModelOperations    int      `json:"model_operations"`
 	ModelCalls         int      `json:"model_calls"`
 	ToolCalls          int      `json:"tool_calls"`
 	InputTokens        int64    `json:"input_tokens"`
@@ -82,9 +84,10 @@ type headlessRun struct {
 	AuditComplete bool           `json:"audit_complete"`
 	Usage         map[string]any `json:"usage"`
 	Metrics       struct {
-		Steps      int `json:"steps"`
-		ModelCalls int `json:"model_calls"`
-		ToolCalls  int `json:"tool_calls"`
+		Steps        int `json:"steps"`
+		ModelCalls   int `json:"model_calls"`
+		ModelRetries int `json:"model_retries"`
+		ToolCalls    int `json:"tool_calls"`
 	} `json:"metrics"`
 }
 
@@ -331,6 +334,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		if usageErr != nil {
 			return CaseObservation{}, usageErr
 		}
+		parsed.Usage.ModelOperations = observedUsage.ModelOperations
 		parsed.Usage.ModelCalls = observedUsage.ModelCalls
 		parsed.Usage.InputTokens = observedUsage.InputTokens
 		parsed.Usage.OutputTokens = observedUsage.OutputTokens
@@ -414,6 +418,7 @@ func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSp
 		"DOMAINRY_EVALUATION_CONTEXT_TOKENS="+strconv.Itoa(suite.Model.ContextTokens),
 		"DOMAINRY_EVALUATION_OUTPUT_TOKENS="+strconv.Itoa(suite.Model.OutputTokens),
 		"DOMAINRY_EVALUATION_MAX_STEPS="+strconv.Itoa(suite.Budget.MaxSteps),
+		"DOMAINRY_EVALUATION_MAX_MODEL_CALLS="+strconv.Itoa(suite.Budget.MaxModelCalls),
 		"DOMAINRY_EVALUATION_MAX_TOOL_CALLS="+strconv.Itoa(suite.Budget.MaxToolCalls),
 		"DOMAINRY_EVALUATION_MAX_INPUT_TOKENS="+strconv.FormatInt(suite.Budget.MaxInputTokens, 10),
 		"DOMAINRY_EVALUATION_MAX_OUTPUT_TOKENS="+strconv.FormatInt(suite.Budget.MaxOutputTokens, 10),
@@ -466,7 +471,7 @@ func parseAgentResult(agent AgentSpec, protocol string, result processResult) Ca
 	return CaseObservation{
 		AgentStatus: decoded.Status, Accepted: decoded.Status == RunCompleted, ErrorCode: decoded.ErrorCode,
 		HumanInterventions: decoded.HumanInterventions, RepeatedEffects: append([]string(nil), decoded.RepeatedEffects...),
-		Usage: Usage{ModelCalls: decoded.ModelCalls, ToolCalls: decoded.ToolCalls, InputTokens: decoded.InputTokens, OutputTokens: decoded.OutputTokens, CacheReadTokens: decoded.CacheReadTokens, CacheWriteTokens: decoded.CacheWriteTokens},
+		Usage: Usage{Steps: decoded.Steps, ModelOperations: decoded.ModelOperations, ModelCalls: decoded.ModelCalls, ToolCalls: decoded.ToolCalls, InputTokens: decoded.InputTokens, OutputTokens: decoded.OutputTokens, CacheReadTokens: decoded.CacheReadTokens, CacheWriteTokens: decoded.CacheWriteTokens},
 	}
 }
 
@@ -478,7 +483,7 @@ func usageFromHeadless(run *headlessRun, protocol string) Usage {
 	if protocol == "messages" && run.Usage["prompt_tokens"] == nil {
 		input += cacheRead + cacheWrite
 	}
-	return Usage{ModelCalls: run.Metrics.ModelCalls, ToolCalls: run.Metrics.ToolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}
+	return Usage{Steps: run.Metrics.Steps, ModelOperations: run.Metrics.ModelCalls - run.Metrics.ModelRetries, ModelCalls: run.Metrics.ModelCalls, ToolCalls: run.Metrics.ToolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}
 }
 
 func executeVerifier(ctx context.Context, item CaseSpec, workspace, runRoot string, options RunOptions, credentialEnv string, extraEnvironment ...string) (verifierResult, error) {
