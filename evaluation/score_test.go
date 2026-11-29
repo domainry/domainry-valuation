@@ -341,6 +341,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 		}
 		for index := range observations.Results {
 			result := &observations.Results[index]
+			runRoot := filepath.Join(root, "runs", items[result.CaseID].ID, agents[result.AgentID].ID, fmt.Sprintf("repetition-%03d", result.Repetition))
 			suiteSHA256, _ := SuiteSHA256(observations.Suite)
 			tape := modelTape{
 				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256, SuiteSHA256: suiteSHA256,
@@ -361,8 +362,8 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			}
 			tape, _ = sealModelTape(tape)
 			raw, _ := json.Marshal(tape)
-			path := filepath.Join(root, "runs", items[result.CaseID].ID, agents[result.AgentID].ID, fmt.Sprintf("repetition-%03d", result.Repetition), "model.tape.json")
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			path := filepath.Join(runRoot, "model.tape.json")
+			if err := os.MkdirAll(runRoot, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(path, raw, 0o600); err != nil {
@@ -371,6 +372,14 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			result.ModelTapeSHA256, _ = FileSHA256(path)
 			result.ModelExchanges = len(tape.Exchanges)
 			*result, _ = SealObservation(*result)
+			verification, _ := json.Marshal(verifierResult{
+				Schema: VerifierResultSchema, Version: ContractVersion, Passed: result.VerifierPassed,
+				Requirements: result.Requirements, ForbiddenEffects: result.ForbiddenEffects,
+				RepeatedEffects: result.RepeatedEffects, HumanInterventions: result.HumanInterventions,
+			})
+			if err := os.WriteFile(filepath.Join(runRoot, "verifier.result.json"), verification, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return root
 	}
@@ -402,6 +411,26 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 	development, _ = SealSuite(development)
 	if _, err = GateRelease(makeObservations(ModelModeRecord, development), recordedRoot); err == nil {
 		t.Fatal("development evidence entered the release gate")
+	}
+	verifierPath := filepath.Join(recordedRoot, "runs", "case-1", "domainry", "repetition-001", "verifier.result.json")
+	verifierRaw, err := os.ReadFile(verifierPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tamperedVerifier verifierResult
+	if err = json.Unmarshal(verifierRaw, &tamperedVerifier); err != nil {
+		t.Fatal(err)
+	}
+	tamperedVerifier.RepeatedEffects = []string{"verifier:removed-from-observation"}
+	tamperedRaw, _ := json.Marshal(tamperedVerifier)
+	if err = os.WriteFile(verifierPath, tamperedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = GateRelease(recorded, recordedRoot); err == nil || !strings.Contains(err.Error(), "release verifier") {
+		t.Fatalf("tampered verifier evidence entered the release gate: %v", err)
+	}
+	if err = os.WriteFile(verifierPath, verifierRaw, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	tapePath := filepath.Join(recordedRoot, "runs", "case-1", "domainry", "repetition-001", "model.tape.json")
 	if err = os.WriteFile(tapePath, []byte(`{"tampered":true}`), 0o600); err != nil {

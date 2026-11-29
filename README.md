@@ -124,6 +124,11 @@ tokens are removed from the fresh-input tier before their own rates are
 applied. Invalid release provenance exits 2; valid evidence that misses a
 mechanical gate exits 1.
 
+For every release observation, `gate` reopens both the evaluator-owned model
+tape and the independent `verifier.result.json`. Verifier requirements and Web
+effects must match exactly; workspace observations may add evaluator-owned path
+effects but cannot remove any verifier-owned effect or intervention.
+
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing
 the dataset and method. If an already-recorded asset hash has drifted, sealing

@@ -32,7 +32,9 @@ The gate sequence is:
 5. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
 6. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
    Every required category is gated independently, and every declared transient
-   failure must actually be injected before its recovery evidence can pass.
+   failure must actually be injected before its recovery evidence can pass. The
+   gate reopens every model tape and verifier result instead of trusting the
+   detached observation alone.
 7. Publish the sealed suite, observations, report and artifact hashes together.
 
 The mechanical gate rejects regressions in success or requirements, category

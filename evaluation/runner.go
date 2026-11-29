@@ -432,12 +432,8 @@ func executeVerifier(ctx context.Context, item CaseSpec, workspace, runRoot stri
 	result := runProcess(ctx, resolvePath(options.BaseDirectory, item.Verifier.Argv[0]), item.Verifier.Argv[1:], workspace,
 		append(environment, append([]string{"DOMAINRY_EVALUATION_VERIFIER_RESULT=" + resultPath, "DOMAINRY_EVALUATION_WORKDIR=" + workspace}, extraEnvironment...)...),
 		time.Duration(item.Verifier.TimeoutMillis)*time.Millisecond, filepath.Join(runRoot, "verifier.stdout.log"), filepath.Join(runRoot, "verifier.stderr.log"))
-	raw, err := os.ReadFile(resultPath)
-	if err != nil {
-		return verifierResult{}, fmt.Errorf("evaluation verifier did not write a result")
-	}
 	var decoded verifierResult
-	if json.Unmarshal(raw, &decoded) != nil || decoded.Schema != VerifierResultSchema || decoded.Version != ContractVersion {
+	if err := decodeStrictJSONFile(resultPath, &decoded); err != nil || decoded.Schema != VerifierResultSchema || decoded.Version != ContractVersion {
 		return verifierResult{}, fmt.Errorf("evaluation verifier result is invalid")
 	}
 	decoded.Passed = decoded.Passed && result.ExitCode == 0 && result.Err == nil

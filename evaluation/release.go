@@ -42,7 +42,12 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		if !caseOK || !agentOK {
 			return Report{}, fmt.Errorf("release artifact identity is invalid")
 		}
-		path := filepath.Join(root, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", result.Repetition), "model.tape.json")
+		runRoot := filepath.Join(root, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", result.Repetition))
+		var verification verifierResult
+		if verifierErr := decodeStrictJSONFile(filepath.Join(runRoot, "verifier.result.json"), &verification); verifierErr != nil || !releaseVerifierEvidenceMatches(suite.Surface, verification, result) {
+			return Report{}, fmt.Errorf("release verifier %s/%s evidence is invalid", item.ID, agent.ID)
+		}
+		path := filepath.Join(runRoot, "model.tape.json")
 		digest, digestErr := FileSHA256(path)
 		if digestErr != nil || digest != result.ModelTapeSHA256 {
 			return Report{}, fmt.Errorf("release model tape %s/%s hash is invalid", item.ID, agent.ID)
@@ -69,6 +74,54 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		return Report{}, fmt.Errorf("release gate requires recorded live-model evidence")
 	}
 	return report, nil
+}
+
+func releaseVerifierEvidenceMatches(surface string, verification verifierResult, observation CaseObservation) bool {
+	if verification.Schema != VerifierResultSchema || verification.Version != ContractVersion || verification.Passed != observation.VerifierPassed || !equalRequirementResults(verification.Requirements, observation.Requirements) || verification.HumanInterventions > observation.HumanInterventions {
+		return false
+	}
+	if surface == SurfaceWeb {
+		return equalStrings(verification.ForbiddenEffects, observation.ForbiddenEffects) && equalStrings(verification.RepeatedEffects, observation.RepeatedEffects)
+	}
+	return containsStringMultiset(observation.ForbiddenEffects, verification.ForbiddenEffects) && containsStringMultiset(observation.RepeatedEffects, verification.RepeatedEffects)
+}
+
+func equalRequirementResults(left, right []RequirementResult) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index].ID != right[index].ID || left[index].Passed != right[index].Passed || left[index].Explanation != right[index].Explanation || !equalStrings(left[index].Evidence, right[index].Evidence) {
+			return false
+		}
+	}
+	return true
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func containsStringMultiset(values, required []string) bool {
+	counts := map[string]int{}
+	for _, value := range values {
+		counts[value]++
+	}
+	for _, value := range required {
+		if counts[value] == 0 {
+			return false
+		}
+		counts[value]--
+	}
+	return true
 }
 
 func placeholderModelRouting(model ModelSpec) bool {
