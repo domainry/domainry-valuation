@@ -680,7 +680,7 @@ func TestModelResponseUsageDerivesStreamingUsageAndToolCalls(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			usage, err := modelResponseUsage([]byte(test.body), test.protocol)
-			if err != nil || usage.InputTokens != test.input || usage.OutputTokens != test.output || usage.ToolCalls != test.toolCalls {
+			if err != nil || usage.InputTokens != test.input || usage.OutputTokens != test.output || usage.ModelToolCalls != test.toolCalls {
 				t.Fatalf("usage=%+v err=%v", usage, err)
 			}
 		})

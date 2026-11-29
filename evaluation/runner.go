@@ -335,6 +335,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		}
 		parsed.Usage.ModelOperations = observedUsage.ModelOperations
 		parsed.Usage.ModelCalls = observedUsage.ModelCalls
+		parsed.Usage.ModelToolCalls = observedUsage.ModelToolCalls
 		parsed.Usage.InputTokens = observedUsage.InputTokens
 		parsed.Usage.OutputTokens = observedUsage.OutputTokens
 		parsed.Usage.CacheReadTokens = observedUsage.CacheReadTokens

@@ -68,7 +68,7 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		}
 		controller := modelTapeController{tape: tape}
 		observedUsage, usageErr := controller.ObservedUsage()
-		if usageErr != nil || !releaseUsageMatches(suite.Surface, observedUsage, result.Usage) {
+		if usageErr != nil || !releaseUsageMatches(observedUsage, result.Usage) {
 			return Report{}, fmt.Errorf("release model tape %s/%s usage is invalid", item.ID, agent.ID)
 		}
 		expectedFailures := failureResultsFromExchanges(tape.Exchanges, item.FailureInjections)
@@ -144,9 +144,9 @@ func placeholderModelRouting(model ModelSpec) bool {
 	return strings.Contains(modelIdentity, "replace-before-seal") || endpoint == nil || strings.HasSuffix(strings.ToLower(endpoint.Hostname()), ".invalid")
 }
 
-func releaseUsageMatches(surface string, observed, recorded Usage) bool {
+func releaseUsageMatches(observed, recorded Usage) bool {
 	return observed.ModelOperations == recorded.ModelOperations && observed.ModelCalls == recorded.ModelCalls &&
-		(surface != SurfaceWeb || observed.ToolCalls == recorded.ToolCalls) &&
+		observed.ModelToolCalls == recorded.ModelToolCalls &&
 		observed.InputTokens == recorded.InputTokens && observed.OutputTokens == recorded.OutputTokens &&
 		observed.CacheReadTokens == recorded.CacheReadTokens && observed.CacheWriteTokens == recorded.CacheWriteTokens
 }

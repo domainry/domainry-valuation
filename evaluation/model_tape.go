@@ -717,7 +717,7 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 		if err != nil {
 			return Usage{}, fmt.Errorf("evaluation model response %d usage is invalid: %w", exchange.Sequence, err)
 		}
-		usage.ToolCalls += observed.ToolCalls
+		usage.ModelToolCalls += observed.ModelToolCalls
 		usage.InputTokens += observed.InputTokens
 		usage.OutputTokens += observed.OutputTokens
 		usage.CacheReadTokens += observed.CacheReadTokens
@@ -773,7 +773,7 @@ func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	return Usage{ToolCalls: toolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}, nil
+	return Usage{ModelToolCalls: toolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}, nil
 }
 
 func modelResponseFrames(raw []byte) ([]map[string]any, error) {

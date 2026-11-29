@@ -60,6 +60,13 @@ tool calls, input and total tokens, p95 latency, or cost. Product execution
 steps are retained in the report as a diagnostic counter but are not a release
 ratio gate because the Enterprise Web surface does not currently expose an
 evaluator-verifiable step count.
+Provider-tape `model_tool_calls` records how many function calls the model
+issued; product `tool_calls` records how many tools the Agent says it executed.
+They are deliberately separate: the gate must not rewrite actual-execution
+efficiency from model output when permissions, retries or idempotency suppress
+an execution. The release gate re-derives `model_tool_calls` from the sealed
+tape; executed `tool_calls` remains product-observed until a fully external
+tool-execution boundary is available.
 Every case/repetition is also paired by identity: a Candidate loss where the
 baseline succeeds is counted separately and cannot be cancelled by a Candidate
 win on another task. Human intervention is an absolute candidate limit;

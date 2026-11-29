@@ -31,7 +31,10 @@ The first contract freezes:
   repeated effects, paired regressions, failure recovery, human intervention,
   logical model-operation efficiency, provider-attempt efficiency, tool
   efficiency, latency, total token use and cost. Product-reported execution
-  steps remain a separate diagnostic counter.
+  steps remain a separate diagnostic counter. Model-issued function calls and
+  product-reported executed tool calls are retained as distinct metrics: the
+  former is sealed from provider traffic, while the latter remains the value
+  used by the frozen tool-execution budget and comparison gate.
 
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
@@ -88,8 +91,11 @@ For both surfaces the runner:
   evaluator independently enforces the frozen provider model-call budget, so
   a retry is charged as another call without being miscounted as another model
   operation. Product-owned `max_steps` continues to bound the Agent execution
-  loop and is not inferred from outbound model traffic. Tapes retain only
-  anonymous operation ordinals, never the raw idempotency key, and record
+  loop and is not inferred from outbound model traffic. Provider tapes count
+  model-issued function calls separately and never overwrite the product's
+  executed-tool count; a denied, deduplicated or retried execution therefore
+  cannot silently change the meaning of the tool-efficiency metric. Tapes
+  retain only anonymous operation ordinals, never the raw idempotency key, and record
   overlapping calls as a concurrency group. Concurrent requests with identical
   normalized bodies but different operation identities are rejected because
   anonymous replay could not deterministically associate later retries;

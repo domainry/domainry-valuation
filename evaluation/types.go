@@ -8,7 +8,7 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	CurrentScorer                   = "domainry-evaluation-scorer-v14"
+	CurrentScorer                   = "domainry-evaluation-scorer-v15"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -271,6 +271,7 @@ type Usage struct {
 	Steps            int   `json:"steps"`
 	ModelOperations  int   `json:"model_operations"`
 	ModelCalls       int   `json:"model_calls"`
+	ModelToolCalls   int   `json:"model_tool_calls"`
 	ToolCalls        int   `json:"tool_calls"`
 	InputTokens      int64 `json:"input_tokens"`
 	OutputTokens     int64 `json:"output_tokens"`
@@ -346,6 +347,7 @@ type ArmMetrics struct {
 	Steps                int     `json:"steps"`
 	ModelOperations      int     `json:"model_operations"`
 	ModelCalls           int     `json:"model_calls"`
+	ModelToolCalls       int     `json:"model_tool_calls"`
 	ToolCalls            int     `json:"tool_calls"`
 	InputTokens          int64   `json:"input_tokens"`
 	OutputTokens         int64   `json:"output_tokens"`
@@ -361,6 +363,7 @@ type Comparison struct {
 	StepRatio           *float64       `json:"step_ratio"`
 	ModelOperationRatio *float64       `json:"model_operation_ratio"`
 	ModelCallRatio      *float64       `json:"model_call_ratio"`
+	ModelToolCallRatio  *float64       `json:"model_tool_call_ratio"`
 	ToolCallRatio       *float64       `json:"tool_call_ratio"`
 	InputTokenRatio     *float64       `json:"input_token_ratio"`
 	TotalTokenRatio     *float64       `json:"total_token_ratio"`

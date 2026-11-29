@@ -163,7 +163,7 @@ func validateObservation(suite Suite, item CaseSpec, result CaseObservation) err
 		return fmt.Errorf("evaluation observation %s/%s model call evidence is incomplete", result.CaseID, result.AgentID)
 	}
 	usage := result.Usage
-	if usage.Steps < 0 || usage.ModelOperations < 0 || usage.ModelCalls < 0 || usage.ModelOperations > usage.ModelCalls || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.Steps > suite.Budget.MaxSteps || usage.ModelCalls > suite.Budget.MaxModelCalls || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
+	if usage.Steps < 0 || usage.ModelOperations < 0 || usage.ModelCalls < 0 || usage.ModelOperations > usage.ModelCalls || usage.ModelToolCalls < 0 || usage.ToolCalls < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.CostMicros < 0 || usage.Steps > suite.Budget.MaxSteps || usage.ModelCalls > suite.Budget.MaxModelCalls || usage.ToolCalls > suite.Budget.MaxToolCalls || usage.InputTokens > suite.Budget.MaxInputTokens || usage.OutputTokens > suite.Budget.MaxOutputTokens || result.DurationMillis > suite.Budget.TimeoutMillis || suite.Budget.MaxCostMicros > 0 && usage.CostMicros > suite.Budget.MaxCostMicros {
 		return fmt.Errorf("evaluation observation %s/%s exceeds its frozen budget", result.CaseID, result.AgentID)
 	}
 	expectedCost, costErr := tokenCost(usage, suite.Pricing)
@@ -298,6 +298,7 @@ func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) erro
 	delta.Steps = result.Usage.Steps
 	delta.ModelOperations = result.Usage.ModelOperations
 	delta.ModelCalls = result.Usage.ModelCalls
+	delta.ModelToolCalls = result.Usage.ModelToolCalls
 	delta.ToolCalls = result.Usage.ToolCalls
 	delta.InputTokens = result.Usage.InputTokens
 	delta.OutputTokens = result.Usage.OutputTokens
@@ -335,6 +336,7 @@ func addArmMetrics(metrics *ArmMetrics, delta ArmMetrics) error {
 		{&metrics.RepeatedEffects, delta.RepeatedEffects}, {&metrics.ExpectedFailures, delta.ExpectedFailures},
 		{&metrics.InjectedFailures, delta.InjectedFailures}, {&metrics.RecoveredFailures, delta.RecoveredFailures},
 		{&metrics.HumanInterventions, delta.HumanInterventions}, {&metrics.Steps, delta.Steps}, {&metrics.ModelOperations, delta.ModelOperations}, {&metrics.ModelCalls, delta.ModelCalls},
+		{&metrics.ModelToolCalls, delta.ModelToolCalls},
 		{&metrics.ToolCalls, delta.ToolCalls},
 	}
 	maxInt := int(^uint(0) >> 1)
@@ -413,6 +415,7 @@ func compareArms(candidate, baseline ArmMetrics) Comparison {
 		StepRatio:           ratio(int64(candidate.Steps), int64(baseline.Steps)),
 		ModelOperationRatio: ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
 		ModelCallRatio:      ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
+		ModelToolCallRatio:  ratio(int64(candidate.ModelToolCalls), int64(baseline.ModelToolCalls)),
 		ToolCallRatio:       ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
 		InputTokenRatio:     ratio(candidate.InputTokens, baseline.InputTokens),
 		TotalTokenRatio:     ratio(totalTokens(candidate), totalTokens(baseline)),

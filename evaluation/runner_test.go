@@ -589,7 +589,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
 	}
 	for _, result := range recorded.Results {
-		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
+		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
 			t.Fatalf("invalid web observation: %+v", result)
 		}
 	}

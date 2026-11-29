@@ -45,7 +45,7 @@ func fixtureSuite(t *testing.T) Suite {
 
 func observation(t *testing.T, agent string, status string, verifier bool, input int64, duration int64) CaseObservation {
 	t.Helper()
-	usage := Usage{Steps: 2, ModelOperations: 2, ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100}
+	usage := Usage{Steps: 2, ModelOperations: 2, ModelCalls: 2, ModelToolCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100}
 	usage.CostMicros, _ = tokenCost(usage, testPricing())
 	result := CaseObservation{
 		CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
@@ -76,7 +76,7 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.StepRatio == nil || *report.Comparison.StepRatio != 1 || report.Comparison.ModelOperationRatio == nil || *report.Comparison.ModelOperationRatio != 1 || report.Comparison.ModelCallRatio == nil || *report.Comparison.ModelCallRatio != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
+	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.StepRatio == nil || *report.Comparison.StepRatio != 1 || report.Comparison.ModelOperationRatio == nil || *report.Comparison.ModelOperationRatio != 1 || report.Comparison.ModelCallRatio == nil || *report.Comparison.ModelCallRatio != 1 || report.Comparison.ModelToolCallRatio == nil || *report.Comparison.ModelToolCallRatio != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 }
@@ -518,7 +518,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 					input += result.Usage.InputTokens % int64(result.Usage.ModelCalls)
 					output += result.Usage.OutputTokens % int64(result.Usage.ModelCalls)
 				}
-				response := []byte(fmt.Sprintf(`{"sequence":%d,"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, input, output))
+				response := []byte(fmt.Sprintf(`{"sequence":%d,"output":[{"id":"fc-%d","type":"function_call","call_id":"call-%d"}],"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, sequence, sequence, input, output))
 				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
 					Sequence: sequence, ConcurrencyGroup: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestOperation: sequence, RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
 					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
@@ -895,24 +895,26 @@ func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
 	}
 }
 
-func TestReleaseUsageRequiresEvaluatorOwnedWebToolCalls(t *testing.T) {
-	observed := Usage{Steps: 2, ModelOperations: 2, ModelCalls: 2, ToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
+func TestReleaseUsageRequiresEvaluatorOwnedModelTraffic(t *testing.T) {
+	observed := Usage{ModelOperations: 2, ModelCalls: 2, ModelToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
 	recorded := observed
-	recorded.ToolCalls = 2
-	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
-		t.Fatal("Web release accepted product-reported tool-call drift")
+	recorded.ModelToolCalls = 2
+	if releaseUsageMatches(observed, recorded) {
+		t.Fatal("release accepted model-issued tool-call drift")
 	}
-	if !releaseUsageMatches(SurfaceWorkspace, observed, recorded) {
-		t.Fatal("workspace release incorrectly treated model-issued calls as executed tool calls")
+	recorded = observed
+	recorded.ToolCalls = 99
+	if !releaseUsageMatches(observed, recorded) {
+		t.Fatal("release incorrectly treated product-reported executions as model traffic")
 	}
 	recorded = observed
 	recorded.ModelOperations++
-	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
+	if releaseUsageMatches(observed, recorded) {
 		t.Fatal("Web release accepted model-operation drift")
 	}
 	recorded = observed
 	recorded.InputTokens++
-	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
+	if releaseUsageMatches(observed, recorded) {
 		t.Fatal("Web release accepted token drift")
 	}
 }
