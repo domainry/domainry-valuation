@@ -113,6 +113,9 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 	} else if strings.TrimSpace(options.ReplayDirectory) != "" {
 		return ObservationSuite{}, fmt.Errorf("evaluation replay directory is only valid in replay mode")
 	}
+	if err = validateRunPreflight(suite, options.ModelMode); err != nil {
+		return ObservationSuite{}, err
+	}
 	if err = verifyAssets(suite, base); err != nil {
 		return ObservationSuite{}, err
 	}
@@ -137,6 +140,25 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 		}
 	}
 	return observations, nil
+}
+
+func validateRunPreflight(suite Suite, modelMode string) error {
+	if modelMode == ModelModeReplay {
+		return nil
+	}
+	if strings.TrimSpace(os.Getenv(suite.Model.CredentialEnv)) == "" {
+		return fmt.Errorf("evaluation model credential environment %q is not set", suite.Model.CredentialEnv)
+	}
+	if !suite.Gates.RequireLiveModel {
+		return nil
+	}
+	if suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0 {
+		return fmt.Errorf("live-model evaluation requires positive frozen model pricing")
+	}
+	if placeholderModelRouting(suite.Model) {
+		return fmt.Errorf("live-model evaluation rejects placeholder model routing")
+	}
+	return nil
 }
 
 func verifyAssets(suite Suite, base string) error {

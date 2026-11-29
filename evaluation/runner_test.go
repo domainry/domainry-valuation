@@ -539,6 +539,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 
 func TestRunSuiteRejectsAssetDrift(t *testing.T) {
 	suite := fixtureSuite(t)
+	t.Setenv(suite.Model.CredentialEnv, "asset-drift-test-credential")
 	base := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(base, "fixtures", "case-1"), 0o700); err != nil {
 		t.Fatal(err)
@@ -551,6 +552,30 @@ func TestRunSuiteRejectsAssetDrift(t *testing.T) {
 	}
 	if _, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: filepath.Join(t.TempDir(), "out")}); err == nil {
 		t.Fatal("asset drift was accepted")
+	}
+}
+
+func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *testing.T) {
+	suite := fixtureSuite(t)
+	t.Setenv(suite.Model.CredentialEnv, "")
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "is not set") {
+		t.Fatalf("missing credential preflight error=%v", err)
+	}
+	if err := validateRunPreflight(suite, ModelModeReplay); err != nil {
+		t.Fatalf("replay unexpectedly required a live credential: %v", err)
+	}
+	t.Setenv(suite.Model.CredentialEnv, "preflight-credential")
+	suite.Gates.RequireLiveModel = true
+	suite.Pricing = Pricing{}
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "positive frozen model pricing") {
+		t.Fatalf("unpriced live run preflight error=%v", err)
+	}
+	suite.Pricing = Pricing{InputMicrosPerMillion: 1, OutputMicrosPerMillion: 1}
+	suite.Model.Model = "replace-before-seal"
+	suite.Model.Fingerprint = "replace-before-seal"
+	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"
+	if err := validateRunPreflight(suite, ModelModeLive); err == nil || !strings.Contains(err.Error(), "placeholder model routing") {
+		t.Fatalf("placeholder live run preflight error=%v", err)
 	}
 }
 

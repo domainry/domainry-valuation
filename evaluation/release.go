@@ -18,9 +18,7 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 	if suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0 {
 		return Report{}, fmt.Errorf("release gate requires positive frozen model pricing")
 	}
-	endpoint, _ := url.Parse(suite.Model.BaseURL)
-	modelIdentity := strings.ToLower(suite.Model.Model + "\x00" + suite.Model.Fingerprint)
-	if strings.Contains(modelIdentity, "replace-before-seal") || endpoint == nil || strings.HasSuffix(strings.ToLower(endpoint.Hostname()), ".invalid") {
+	if placeholderModelRouting(suite.Model) {
 		return Report{}, fmt.Errorf("release gate rejects placeholder model routing")
 	}
 	if strings.TrimSpace(artifactRoot) == "" {
@@ -71,6 +69,12 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		return Report{}, fmt.Errorf("release gate requires recorded live-model evidence")
 	}
 	return report, nil
+}
+
+func placeholderModelRouting(model ModelSpec) bool {
+	endpoint, _ := url.Parse(model.BaseURL)
+	modelIdentity := strings.ToLower(model.Model + "\x00" + model.Fingerprint)
+	return strings.Contains(modelIdentity, "replace-before-seal") || endpoint == nil || strings.HasSuffix(strings.ToLower(endpoint.Hostname()), ".invalid")
 }
 
 func releaseUsageMatches(surface string, observed, recorded Usage) bool {
