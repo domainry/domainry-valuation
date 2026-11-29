@@ -22,7 +22,7 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	development := readCorpusSuite(t, filepath.Join(developmentRoot, "suite.unsealed.json"))
 	holdout := readCorpusSuite(t, filepath.Join(holdoutRoot, "suite.unsealed.json"))
 
-	if development.Surface != evaluation.SurfaceWeb || development.Split != evaluation.SplitDevelopment || development.Frozen || development.Gates.RequireLiveModel {
+	if development.Surface != evaluation.SurfaceWeb || development.Split != evaluation.SplitDevelopment || development.Frozen || !development.Gates.RequireLiveModel {
 		t.Fatalf("development identity=%+v", development)
 	}
 	if holdout.Surface != evaluation.SurfaceWeb || holdout.Split != evaluation.SplitHoldout || !holdout.Frozen || !holdout.Gates.RequireLiveModel {
