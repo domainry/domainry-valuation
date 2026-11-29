@@ -13,7 +13,7 @@ func fixtureSuite(t *testing.T) Suite {
 	t.Helper()
 	suite := Suite{
 		Schema: SuiteSchema, Version: ContractVersion, ID: "coding-core-v1", Split: SplitHoldout, Frozen: true,
-		ScorerVersion: CurrentScorer, Repetitions: 1, Candidate: "domainry", Baseline: "control",
+		ScorerVersion: CurrentScorer, Surface: SurfaceWorkspace, Repetitions: 1, Candidate: "domainry", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "frontier", Fingerprint: "frontier-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 200_000, OutputTokens: 32_000},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
 		Pricing: Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000},
@@ -198,7 +198,13 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, ModelFingerprint: observations.Suite.Model.Fingerprint, Protocol: observations.Suite.Model.Protocol,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
-				response := []byte(fmt.Sprintf(`{"sequence":%d}`, sequence))
+				input := result.Usage.InputTokens / int64(result.Usage.ModelCalls)
+				output := result.Usage.OutputTokens / int64(result.Usage.ModelCalls)
+				if sequence == result.Usage.ModelCalls {
+					input += result.Usage.InputTokens % int64(result.Usage.ModelCalls)
+					output += result.Usage.OutputTokens % int64(result.Usage.ModelCalls)
+				}
+				response := []byte(fmt.Sprintf(`{"sequence":%d,"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, input, output))
 				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
 					Sequence: sequence, Method: "POST", Path: "/v1/responses", RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
 					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
@@ -265,6 +271,131 @@ func TestValidateSuiteRejectsHoldoutDriftAndCredentialArguments(t *testing.T) {
 	if err := ValidateSuite(leaked); err == nil || !strings.Contains(err.Error(), "credential") {
 		t.Fatalf("credential argument was accepted: %v", err)
 	}
+}
+
+func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing.T) {
+	valid := webFixtureSuite(t)
+	if err := ValidateSuite(valid); err != nil {
+		t.Fatalf("valid web suite rejected: %v", err)
+	}
+	restricted := webFixtureSuite(t)
+	restricted.Cases[0].WebPrincipal = &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_VIEWER_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_VIEWER_PASSWORD"}
+	restricted, _ = SealSuite(restricted)
+	if err := ValidateSuite(restricted); err != nil {
+		t.Fatalf("valid case principal rejected: %v", err)
+	}
+	tests := []struct {
+		name   string
+		change func(*Suite)
+		want   string
+	}{
+		{
+			name: "literal credential environment",
+			change: func(suite *Suite) {
+				suite.Web.Environment["APP_PASSWORD"] = "literal-secret"
+			},
+			want: "may contain a credential",
+		},
+		{
+			name: "credential alias from login identity",
+			change: func(suite *Suite) {
+				suite.Web.Environment["APP_ACCESS_TOKEN"] = "${login_id}"
+			},
+			want: "may contain a credential",
+		},
+		{
+			name: "reserved process environment",
+			change: func(suite *Suite) {
+				suite.Web.Environment["HOME"] = "${run_root}"
+			},
+			want: "environment",
+		},
+		{
+			name: "authorization override",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebSteps[0].Headers["Authorization"] = "Bearer attacker"
+			},
+			want: "web step header",
+		},
+		{
+			name: "polling write",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebSteps[0].Poll = &WebPollSpec{Path: "run.status", Values: []string{"completed"}, IntervalMillis: 10, TimeoutMillis: 100}
+			},
+			want: "web poll",
+		},
+		{
+			name: "capture before definition",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebSteps[0].Path = "/agent/runs/${var.run_id}"
+			},
+			want: "web step",
+		},
+		{
+			name: "workspace credential in authorization header",
+			change: func(suite *Suite) {
+				suite.Web.Login.WorkspaceHeader = "Authorization"
+			},
+			want: "login projection",
+		},
+		{
+			name: "case principal aliases model credential",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebPrincipal = &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_VIEWER_LOGIN_ID", PasswordEnv: suite.Model.CredentialEnv}
+			},
+			want: "web principal",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			suite := webFixtureSuite(t)
+			test.change(&suite)
+			suite, _ = SealSuite(suite)
+			if err := ValidateSuite(suite); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("invalid web suite was accepted: %v", err)
+			}
+		})
+	}
+}
+
+func webFixtureSuite(t *testing.T) Suite {
+	t.Helper()
+	suite := fixtureSuite(t)
+	suite.ID = "enterprise-web-v1"
+	suite.Surface = SurfaceWeb
+	suite.Agents = append([]AgentSpec(nil), suite.Agents...)
+	for index := range suite.Agents {
+		suite.Agents[index].Kind = AgentWeb
+		suite.Agents[index].ProfileVersion = suite.Agents[index].ID + "-enterprise-v1"
+		suite.Agents[index].AdapterVersion = "enterprise-web-v1"
+	}
+	suite.Cases = append([]CaseSpec(nil), suite.Cases...)
+	suite.Cases[0].AllowedChangePrefixes = nil
+	suite.Cases[0].WebSteps = []WebStep{
+		{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
+		{ID: "get", Method: "GET", Path: "/agent/runs/${var.run_id}", ExpectedStatus: []int{200}, Poll: &WebPollSpec{Path: "run.status", Values: []string{"completed", "failed"}, IntervalMillis: 10, TimeoutMillis: 1_000}},
+	}
+	suite.Cases[0].WebObservation = &WebObservationSpec{
+		StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code",
+		ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens",
+	}
+	suite.Web = &WebSpec{
+		StartupTimeoutMillis: 10_000, ReadinessPath: "/health",
+		Environment: map[string]string{"APP_ADDRESS": "${address}", "APP_DATABASE": "${database_path}"},
+		ModelEnvironment: WebModelEnvironment{
+			Provider: "APP_MODEL_PROVIDER", Protocol: "APP_MODEL_PROTOCOL", Model: "APP_MODEL", Fingerprint: "APP_MODEL_FINGERPRINT",
+			BaseURL: "APP_MODEL_BASE_URL", Credential: "APP_MODEL_API_KEY", Reasoning: "APP_MODEL_REASONING", ContextTokens: "APP_MODEL_CONTEXT_TOKENS", OutputTokens: "APP_MODEL_OUTPUT_TOKENS",
+		},
+		Login: WebLoginSpec{
+			Method: "POST", Path: "/api/auth/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD",
+			LoginIDField: "login", PasswordField: "password", TokenPath: "session.access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspacePath: "session.workspace_id", WorkspaceHeader: "X-Workspace-ID",
+		},
+	}
+	sealed, err := SealSuite(suite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
 }
 
 func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {

@@ -31,7 +31,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 			_, _ = io.WriteString(writer, `{"error":"retry"}`)
 			return
 		}
-		_, _ = io.WriteString(writer, `{"output_path":"`+recordWorkspace+`/result.txt","echo":"`+credential+`"}`)
+		_, _ = io.WriteString(writer, `{"output_path":"`+recordWorkspace+`/result.txt","echo":"`+credential+`","usage":{"input_tokens":21,"output_tokens":8,"input_tokens_details":{"cached_tokens":5}}}`)
 	}))
 	defer upstream.Close()
 	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Fingerprint: "fixture-1", Protocol: "responses"}}
@@ -70,6 +70,10 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	}
 	if !sha256Text.MatchString(digest) || exchanges != 2 {
 		t.Fatalf("tape digest=%q exchanges=%d", digest, exchanges)
+	}
+	observedUsage, err := recorder.ObservedUsage()
+	if err != nil || observedUsage.ModelCalls != 2 || observedUsage.InputTokens != 21 || observedUsage.OutputTokens != 8 || observedUsage.CacheReadTokens != 5 {
+		t.Fatalf("observed usage=%+v err=%v", observedUsage, err)
 	}
 	raw, err := os.ReadFile(tapePath)
 	if err != nil {
@@ -139,5 +143,19 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusConflict || replay.AssertConsumed() == nil {
 		t.Fatalf("request drift was accepted: status=%d", response.StatusCode)
+	}
+}
+
+func TestModelResponseUsageNormalizesMessagesCacheTokens(t *testing.T) {
+	usage, err := modelResponseUsage([]byte(`{"usage":{"input_tokens":12,"output_tokens":4,"cache_read_input_tokens":30,"cache_creation_input_tokens":8}}`), "messages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.InputTokens != 50 || usage.OutputTokens != 4 || usage.CacheReadTokens != 30 || usage.CacheWriteTokens != 8 {
+		t.Fatalf("messages usage was not normalized: %+v", usage)
+	}
+	total, err := modelResponseUsage([]byte(`{"usage":{"prompt_tokens":50,"completion_tokens":4,"cache_read_tokens":30,"cache_write_tokens":8}}`), "messages")
+	if err != nil || total.InputTokens != 50 {
+		t.Fatalf("gateway total was double counted: usage=%+v err=%v", total, err)
 	}
 }

@@ -11,8 +11,11 @@ const (
 	CurrentScorer     = "domainry-evaluation-scorer-v1"
 	SplitDevelopment  = "development"
 	SplitHoldout      = "holdout"
+	SurfaceWorkspace  = "workspace_command_v1"
+	SurfaceWeb        = "enterprise_web_v1"
 	AgentDomainry     = "domainry_headless_v1"
 	AgentJSONCommand  = "json_command_v1"
+	AgentWeb          = "enterprise_web_process_v1"
 	FailureModelHTTP  = "model_http_once"
 	ModelModeLive     = "live"
 	ModelModeRecord   = "record"
@@ -31,6 +34,7 @@ type Suite struct {
 	DatasetSHA256 string      `json:"dataset_sha256"`
 	MethodSHA256  string      `json:"method_sha256"`
 	ScorerVersion string      `json:"scorer_version"`
+	Surface       string      `json:"surface"`
 	Repetitions   int         `json:"repetitions"`
 	Candidate     string      `json:"candidate"`
 	Baseline      string      `json:"baseline"`
@@ -39,6 +43,7 @@ type Suite struct {
 	Pricing       Pricing     `json:"pricing"`
 	Agents        []AgentSpec `json:"agents"`
 	Cases         []CaseSpec  `json:"cases"`
+	Web           *WebSpec    `json:"web,omitempty"`
 	Gates         Gates       `json:"gates"`
 }
 
@@ -78,6 +83,52 @@ type AgentSpec struct {
 	AdapterVersion  string   `json:"adapter_version"`
 }
 
+// WebSpec describes how the evaluator starts and authenticates one complete
+// product process. Values in Environment may use only the evaluator-owned
+// placeholders validated by ValidateSuite; credential values never belong in
+// the sealed suite.
+type WebSpec struct {
+	StartupTimeoutMillis int64               `json:"startup_timeout_ms"`
+	ReadinessPath        string              `json:"readiness_path"`
+	Environment          map[string]string   `json:"environment"`
+	ModelEnvironment     WebModelEnvironment `json:"model_environment"`
+	Login                WebLoginSpec        `json:"login"`
+}
+
+type WebModelEnvironment struct {
+	Provider      string `json:"provider"`
+	Protocol      string `json:"protocol"`
+	Model         string `json:"model"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
+	BaseURL       string `json:"base_url"`
+	Credential    string `json:"credential"`
+	Reasoning     string `json:"reasoning_effort,omitempty"`
+	ContextTokens string `json:"context_tokens,omitempty"`
+	OutputTokens  string `json:"output_tokens,omitempty"`
+}
+
+type WebLoginSpec struct {
+	Method          string `json:"method"`
+	Path            string `json:"path"`
+	LoginIDEnv      string `json:"login_id_env"`
+	PasswordEnv     string `json:"password_env"`
+	LoginIDField    string `json:"login_id_field"`
+	PasswordField   string `json:"password_field"`
+	TokenPath       string `json:"token_path,omitempty"`
+	TokenHeader     string `json:"token_header,omitempty"`
+	TokenPrefix     string `json:"token_prefix,omitempty"`
+	WorkspaceHeader string `json:"workspace_header,omitempty"`
+	WorkspacePath   string `json:"workspace_path,omitempty"`
+}
+
+// WebPrincipalSpec selects the host-provided login credential for one case.
+// The login protocol and response projection remain suite-wide so candidate
+// and baseline cannot use different authentication semantics.
+type WebPrincipalSpec struct {
+	LoginIDEnv  string `json:"login_id_env"`
+	PasswordEnv string `json:"password_env"`
+}
+
 type FileEvidence struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -110,6 +161,42 @@ type CaseSpec struct {
 	Requirements          []RequirementSpec      `json:"requirements"`
 	FailureInjections     []FailureInjectionSpec `json:"failure_injections,omitempty"`
 	AllowedChangePrefixes []string               `json:"allowed_change_prefixes,omitempty"`
+	WebPrincipal          *WebPrincipalSpec      `json:"web_principal,omitempty"`
+	WebSteps              []WebStep              `json:"web_steps,omitempty"`
+	WebObservation        *WebObservationSpec    `json:"web_observation,omitempty"`
+}
+
+type WebStep struct {
+	ID             string            `json:"id"`
+	Method         string            `json:"method"`
+	Path           string            `json:"path"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Body           any               `json:"body,omitempty"`
+	ExpectedStatus []int             `json:"expected_status"`
+	Captures       map[string]string `json:"captures,omitempty"`
+	Poll           *WebPollSpec      `json:"poll,omitempty"`
+}
+
+type WebPollSpec struct {
+	Path           string   `json:"path"`
+	Values         []string `json:"values"`
+	IntervalMillis int64    `json:"interval_ms"`
+	TimeoutMillis  int64    `json:"timeout_ms"`
+}
+
+type WebObservationSpec struct {
+	StepID                 string   `json:"step_id"`
+	StatusPath             string   `json:"status_path"`
+	CompletedValues        []string `json:"completed_values"`
+	CancelledValues        []string `json:"cancelled_values,omitempty"`
+	ErrorPath              string   `json:"error_path,omitempty"`
+	ModelCallsPath         string   `json:"model_calls_path"`
+	ToolCallsPath          string   `json:"tool_calls_path"`
+	InputTokensPath        string   `json:"input_tokens_path"`
+	OutputTokensPath       string   `json:"output_tokens_path"`
+	CacheReadTokensPath    string   `json:"cache_read_tokens_path,omitempty"`
+	CacheWriteTokensPath   string   `json:"cache_write_tokens_path,omitempty"`
+	HumanInterventionsPath string   `json:"human_interventions_path,omitempty"`
 }
 
 type Gates struct {

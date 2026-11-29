@@ -2,18 +2,26 @@
 
 The release authority is `domainry-evaluation gate`, not the deterministic
 fixture gate inside `domainry-agent`. The fixture gate remains a fast component
-regression; it does not execute a released headless binary against a model.
+regression; it does not execute complete released Enterprise Web products
+against a model.
 
-A release orchestrator must provide one isolated task container or VM per
-case/arm/repetition. Only the case workspace, prompt and pinned binaries may be mounted.
-The model credential is injected into the Agent process, while the verifier is
-started without it. The orchestrator may set
-`DOMAINRY_AGENT_OUTER_SANDBOX=1` only after that boundary exists; the flag is an
-attestation and never creates isolation by itself.
+For `enterprise_web_v1`, the evaluator starts one complete product process per
+case/arm/repetition with a fresh loopback address, fixture workspace, home,
+temporary directory and database path. The model credential is injected into
+the product process. The verifier receives a Web login credential so it can
+inspect authoritative live state, but never receives the model credential.
+
+For the supplemental `workspace_command_v1` surface, a release orchestrator
+must additionally provide one isolated task container or VM per
+case/arm/repetition. Only the case workspace, prompt and pinned binaries may be
+mounted. The orchestrator may set `DOMAINRY_AGENT_OUTER_SANDBOX=1` only after
+that boundary exists; the flag is an attestation and never creates isolation by
+itself.
 
 The gate sequence is:
 
-1. Build candidate, baseline and verifier with `-trimpath -buildvcs=false`.
+1. Build complete candidate, baseline and verifier executables with
+   `-trimpath -buildvcs=false`.
 2. Replace the template's non-routable model identity and zero pricing.
 3. Seal the package once; asset drift after sealing is an error.
 4. Run the full matrix with `-model-mode record` and retain its `0600` tapes.

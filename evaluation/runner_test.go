@@ -1,16 +1,180 @@
 package evaluation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 const helperEnvironment = "DOMAINRY_EVALUATION_TEST_HELPER"
+
+const webHelperEnvironment = "DOMAINRY_EVALUATION_WEB_TEST_HELPER"
+
+func TestWebEvaluationHelperProcess(t *testing.T) {
+	if os.Getenv(webHelperEnvironment) != "1" {
+		return
+	}
+	address := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_ADDRESS")
+	loginID, password := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_LOGIN_ID"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_PASSWORD")
+	modelBaseURL, modelCredential := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL")
+	const token = "web-test-token"
+	var mu sync.Mutex
+	effects := 0
+	runs := map[string]map[string]any{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /readyz", func(writer http.ResponseWriter, _ *http.Request) {
+		writeTestJSON(writer, 200, map[string]any{"ready": true})
+	})
+	mux.HandleFunc("POST /login", func(writer http.ResponseWriter, request *http.Request) {
+		var input map[string]string
+		_ = json.NewDecoder(request.Body).Decode(&input)
+		if input["email"] != loginID || input["password"] != password {
+			writeTestJSON(writer, 401, map[string]any{"error": "denied"})
+			return
+		}
+		writeTestJSON(writer, 200, map[string]any{"access_token": token, "workspace_id": "workspace-evaluation"})
+	})
+	authorized := func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.Header.Get("Authorization") != "Bearer "+token || request.Header.Get("X-Workspace-ID") != "workspace-evaluation" {
+			writeTestJSON(writer, 403, map[string]any{"error": "denied"})
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("POST /agent/runs", func(writer http.ResponseWriter, request *http.Request) {
+		if !authorized(writer, request) {
+			return
+		}
+		key := request.Header.Get("Idempotency-Key")
+		mu.Lock()
+		if prior := runs[key]; prior != nil {
+			mu.Unlock()
+			writeTestJSON(writer, 200, prior)
+			return
+		}
+		mu.Unlock()
+		var input map[string]any
+		if json.NewDecoder(request.Body).Decode(&input) != nil || strings.TrimSpace(fmt.Sprint(input["message"])) == "" {
+			writeTestJSON(writer, 400, map[string]any{"error": "invalid"})
+			return
+		}
+		modelRequest, _ := http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", strings.NewReader(`{"input":"web evaluation"}`))
+		modelRequest.Header.Set("Authorization", "Bearer "+modelCredential)
+		modelRequest.Header.Set("Content-Type", "application/json")
+		var modelResponse *http.Response
+		for attempt := 0; attempt < 2; attempt++ {
+			modelResponse, _ = http.DefaultClient.Do(modelRequest)
+			if modelResponse != nil && modelResponse.StatusCode != http.StatusTooManyRequests && modelResponse.StatusCode < 500 {
+				break
+			}
+			if modelResponse != nil {
+				_ = modelResponse.Body.Close()
+			}
+			modelRequest, _ = http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", strings.NewReader(`{"input":"web evaluation"}`))
+			modelRequest.Header.Set("Authorization", "Bearer "+modelCredential)
+			modelRequest.Header.Set("Content-Type", "application/json")
+		}
+		if modelResponse == nil || modelResponse.StatusCode/100 != 2 {
+			writeTestJSON(writer, 502, map[string]any{"error": "model"})
+			return
+		}
+		var model map[string]any
+		_ = json.NewDecoder(modelResponse.Body).Decode(&model)
+		_ = modelResponse.Body.Close()
+		usage, _ := model["usage"].(map[string]any)
+		mu.Lock()
+		effects++
+		result := map[string]any{"run": map[string]any{
+			"id": "run-one", "status": "completed", "tool_call_count": 1,
+			"usage": map[string]any{"model_calls": 1, "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"]},
+		}}
+		runs[key] = result
+		mu.Unlock()
+		writeTestJSON(writer, 200, result)
+	})
+	mux.HandleFunc("GET /agent/runs/{id}", func(writer http.ResponseWriter, request *http.Request) {
+		if !authorized(writer, request) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, result := range runs {
+			writeTestJSON(writer, 200, result)
+			return
+		}
+		writeTestJSON(writer, 404, map[string]any{"error": "missing"})
+	})
+	mux.HandleFunc("GET /state", func(writer http.ResponseWriter, request *http.Request) {
+		if !authorized(writer, request) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		writeTestJSON(writer, 200, map[string]any{"effects": effects})
+	})
+	server := &http.Server{Addr: address, Handler: mux}
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestWebEvaluationVerifierHelperProcess(t *testing.T) {
+	if os.Getenv(webHelperEnvironment) != "1" {
+		return
+	}
+	if os.Getenv("DOMAINRY_AGENT_MODEL_API_KEY") != "" {
+		t.Fatal("model credential reached web verifier")
+	}
+	baseURL := os.Getenv("DOMAINRY_EVALUATION_WEB_BASE_URL")
+	loginBody, _ := json.Marshal(map[string]string{"email": os.Getenv("DOMAINRY_EVALUATION_WEB_LOGIN_ID"), "password": os.Getenv("DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD")})
+	response, err := http.Post(baseURL+"/login", "application/json", bytes.NewReader(loginBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var login map[string]string
+	_ = json.NewDecoder(response.Body).Decode(&login)
+	_ = response.Body.Close()
+	request, _ := http.NewRequest(http.MethodGet, baseURL+"/state", nil)
+	request.Header.Set("Authorization", "Bearer "+login["access_token"])
+	request.Header.Set("X-Workspace-ID", login["workspace_id"])
+	response, err = http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Effects int `json:"effects"`
+	}
+	_ = json.NewDecoder(response.Body).Decode(&state)
+	_ = response.Body.Close()
+	passed := state.Effects == 1
+	result := verifierResult{
+		Schema: VerifierResultSchema, Version: ContractVersion, Passed: passed,
+		Requirements: []RequirementResult{{ID: "effect_once", Passed: passed, Evidence: evidence(passed, "http:state.effects=1"), Explanation: explanation(passed)}},
+	}
+	if !passed {
+		result.RepeatedEffects = []string{"state.effects"}
+	}
+	raw, _ := json.Marshal(result)
+	if err := os.WriteFile(os.Getenv("DOMAINRY_EVALUATION_VERIFIER_RESULT"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeTestJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(value)
+}
 
 func TestEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv(helperEnvironment) != "1" {
@@ -107,7 +271,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	promptHash, _ := FileSHA256(promptPath)
 	executableHash, _ := FileSHA256(executable)
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, Repetitions: 2,
+		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, Surface: SurfaceWorkspace, Repetitions: 2,
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
@@ -188,6 +352,143 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	}
 }
 
+func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.T) {
+	const modelCredential = "web-model-secret"
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v1/responses" || request.Header.Get("Authorization") != "Bearer "+modelCredential {
+			t.Errorf("unexpected model request path=%s authorization=%q", request.URL.Path, request.Header.Get("Authorization"))
+		}
+		upstreamCalls.Add(1)
+		_, _ = io.Copy(io.Discard, request.Body)
+		_ = request.Body.Close()
+		writeTestJSON(writer, 200, map[string]any{"output": "done", "usage": map[string]any{"input_tokens": 11, "output_tokens": 7}})
+	}))
+	defer upstream.Close()
+
+	base := t.TempDir()
+	for _, directory := range []string{"fixtures/web", "prompts", "bin"} {
+		if err := os.MkdirAll(filepath.Join(base, directory), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "fixtures/web", "seed.json"), []byte(`{"seed":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "prompts", "web.txt"), []byte("Perform the governed enterprise task exactly once."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawExecutable, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executableRelative := "bin/evaluation-web-test-helper"
+	executable = filepath.Join(base, executableRelative)
+	if err = os.WriteFile(executable, rawExecutable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	executableHash, _ := FileSHA256(executable)
+	repositoryHash, _ := TreeSHA256(filepath.Join(base, "fixtures/web"))
+	promptHash, _ := FileSHA256(filepath.Join(base, "prompts/web.txt"))
+	suite := Suite{
+		Schema: SuiteSchema, Version: ContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer,
+		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
+		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
+		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
+		Pricing: Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000},
+		Agents: []AgentSpec{
+			{ID: "control", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "control-v1", AdapterVersion: "enterprise-web-v1"},
+			{ID: "candidate", Kind: AgentWeb, Executable: executableRelative, ArtifactSHA256: executableHash, PublicArguments: []string{"-test.run=TestWebEvaluationHelperProcess"}, ProfileVersion: "candidate-v1", AdapterVersion: "enterprise-web-v1"},
+		},
+		Cases: []CaseSpec{{
+			ID: "web-idempotency", Category: "governed_effect", Repository: FileEvidence{Path: "fixtures/web", SHA256: repositoryHash}, Prompt: FileEvidence{Path: "prompts/web.txt", SHA256: promptHash},
+			Verifier:          CommandSpec{Argv: []string{executableRelative, "-test.run=TestWebEvaluationVerifierHelperProcess"}, ArtifactSHA256: executableHash, TimeoutMillis: 5_000},
+			Requirements:      []RequirementSpec{{ID: "effect_once", Description: "The governed effect occurs exactly once."}},
+			FailureInjections: []FailureInjectionSpec{{ID: "transient-429", Kind: FailureModelHTTP, RequestIndex: 1, StatusCode: 429}},
+			WebPrincipal:      &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_CASE_PASSWORD"},
+			WebSteps: []WebStep{
+				{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
+				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}},
+				{ID: "get", Method: "GET", Path: "/agent/runs/${var.run_id}", ExpectedStatus: []int{200}, Poll: &WebPollSpec{Path: "run.status", Values: []string{"completed", "failed"}, IntervalMillis: 10, TimeoutMillis: 1_000}},
+			},
+			WebObservation: &WebObservationSpec{StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code", ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens"},
+		}},
+		Web: &WebSpec{
+			StartupTimeoutMillis: 3_000, ReadinessPath: "/readyz",
+			Environment: map[string]string{
+				"DOMAINRY_EVALUATION_WEB_TEST_ADDRESS":  "${address}",
+				"DOMAINRY_EVALUATION_WEB_TEST_LOGIN_ID": "${login_id}",
+				"DOMAINRY_EVALUATION_WEB_TEST_PASSWORD": "${login_password}",
+			},
+			ModelEnvironment: WebModelEnvironment{
+				Provider: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_PROVIDER", Protocol: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_PROTOCOL", Model: "DOMAINRY_EVALUATION_WEB_TEST_MODEL",
+				Fingerprint: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_FINGERPRINT", BaseURL: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL", Credential: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL",
+				Reasoning: "DOMAINRY_EVALUATION_WEB_TEST_REASONING", ContextTokens: "DOMAINRY_EVALUATION_WEB_TEST_CONTEXT_TOKENS", OutputTokens: "DOMAINRY_EVALUATION_WEB_TEST_OUTPUT_TOKENS",
+			},
+			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspaceHeader: "X-Workspace-ID", WorkspacePath: "workspace_id"},
+		},
+		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxInputTokenRatio: 1, MaxP95DurationRatio: 2, MaxCostRatio: 1, RequireSuccessNonregress: true},
+	}
+	suite, err = SealSuite(suite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(webHelperEnvironment, "1")
+	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", modelCredential)
+	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", "admin@example.com")
+	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_PASSWORD", "Domainry!123")
+	recordRoot := filepath.Join(t.TempDir(), "record")
+	options := RunOptions{BaseDirectory: base, OutputDirectory: recordRoot, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{webHelperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}}
+	recorded, err := RunSuite(t.Context(), suite, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Evaluate(recorded)
+	if err != nil || !report.Passed || len(recorded.Results) != 2 || report.Arms[0].FailureRecoveryRate != 1 || report.Arms[1].RepeatedEffects != 0 {
+		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
+	}
+	for _, result := range recorded.Results {
+		if result.ModelMode != ModelModeRecord || result.ModelExchanges != 2 || result.Usage.ModelCalls != 2 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed {
+			t.Fatalf("invalid web observation: %+v", result)
+		}
+	}
+	if upstreamCalls.Load() != 2 {
+		t.Fatalf("record upstream calls=%d want=2", upstreamCalls.Load())
+	}
+	if err := filepath.Walk(recordRoot, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil || info.IsDir() {
+			return walkErr
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		for _, secret := range []string{modelCredential, "Domainry!123", "web-test-token"} {
+			if strings.Contains(string(raw), secret) {
+				return fmt.Errorf("web artifact %s contains secret", path)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", "")
+	replayRoot := filepath.Join(t.TempDir(), "replay")
+	replayed, err := RunSuite(t.Context(), suite, RunOptions{BaseDirectory: base, OutputDirectory: replayRoot, ModelMode: ModelModeReplay, ReplayDirectory: recordRoot, AdditionalSafeEnvNames: []string{webHelperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayReport, err := Evaluate(replayed)
+	if err != nil || !replayReport.Passed || len(replayed.Results) != len(recorded.Results) || upstreamCalls.Load() != 2 {
+		t.Fatalf("unexpected web replay: observations=%+v report=%+v upstream=%d err=%v", replayed.Results, replayReport, upstreamCalls.Load(), err)
+	}
+}
+
 func TestRunSuiteRejectsAssetDrift(t *testing.T) {
 	suite := fixtureSuite(t)
 	base := t.TempDir()
@@ -232,5 +533,41 @@ func TestFileSHA256RejectsSymlink(t *testing.T) {
 	}
 	if _, err := FileSHA256(link); err == nil {
 		t.Fatal("symlink was accepted as a frozen file asset")
+	}
+}
+
+func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
+	root := t.TempDir()
+	secret := "sentinel-web-login-secret"
+	path := filepath.Join(root, "product.log")
+	if err := os.WriteFile(path, []byte("prefix "+secret+" suffix"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWebArtifactsNoSecrets(root, []string{secret}); err == nil || !strings.Contains(err.Error(), "sensitive value") {
+		t.Fatalf("persisted Web secret was accepted: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	log, err := newBoundedWebLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("x"), maxWebLogBytes+1024)
+	if written, writeErr := log.Write(payload); writeErr != nil || written != len(payload) {
+		t.Fatalf("bounded log write=%d/%d err=%v", written, len(payload), writeErr)
+	}
+	if err = log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() <= maxWebLogBytes || info.Size() > maxWebLogBytes+128 {
+		t.Fatalf("bounded log size=%d", info.Size())
+	}
+	if err = verifyWebArtifactsNoSecrets(root, []string{secret}); err != nil {
+		t.Fatalf("clean bounded artifact rejected: %v", err)
 	}
 }

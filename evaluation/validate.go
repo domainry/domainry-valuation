@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -13,6 +14,9 @@ var (
 	identifier      = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 	sha256Text      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	environmentName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
+	webPlaceholder  = regexp.MustCompile(`\$\{([a-z][a-z0-9_.-]{0,127})\}`)
+	webJSONPath     = regexp.MustCompile(`^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$`)
+	webHeaderName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,126}$`)
 )
 
 func ValidateSuite(suite Suite) error {
@@ -25,8 +29,11 @@ func ValidateSuite(suite Suite) error {
 	if suite.Split == SplitHoldout && !suite.Frozen {
 		return fmt.Errorf("holdout suite must be frozen")
 	}
-	if suite.ScorerVersion != CurrentScorer || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
+	if suite.ScorerVersion != CurrentScorer || (suite.Surface != SurfaceWorkspace && suite.Surface != SurfaceWeb) || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
 		return fmt.Errorf("evaluation comparison identity is invalid")
+	}
+	if err := validateSurface(suite); err != nil {
+		return err
 	}
 	if err := validateModelAndBudget(suite); err != nil {
 		return err
@@ -36,7 +43,8 @@ func ValidateSuite(suite Suite) error {
 	}
 	agents := map[string]bool{}
 	for _, agent := range suite.Agents {
-		if !identifier.MatchString(agent.ID) || agents[agent.ID] || (agent.Kind != AgentDomainry && agent.Kind != AgentJSONCommand) || !safeRelative(agent.Executable) || !sha256Text.MatchString(agent.ArtifactSHA256) || !identifier.MatchString(agent.ProfileVersion) || !identifier.MatchString(agent.AdapterVersion) {
+		validKind := suite.Surface == SurfaceWorkspace && (agent.Kind == AgentDomainry || agent.Kind == AgentJSONCommand) || suite.Surface == SurfaceWeb && agent.Kind == AgentWeb
+		if !identifier.MatchString(agent.ID) || agents[agent.ID] || !validKind || !safeRelative(agent.Executable) || !sha256Text.MatchString(agent.ArtifactSHA256) || !identifier.MatchString(agent.ProfileVersion) || !identifier.MatchString(agent.AdapterVersion) {
 			return fmt.Errorf("evaluation Agent %q is invalid", agent.ID)
 		}
 		for _, argument := range agent.PublicArguments {
@@ -53,7 +61,8 @@ func ValidateSuite(suite Suite) error {
 	cases := map[string]bool{}
 	categories := map[string]bool{}
 	for _, item := range suite.Cases {
-		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 || len(item.AllowedChangePrefixes) == 0 {
+		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && len(item.WebSteps) > 0 && item.WebObservation != nil
+		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 || !validCaseShape {
 			return fmt.Errorf("evaluation case %q is invalid", item.ID)
 		}
 		if !safeRelative(item.Repository.Path) || !safeRelative(item.Prompt.Path) {
@@ -80,6 +89,11 @@ func ValidateSuite(suite Suite) error {
 				return fmt.Errorf("evaluation case %q allowed path is invalid", item.ID)
 			}
 		}
+		if suite.Surface == SurfaceWeb {
+			if err := validateWebCase(item, suite); err != nil {
+				return err
+			}
+		}
 		cases[item.ID], categories[item.Category] = true, true
 	}
 	if len(cases) == 0 {
@@ -104,11 +118,242 @@ func ValidateSuite(suite Suite) error {
 	return nil
 }
 
+func validateSurface(suite Suite) error {
+	if suite.Surface == SurfaceWorkspace {
+		if suite.Web != nil {
+			return fmt.Errorf("workspace evaluation cannot declare a web process")
+		}
+		return nil
+	}
+	if suite.Web == nil {
+		return fmt.Errorf("web evaluation process is required")
+	}
+	web := *suite.Web
+	if web.StartupTimeoutMillis < 1 || web.StartupTimeoutMillis > 300_000 || !validWebRoute(web.ReadinessPath) {
+		return fmt.Errorf("web evaluation startup contract is invalid")
+	}
+	login := web.Login
+	if login.Method != "POST" || !validWebRoute(login.Path) || !safeEvaluationEnvironmentName(login.LoginIDEnv) || !safeEvaluationEnvironmentName(login.PasswordEnv) || login.LoginIDEnv == login.PasswordEnv || login.LoginIDEnv == suite.Model.CredentialEnv || login.PasswordEnv == suite.Model.CredentialEnv || !webJSONPath.MatchString(login.LoginIDField) || !webJSONPath.MatchString(login.PasswordField) || login.LoginIDField == login.PasswordField {
+		return fmt.Errorf("web evaluation login contract is invalid")
+	}
+	if (login.TokenPath == "") != (login.TokenHeader == "") || login.TokenPath != "" && (!webJSONPath.MatchString(login.TokenPath) || !validWebProjectionHeader(login.TokenHeader, true)) || (login.WorkspacePath == "") != (login.WorkspaceHeader == "") || login.WorkspacePath != "" && (!webJSONPath.MatchString(login.WorkspacePath) || !validWebProjectionHeader(login.WorkspaceHeader, false)) || login.TokenHeader != "" && strings.EqualFold(login.TokenHeader, login.WorkspaceHeader) || len(login.TokenPrefix) > 256 || strings.ContainsAny(login.TokenPrefix, "\x00\r\n") {
+		return fmt.Errorf("web evaluation login projection is invalid")
+	}
+	modelNames := []string{web.ModelEnvironment.Provider, web.ModelEnvironment.Protocol, web.ModelEnvironment.Model, web.ModelEnvironment.BaseURL, web.ModelEnvironment.Credential}
+	optionalNames := []string{web.ModelEnvironment.Fingerprint, web.ModelEnvironment.Reasoning, web.ModelEnvironment.ContextTokens, web.ModelEnvironment.OutputTokens}
+	seen := map[string]bool{}
+	seen[login.LoginIDEnv], seen[login.PasswordEnv] = true, true
+	for _, name := range modelNames {
+		if !safeEvaluationEnvironmentName(name) || seen[name] {
+			return fmt.Errorf("web evaluation model environment is invalid")
+		}
+		seen[name] = true
+	}
+	for _, name := range optionalNames {
+		if name == "" {
+			continue
+		}
+		if !safeEvaluationEnvironmentName(name) || seen[name] {
+			return fmt.Errorf("web evaluation model environment is invalid")
+		}
+		seen[name] = true
+	}
+	allowed := map[string]bool{
+		"address": true, "base_url": true, "run_root": true, "workspace": true, "database_path": true,
+		"model_provider": true, "model_protocol": true, "model": true, "model_fingerprint": true, "model_base_url": true,
+		"model_credential": true, "reasoning_effort": true, "context_tokens": true, "output_tokens": true,
+		"login_id": true, "login_password": true,
+	}
+	for name, value := range web.Environment {
+		if !safeEvaluationEnvironmentName(name) || seen[name] || !validWebTemplate(value, allowed) {
+			return fmt.Errorf("web evaluation environment %q is invalid", name)
+		}
+		lower := strings.ToLower(name)
+		credentialName := strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "token") || strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey")
+		if credentialName && value != "${model_credential}" && value != "${login_password}" {
+			return fmt.Errorf("web evaluation environment %q may contain a credential", name)
+		}
+	}
+	return nil
+}
+
+func validateWebCase(item CaseSpec, suite Suite) error {
+	if item.WebPrincipal != nil {
+		principal := item.WebPrincipal
+		if !safeEvaluationEnvironmentName(principal.LoginIDEnv) || !safeEvaluationEnvironmentName(principal.PasswordEnv) || principal.LoginIDEnv == principal.PasswordEnv || principal.LoginIDEnv == suite.Model.CredentialEnv || principal.PasswordEnv == suite.Model.CredentialEnv {
+			return fmt.Errorf("evaluation case %q web principal is invalid", item.ID)
+		}
+	}
+	steps := map[string]bool{}
+	captureNames := map[string]bool{}
+	for _, step := range item.WebSteps {
+		placeholders := webCasePlaceholders(captureNames)
+		if !identifier.MatchString(step.ID) || steps[step.ID] || !validWebMethod(step.Method) || !validWebRoute(step.Path) || !validWebTemplate(step.Path, placeholders) || len(step.ExpectedStatus) == 0 {
+			return fmt.Errorf("evaluation case %q web step is invalid", item.ID)
+		}
+		statuses := map[int]bool{}
+		for _, status := range step.ExpectedStatus {
+			if status < 100 || status > 599 || statuses[status] {
+				return fmt.Errorf("evaluation case %q web step status is invalid", item.ID)
+			}
+			statuses[status] = true
+		}
+		for name, value := range step.Headers {
+			lower := strings.ToLower(strings.TrimSpace(name))
+			if !webHeaderName.MatchString(name) || lower == "authorization" || lower == "proxy-authorization" || lower == "cookie" || lower == "host" || lower == "content-length" || strings.Contains(lower, "token") || strings.Contains(lower, "secret") || !validWebTemplate(value, placeholders) {
+				return fmt.Errorf("evaluation case %q web step header is invalid", item.ID)
+			}
+		}
+		if raw, err := json.Marshal(step.Body); err != nil || len(raw) > 1<<20 || !validWebTemplateValue(step.Body, placeholders) {
+			return fmt.Errorf("evaluation case %q web step body is invalid", item.ID)
+		}
+		for name, path := range step.Captures {
+			if !identifier.MatchString(name) || captureNames[name] || !webJSONPath.MatchString(path) {
+				return fmt.Errorf("evaluation case %q web capture is invalid", item.ID)
+			}
+			captureNames[name] = true
+		}
+		if step.Poll != nil {
+			poll := step.Poll
+			if step.Method != "GET" || !webJSONPath.MatchString(poll.Path) || !validWebScalarSet(poll.Values, nil) || poll.IntervalMillis < 1 || poll.IntervalMillis > 10_000 || poll.TimeoutMillis < 1 || poll.TimeoutMillis > suite.Budget.TimeoutMillis {
+				return fmt.Errorf("evaluation case %q web poll is invalid", item.ID)
+			}
+		}
+		steps[step.ID] = true
+	}
+	observation := item.WebObservation
+	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
+		return fmt.Errorf("evaluation case %q web observation is invalid", item.ID)
+	}
+	paths := []string{observation.ModelCallsPath, observation.ToolCallsPath, observation.InputTokensPath, observation.OutputTokensPath}
+	paths = append(paths, observation.ErrorPath, observation.CacheReadTokensPath, observation.CacheWriteTokensPath, observation.HumanInterventionsPath)
+	for index, path := range paths {
+		if path == "" && index >= 4 {
+			continue
+		}
+		if !webJSONPath.MatchString(path) {
+			return fmt.Errorf("evaluation case %q web observation path is invalid", item.ID)
+		}
+	}
+	return nil
+}
+
+func webCasePlaceholders(captures map[string]bool) map[string]bool {
+	values := map[string]bool{"prompt": true, "case_id": true, "agent_id": true, "repetition": true, "session_id": true}
+	for name := range captures {
+		values["var."+name] = true
+	}
+	return values
+}
+
+func validWebTemplateValue(value any, allowed map[string]bool) bool {
+	switch typed := value.(type) {
+	case string:
+		return validWebTemplate(typed, allowed)
+	case []any:
+		for _, item := range typed {
+			if !validWebTemplateValue(item, allowed) {
+				return false
+			}
+		}
+	case []string:
+		for _, item := range typed {
+			if !validWebTemplate(item, allowed) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if !validWebTemplateValue(item, allowed) {
+				return false
+			}
+		}
+	case map[string]string:
+		for _, item := range typed {
+			if !validWebTemplate(item, allowed) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validWebTemplate(value string, allowed map[string]bool) bool {
+	if len(value) > 4096 || strings.ContainsAny(value, "\x00\r\n") {
+		return false
+	}
+	for _, match := range webPlaceholder.FindAllStringSubmatch(value, -1) {
+		name := match[1]
+		if !allowed[name] {
+			return false
+		}
+	}
+	return !strings.Contains(webPlaceholder.ReplaceAllString(value, ""), "${")
+}
+
+func validWebScalarSet(values []string, forbidden []string) bool {
+	seen := map[string]bool{}
+	for _, value := range forbidden {
+		seen[value] = true
+	}
+	for _, value := range values {
+		if value == "" || len(value) > 256 || strings.ContainsAny(value, "\x00\r\n") || seen[value] {
+			return false
+		}
+		seen[value] = true
+	}
+	return len(values) > 0
+}
+
+func validWebProjectionHeader(value string, allowAuthorization bool) bool {
+	if !webHeaderName.MatchString(value) {
+		return false
+	}
+	switch strings.ToLower(value) {
+	case "authorization":
+		return allowAuthorization
+	case "proxy-authorization", "cookie", "set-cookie", "host", "content-length", "connection", "transfer-encoding":
+		return false
+	default:
+		return true
+	}
+}
+
+func safeEvaluationEnvironmentName(value string) bool {
+	if !environmentName.MatchString(value) {
+		return false
+	}
+	switch value {
+	case "HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "PATH",
+		"DOMAINRY_EVALUATION_AGENT_ID", "DOMAINRY_EVALUATION_CASE_ID", "DOMAINRY_EVALUATION_REPETITION", "DOMAINRY_EVALUATION_SESSION_ID", "DOMAINRY_EVALUATION_WEB_BASE_URL":
+		return false
+	default:
+		return true
+	}
+}
+
+func validWebRoute(value string) bool {
+	if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\x00\r\n") {
+		return false
+	}
+	parsed, err := url.ParseRequestURI(value)
+	return err == nil && parsed.IsAbs() == false && parsed.Host == "" && parsed.User == nil && parsed.Fragment == ""
+}
+
+func validWebMethod(value string) bool {
+	switch value {
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+		return true
+	default:
+		return false
+	}
+}
+
 func validateModelAndBudget(suite Suite) error {
 	model := suite.Model
 	endpoint, endpointErr := url.Parse(model.BaseURL)
 	invalidEndpoint := endpointErr != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Scheme != "http" && endpoint.Scheme != "https"
-	if strings.TrimSpace(model.Provider) == "" || strings.TrimSpace(model.Model) == "" || strings.TrimSpace(model.Fingerprint) == "" || invalidEndpoint || !environmentName.MatchString(model.CredentialEnv) || model.ContextTokens < 1 || model.OutputTokens < 1 {
+	if strings.TrimSpace(model.Provider) == "" || strings.TrimSpace(model.Model) == "" || strings.TrimSpace(model.Fingerprint) == "" || invalidEndpoint || !safeEvaluationEnvironmentName(model.CredentialEnv) || model.ContextTokens < 1 || model.OutputTokens < 1 {
 		return fmt.Errorf("evaluation model is invalid")
 	}
 	if model.Protocol != "responses" && model.Protocol != "messages" && model.Protocol != "chat_completions" {

@@ -274,6 +274,89 @@ func (controller *modelTapeController) FailureResults(specs []FailureInjectionSp
 	return failureResultsFromExchanges(exchanges, specs)
 }
 
+// ObservedUsage derives billable model usage from evaluator-owned response
+// traffic. Agent-reported counters are not release evidence: every outbound
+// attempt is counted, while tokens come only from successful provider usage
+// envelopes recorded in the sealed tape.
+func (controller *modelTapeController) ObservedUsage() (Usage, error) {
+	controller.mu.Lock()
+	exchanges := append([]modelTapeExchange(nil), controller.tape.Exchanges...)
+	protocol := controller.tape.Protocol
+	controller.mu.Unlock()
+	usage := Usage{ModelCalls: len(exchanges)}
+	for _, exchange := range exchanges {
+		if exchange.ResponseStatus < 200 || exchange.ResponseStatus >= 300 {
+			continue
+		}
+		observed, err := modelResponseUsage(exchange.ResponseBody, protocol)
+		if err != nil {
+			return Usage{}, fmt.Errorf("evaluation model response %d usage is invalid: %w", exchange.Sequence, err)
+		}
+		usage.InputTokens += observed.InputTokens
+		usage.OutputTokens += observed.OutputTokens
+		usage.CacheReadTokens += observed.CacheReadTokens
+		usage.CacheWriteTokens += observed.CacheWriteTokens
+	}
+	return usage, nil
+}
+
+func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var envelope map[string]any
+	if err := decoder.Decode(&envelope); err != nil {
+		return Usage{}, err
+	}
+	usage, ok := envelope["usage"].(map[string]any)
+	if !ok {
+		return Usage{}, errors.New("provider usage is missing")
+	}
+	inputKeys, outputKeys := []string{"input_tokens", "prompt_tokens"}, []string{"output_tokens", "completion_tokens"}
+	input, inputOK := nonnegativeJSONInteger(usage, inputKeys...)
+	output, outputOK := nonnegativeJSONInteger(usage, outputKeys...)
+	if !inputOK || !outputOK {
+		return Usage{}, errors.New("provider token usage is missing")
+	}
+	cacheRead, _ := nonnegativeJSONInteger(usage, "cache_read_input_tokens", "cache_read_tokens")
+	cacheWrite, _ := nonnegativeJSONInteger(usage, "cache_creation_input_tokens", "cache_write_tokens")
+	if cacheRead == 0 {
+		if details, ok := usage["input_tokens_details"].(map[string]any); ok {
+			cacheRead, _ = nonnegativeJSONInteger(details, "cached_tokens")
+		} else if details, ok := usage["prompt_tokens_details"].(map[string]any); ok {
+			cacheRead, _ = nonnegativeJSONInteger(details, "cached_tokens")
+		}
+	}
+	// Native Messages usage reports fresh input separately from cache reads and
+	// writes. Normalize InputTokens to the same total-input basis used by the
+	// headless adapter and release cost gate. Gateway/OpenAI prompt_tokens is
+	// already the total and must not be expanded again.
+	if protocol == "messages" {
+		if _, promptTotal := usage["prompt_tokens"]; !promptTotal {
+			input += cacheRead + cacheWrite
+		}
+	}
+	return Usage{InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}, nil
+}
+
+func nonnegativeJSONInteger(values map[string]any, keys ...string) (int64, bool) {
+	for _, key := range keys {
+		value, exists := values[key]
+		if !exists {
+			continue
+		}
+		switch typed := value.(type) {
+		case json.Number:
+			parsed, err := typed.Int64()
+			return parsed, err == nil && parsed >= 0
+		case float64:
+			parsed := int64(typed)
+			return parsed, typed >= 0 && typed == float64(parsed)
+		}
+		return 0, false
+	}
+	return 0, false
+}
+
 func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureInjectionSpec) []FailureInjectionResult {
 	results := make([]FailureInjectionResult, 0, len(specs))
 	for _, spec := range specs {

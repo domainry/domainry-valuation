@@ -66,10 +66,13 @@ type headlessRun struct {
 }
 
 type verifierResult struct {
-	Schema       string              `json:"schema"`
-	Version      int                 `json:"version"`
-	Passed       bool                `json:"passed"`
-	Requirements []RequirementResult `json:"requirements"`
+	Schema             string              `json:"schema"`
+	Version            int                 `json:"version"`
+	Passed             bool                `json:"passed"`
+	Requirements       []RequirementResult `json:"requirements"`
+	ForbiddenEffects   []string            `json:"forbidden_effects,omitempty"`
+	RepeatedEffects    []string            `json:"repeated_effects,omitempty"`
+	HumanInterventions int                 `json:"human_interventions,omitempty"`
 }
 
 type processResult struct {
@@ -162,6 +165,9 @@ func verifyAssets(suite Suite, base string) error {
 }
 
 func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, repetition int, base, output string, options RunOptions) (CaseObservation, error) {
+	if suite.Surface == SurfaceWeb {
+		return runWebCase(ctx, suite, item, agent, repetition, base, output, options)
+	}
 	runRoot := filepath.Join(output, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition))
 	if err := os.MkdirAll(runRoot, 0o700); err != nil {
 		return CaseObservation{}, err
@@ -235,6 +241,15 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, r
 		if err != nil {
 			return CaseObservation{}, err
 		}
+		observedUsage, usageErr := tape.ObservedUsage()
+		if usageErr != nil {
+			return CaseObservation{}, usageErr
+		}
+		parsed.Usage.ModelCalls = observedUsage.ModelCalls
+		parsed.Usage.InputTokens = observedUsage.InputTokens
+		parsed.Usage.OutputTokens = observedUsage.OutputTokens
+		parsed.Usage.CacheReadTokens = observedUsage.CacheReadTokens
+		parsed.Usage.CacheWriteTokens = observedUsage.CacheWriteTokens
 	}
 	after, treeErr := treeEntries(workspace)
 	if treeErr != nil {
@@ -378,14 +393,14 @@ func usageFromHeadless(run *headlessRun, protocol string) Usage {
 	return Usage{ModelCalls: run.Metrics.ModelCalls, ToolCalls: run.Metrics.ToolCalls, InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite}
 }
 
-func executeVerifier(ctx context.Context, item CaseSpec, workspace, runRoot string, options RunOptions, credentialEnv string) (verifierResult, error) {
+func executeVerifier(ctx context.Context, item CaseSpec, workspace, runRoot string, options RunOptions, credentialEnv string, extraEnvironment ...string) (verifierResult, error) {
 	resultPath := filepath.Join(runRoot, "verifier.result.json")
 	environment, err := isolatedEnvironment(runRoot, "verifier", options.AdditionalSafeEnvNames, credentialEnv)
 	if err != nil {
 		return verifierResult{}, fmt.Errorf("create isolated verifier environment: %w", err)
 	}
 	result := runProcess(ctx, resolvePath(options.BaseDirectory, item.Verifier.Argv[0]), item.Verifier.Argv[1:], workspace,
-		append(environment, "DOMAINRY_EVALUATION_VERIFIER_RESULT="+resultPath, "DOMAINRY_EVALUATION_WORKDIR="+workspace),
+		append(environment, append([]string{"DOMAINRY_EVALUATION_VERIFIER_RESULT=" + resultPath, "DOMAINRY_EVALUATION_WORKDIR=" + workspace}, extraEnvironment...)...),
 		time.Duration(item.Verifier.TimeoutMillis)*time.Millisecond, filepath.Join(runRoot, "verifier.stdout.log"), filepath.Join(runRoot, "verifier.stderr.log"))
 	raw, err := os.ReadFile(resultPath)
 	if err != nil {

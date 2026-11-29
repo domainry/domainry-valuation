@@ -53,6 +53,11 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		if err = decodeStrictJSONFile(path, &tape); err != nil || validateModelTape(tape, suite, item, agent, result.Repetition) != nil || len(tape.Exchanges) != result.ModelExchanges {
 			return Report{}, fmt.Errorf("release model tape %s/%s evidence is invalid", item.ID, agent.ID)
 		}
+		controller := modelTapeController{tape: tape}
+		observedUsage, usageErr := controller.ObservedUsage()
+		if usageErr != nil || observedUsage.ModelCalls != result.Usage.ModelCalls || observedUsage.InputTokens != result.Usage.InputTokens || observedUsage.OutputTokens != result.Usage.OutputTokens || observedUsage.CacheReadTokens != result.Usage.CacheReadTokens || observedUsage.CacheWriteTokens != result.Usage.CacheWriteTokens {
+			return Report{}, fmt.Errorf("release model tape %s/%s usage is invalid", item.ID, agent.ID)
+		}
 		expectedFailures := failureResultsFromExchanges(tape.Exchanges, item.FailureInjections)
 		if !equalFailureResults(expectedFailures, result.FailureInjections) {
 			return Report{}, fmt.Errorf("release model tape %s/%s failure evidence drifted", item.ID, agent.ID)

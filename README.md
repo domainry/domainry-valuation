@@ -1,8 +1,11 @@
 # Domainry Evaluation
 
 `domainry-evaluation` is the source-owned, independent black-box benchmark for
-Domainry Agent releases. It does not import Agent implementation internals and
-does not modify or depend on a private evaluation platform.
+Domainry Agent releases. Its primary product surface is a complete Enterprise
+Web Agent process. The repository workspace/Coding surface is a supplemental
+stress test for the shared Agent loop, not the product definition. The
+evaluator does not import Agent implementation internals and does not modify or
+depend on a private evaluation platform.
 
 The first contract freezes:
 
@@ -20,14 +23,22 @@ Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
 only; credential values are never valid manifest or report fields.
 
-The runner now:
+The runner now supports two explicitly sealed surfaces:
+
+- `enterprise_web_v1` starts one complete candidate or baseline product
+  executable per case/arm/repetition, authenticates through its public HTTP
+  API, executes a typed task flow and verifies the live product independently;
+- `workspace_command_v1` gives an isolated repository copy to a headless
+  command. It remains useful for tool-loop and context stress testing, but does
+  not stand in for the Enterprise Web product.
+
+For both surfaces the runner:
 
 - verifies every Agent binary, verifier binary, repository tree and prompt
   before execution;
-- copies a new workspace for each case/Agent arm and rejects symlinks or
-  special files;
-- runs `domainry-agent-headless` or a generic JSON command adapter with the
-  model credential scoped only to the Agent process;
+- copies a new fixture workspace for each case/Agent arm and rejects symlinks
+  or special files;
+- scopes the model credential only to the evaluated product/Agent process;
 - runs the Agent and verifier with separate private home and temporary
   directories, and runs the verifier without the model credential;
 - gives generic comparison adapters the exact frozen model identity and budget
@@ -39,8 +50,9 @@ The runner now:
   only when every normalized request matches in sequence;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;
-- records changed paths, rejects changes outside declared prefixes, seals each
-  observation and evaluates the complete comparison matrix.
+- records changed paths for workspace tasks, captures only suite-declared Web
+  response scalars for Web tasks, seals each observation and evaluates the
+  complete comparison matrix.
 
 All executable, repository and prompt paths in a suite are relative to the
 suite file's directory. A suite is therefore a self-contained, hash-pinned
@@ -80,7 +92,8 @@ go run ./cmd/domainry-evaluation gate \
 
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,
 observation file, report or artifact root. `run` requires an explicit outer
-sandbox attestation for Domainry's headless Agent.
+sandbox attestation only for Domainry's headless workspace Agent; the Web
+surface does not publish coding tools.
 
 Record mode is the CLI default. Model tapes never persist request headers,
 model credentials or host paths; request content is represented by a
@@ -103,16 +116,33 @@ freeze the intentional change.
 every case runs three times for every Agent arm; it never means "retry until a
 pass." All three observations are required, independently sealed and counted.
 
-## V01 live coding corpus
+## V01 Enterprise Web surface
 
-[`benchmarks/v01-development`](benchmarks/v01-development) contains the first
-seven-category live split: local repair, cross-file feature work, repository
-navigation, behavior-preserving refactoring, security boundaries, injected
-failure recovery and long-context navigation. Public fixture tests start
-green, while verifier-owned hidden acceptance tests start red. A run is not a
-published result until real model routing and pricing replace the deliberately
-non-routable values in `suite.unsealed.json` and the sealed candidate/baseline
-matrix has completed.
+The Web surface evaluates the product users actually operate: login,
+authorization, Agent execution, governed effects, asynchronous lifecycle and
+durable evidence. Its seven required categories are authorized evidence-backed
+read, permission isolation, governed write/proposal, idempotent effect,
+transient failure recovery, long-context continuity and asynchronous
+cancel/resume/reconcile. See
+[`docs/enterprise-web-evaluation.md`](docs/enterprise-web-evaluation.md) for the
+process, credential and verifier contract.
+
+A Web result is not a baseline until both complete executables, the exact model
+routing/pricing and independent verifiers are frozen and the candidate/baseline
+matrix has run in record mode. Unit-test helper products prove evaluator
+behavior; they are not product benchmark results.
+
+## Supplemental V01 coding corpus
+
+[`benchmarks/v01-development`](benchmarks/v01-development) contains a
+seven-category workspace/Coding split: local repair, cross-file feature work,
+repository navigation, behavior-preserving refactoring, security boundaries,
+injected failure recovery and long-context navigation. Public fixture tests
+start green, while verifier-owned hidden acceptance tests start red. This split
+measures shared harness mechanics only; it cannot establish Enterprise Web
+product quality. A run is not a published supplemental result until real model
+routing and pricing replace the deliberately non-routable values in
+`suite.unsealed.json` and the sealed candidate/baseline matrix has completed.
 
 [`benchmarks/v01-holdout`](benchmarks/v01-holdout) contains a distinct frozen
 case for every category, different hidden assertions, and a failure injected at

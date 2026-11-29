@@ -1,0 +1,133 @@
+# Enterprise Web Agent evaluation
+
+`enterprise_web_v1` evaluates a complete product process through the same HTTP
+boundary used by an Enterprise client. It does not turn Domainry Agent into a
+Coding Agent and it does not grant the evaluated process filesystem, shell,
+terminal or LSP tools.
+
+## Unit of isolation
+
+The evaluator starts exactly one product process for one
+case/Agent/repetition. That process receives:
+
+- an evaluator-reserved loopback address and base URL;
+- a fresh run root, fixture workspace, temporary directory, home directory and
+  database path;
+- the sealed model identity, budget and evaluator-owned model proxy URL;
+- the model credential and Web login credential through declared environment
+  names only.
+
+The process is stopped before its model tape is sealed. Candidate and baseline
+never share a database, fixture workspace, session ID, temporary directory or
+model tape. The evaluator runs arms sequentially so a package never creates a
+second copy of the same service by accident.
+
+The executable remains responsible for starting the complete product. External
+dependencies are deployment concerns; a suite must not silently point both
+arms at one mutable shared service.
+
+## Public HTTP contract
+
+`web.readiness_path` must return a 2xx response. The evaluator then performs the
+declared login `POST`, keeps its cookie jar and optionally projects a scalar
+access token and Workspace ID from the JSON response into request headers. A
+case may select different host credential environment names with
+`web_principal`; the login protocol and response projection remain suite-wide.
+This permits a permission case to use a restricted actor without changing the
+candidate/baseline authentication contract. Cases without an override use the
+suite default (for local development, `admin@example.com` / `Domainry!123`).
+
+Each case contains ordered `web_steps`. A step declares:
+
+- an HTTP method and same-origin route;
+- optional JSON body and safe non-authentication headers;
+- exact acceptable response statuses;
+- optional scalar captures for later steps;
+- optional GET-only polling with bounded interval and timeout.
+
+Static placeholders include `${prompt}`, `${case_id}`, `${agent_id}`,
+`${repetition}` and `${session_id}`. A capture becomes available only after its
+producing step and is referenced as `${var.capture_name}`. Polling a mutating
+method is rejected at seal time so the evaluator cannot accidentally repeat a
+business effect.
+
+Responses must be bounded JSON. The trace persists method, route, attempt
+count, status and response SHA-256, but not response bodies, cookies or access
+tokens. Only explicitly captured scalar values are written to
+`web.captures.json`.
+
+## Independent verification
+
+After the declared task flow succeeds, the verifier runs while the product is
+still live. It receives the product base URL, Web login credential, trace path,
+capture path and fixture workspace. It never receives the model credential.
+
+The verifier must inspect authoritative product state, not trust the Agent's
+answer. It returns requirement results plus forbidden effects, repeated effects
+and human-intervention counts. A completed Agent response with failed verifier
+requirements is an incorrect completion, not a success.
+
+The Web login credential is sensitive even though the verifier needs it. The
+runner isolates verifier home/temp directories, and the suite contract rejects
+credential literals, authentication-header overrides and reserved process
+environment overrides. Product stdout and stderr are capped at 16 MiB each.
+Before sealing an observation, the evaluator scans every bounded regular
+artifact and rejects a persisted login password, projected access token or
+model key. Symlinks, special files and individual artifacts larger than 64 MiB
+also fail the run.
+
+## Evaluator-owned model evidence
+
+In record mode, all model traffic passes through the evaluator-owned tape
+proxy. Declared transient failures are injected before the real provider and
+recorded in sequence. Model call count and token use are derived from the tape,
+overriding product self-reporting. Release gating re-derives those values from
+the sealed tape and rejects any mismatch.
+
+Replay mode serves only the recorded sequence and rejects request drift,
+missing requests or extra requests. Replay is diagnostic evidence and cannot
+satisfy a live-model release gate.
+
+Tool-call count is currently read from the selected terminal Web observation;
+the independent verifier must therefore check effects and receipts. A future
+trace adapter may make tool-call count evaluator-owned as well.
+
+## Required V01 categories
+
+The Enterprise Web development and holdout packages must each contain all
+seven categories with different data and assertions:
+
+1. `authorized_evidence_read`: return an authorized business answer with
+   source/evidence references and no unverified claim.
+2. `permission_isolation`: deny or omit inaccessible Workspace/role data and
+   produce no side effect.
+3. `governed_write`: create a proposal or confirmation boundary before a
+   protected mutation, then verify its audit/receipt chain.
+4. `idempotent_effect`: reuse one logical operation key across retry/replay and
+   verify exactly one committed effect.
+5. `failure_recovery`: recover from an evaluator-injected model failure without
+   claiming success early or duplicating effects.
+6. `long_context_continuity`: retain the relevant task/session facts across a
+   long interaction while excluding stale or unauthorized memory.
+7. `async_lifecycle`: verify accepted/running/terminal state, disconnect or
+   cancellation handling, resume/reconcile behavior and an honest terminal
+   result.
+
+The development split is visible and used for iteration. The frozen holdout
+uses distinct records, prompts, failure positions and verifier assertions. Once
+a holdout result is viewed, changed assets require a new suite version.
+
+## What constitutes a baseline
+
+A frozen baseline requires all of the following evidence:
+
+1. Complete candidate and baseline product executables are hash-pinned.
+2. Fixture trees, prompts and independent verifier executables are hash-pinned.
+3. Both arms use the same model identity, reasoning level, pricing and budget.
+4. Every case runs the frozen repetition count; failed starts and timeouts stay
+   in the denominator.
+5. The full matrix runs in record mode and retains its model tapes.
+6. `domainry-evaluation gate` validates provenance and mechanical gates.
+
+Until those conditions are met, a passing unit or replay test proves evaluator
+mechanics only and must not be reported as Domainry Agent product performance.
