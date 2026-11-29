@@ -61,7 +61,7 @@ func ValidateSuite(suite Suite) error {
 	cases := map[string]bool{}
 	categories := map[string]bool{}
 	for _, item := range suite.Cases {
-		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && item.WebExpectation == nil && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && item.WebExpectation != nil && validEvidence(*item.WebExpectation) && len(item.WebSteps) > 0 && item.WebObservation != nil
+		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && item.WebExpectation == nil && len(item.WebCapabilityChecks) == 0 && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && item.WebExpectation != nil && validEvidence(*item.WebExpectation) && len(item.WebSteps) > 0 && item.WebObservation != nil
 		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 || !validCaseShape {
 			return fmt.Errorf("evaluation case %q is invalid", item.ID)
 		}
@@ -133,23 +133,8 @@ func validateSurface(suite Suite) error {
 		return fmt.Errorf("web evaluation startup contract is invalid")
 	}
 	capabilityIDs := map[string]bool{}
-	for _, check := range web.CapabilityChecks {
-		if !identifier.MatchString(check.ID) || capabilityIDs[check.ID] || !validWebRoute(check.Path) || len(check.ExpectedStatus) == 0 || len(check.Assertions) == 0 || len(check.Assertions) > 32 {
-			return fmt.Errorf("web evaluation capability check %q is invalid", check.ID)
-		}
-		capabilityIDs[check.ID] = true
-		statuses := map[int]bool{}
-		for _, status := range check.ExpectedStatus {
-			if status < 100 || status > 599 || statuses[status] {
-				return fmt.Errorf("web evaluation capability check %q status is invalid", check.ID)
-			}
-			statuses[status] = true
-		}
-		for _, assertion := range check.Assertions {
-			if !validWebCapabilityAssertion(assertion) {
-				return fmt.Errorf("web evaluation capability check %q assertion is invalid", check.ID)
-			}
-		}
+	if err := validateWebCapabilityChecks(web.CapabilityChecks, capabilityIDs); err != nil {
+		return err
 	}
 	login := web.Login
 	if login.Method != "POST" || !validWebRoute(login.Path) || !safeEvaluationEnvironmentName(login.LoginIDEnv) || !safeEvaluationEnvironmentName(login.PasswordEnv) || login.LoginIDEnv == login.PasswordEnv || login.LoginIDEnv == suite.Model.CredentialEnv || login.PasswordEnv == suite.Model.CredentialEnv || !webJSONPath.MatchString(login.LoginIDField) || !webJSONPath.MatchString(login.PasswordField) || login.LoginIDField == login.PasswordField {
@@ -196,6 +181,28 @@ func validateSurface(suite Suite) error {
 	return nil
 }
 
+func validateWebCapabilityChecks(checks []WebCapabilityCheck, capabilityIDs map[string]bool) error {
+	for _, check := range checks {
+		if !identifier.MatchString(check.ID) || capabilityIDs[check.ID] || !validWebRoute(check.Path) || len(check.ExpectedStatus) == 0 || len(check.Assertions) == 0 || len(check.Assertions) > 32 {
+			return fmt.Errorf("web evaluation capability check %q is invalid", check.ID)
+		}
+		capabilityIDs[check.ID] = true
+		statuses := map[int]bool{}
+		for _, status := range check.ExpectedStatus {
+			if status < 100 || status > 599 || statuses[status] {
+				return fmt.Errorf("web evaluation capability check %q status is invalid", check.ID)
+			}
+			statuses[status] = true
+		}
+		for _, assertion := range check.Assertions {
+			if !validWebCapabilityAssertion(assertion) {
+				return fmt.Errorf("web evaluation capability check %q assertion is invalid", check.ID)
+			}
+		}
+	}
+	return nil
+}
+
 func validWebCapabilityAssertion(assertion WebCapabilityAssertion) bool {
 	if !webJSONPath.MatchString(assertion.Path) {
 		return false
@@ -225,6 +232,16 @@ func validWebCapabilityValue(value string) bool {
 }
 
 func validateWebCase(item CaseSpec, suite Suite) error {
+	if len(suite.Web.CapabilityChecks)+len(item.WebCapabilityChecks) > 16 {
+		return fmt.Errorf("evaluation case %q capability checks exceed the limit", item.ID)
+	}
+	capabilityIDs := make(map[string]bool, len(suite.Web.CapabilityChecks)+len(item.WebCapabilityChecks))
+	for _, check := range suite.Web.CapabilityChecks {
+		capabilityIDs[check.ID] = true
+	}
+	if err := validateWebCapabilityChecks(item.WebCapabilityChecks, capabilityIDs); err != nil {
+		return fmt.Errorf("evaluation case %q: %w", item.ID, err)
+	}
 	if item.WebPrincipal != nil {
 		principal := item.WebPrincipal
 		if !safeEvaluationEnvironmentName(principal.LoginIDEnv) || !safeEvaluationEnvironmentName(principal.PasswordEnv) || principal.LoginIDEnv == principal.PasswordEnv || principal.LoginIDEnv == suite.Model.CredentialEnv || principal.PasswordEnv == suite.Model.CredentialEnv {

@@ -188,6 +188,7 @@ type CaseSpec struct {
 	AllowedChangePrefixes []string               `json:"allowed_change_prefixes,omitempty"`
 	WebPrincipal          *WebPrincipalSpec      `json:"web_principal,omitempty"`
 	WebExpectation        *FileEvidence          `json:"web_expectation,omitempty"`
+	WebCapabilityChecks   []WebCapabilityCheck   `json:"web_capability_checks,omitempty"`
 	WebSteps              []WebStep              `json:"web_steps,omitempty"`
 	WebObservation        *WebObservationSpec    `json:"web_observation,omitempty"`
 }

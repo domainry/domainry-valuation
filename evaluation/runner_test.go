@@ -440,6 +440,10 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			FailureInjections: []FailureInjectionSpec{{ID: "transient-429", Kind: FailureModelHTTP, RequestIndex: 1, StatusCode: 429}},
 			WebPrincipal:      &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_CASE_PASSWORD"},
 			WebExpectation:    &FileEvidence{Path: "expectations/web.json", SHA256: expectationHash},
+			WebCapabilityChecks: []WebCapabilityCheck{{
+				ID: "agent-tasks", Path: "/capabilities", ExpectedStatus: []int{200},
+				Assertions: []WebCapabilityAssertion{{Path: "agent_tasks", Operator: WebCapabilityNonempty}},
+			}},
 			WebSteps: []WebStep{
 				{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
 				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}},
@@ -452,7 +456,6 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			CapabilityChecks: []WebCapabilityCheck{{
 				ID: "interactive-agent", Path: "/capabilities", ExpectedStatus: []int{200}, Assertions: []WebCapabilityAssertion{
 					{Path: "agents", Operator: WebCapabilityNonempty},
-					{Path: "agent_tasks", Operator: WebCapabilityNonempty},
 					{Path: "agent_entrypoints", Operator: WebCapabilityContainsObject, Match: map[string]string{"key": "assistant.global", "enabled": "true"}},
 				},
 			}},

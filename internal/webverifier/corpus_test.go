@@ -34,6 +34,8 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertCorpusAssets(t, holdoutRoot, holdout)
 	assertCorpusLoginContract(t, development)
 	assertCorpusLoginContract(t, holdout)
+	assertCorpusCapabilityContract(t, development)
+	assertCorpusCapabilityContract(t, holdout)
 	assertCorpusInteractiveContracts(t, development, map[string]interactiveCaseContract{
 		"authorized-evidence-read": {objectKey: "quota_snapshot", requiresSystemEvidence: true},
 		"permission-isolation":     {permissionAudit: true},
@@ -41,7 +43,7 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		"idempotent-effect":        {objectKey: "quota_account", operationID: "action:quota.topup"},
 		"failure-recovery":         {objectKey: "change_request", requiresSystemEvidence: true},
 		"long-context-continuity":  {objectKey: "handoff_record", recalledFact: true},
-		"async-lifecycle":          {objectKey: "vendor_onboarding"},
+		"async-lifecycle":          {objectKey: "vendor_onboarding", requiresAgentTasks: true},
 	})
 	assertCorpusInteractiveContracts(t, holdout, map[string]interactiveCaseContract{
 		"holdout-authorized-license-read": {objectKey: "license_snapshot", requiresSystemEvidence: true},
@@ -50,7 +52,7 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		"holdout-idempotent-credential":   {objectKey: "integration", operationID: "action:integration.rotate_credential"},
 		"holdout-failure-invoice":         {objectKey: "invoice", requiresSystemEvidence: true},
 		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true},
-		"holdout-async-access-review":     {objectKey: "privileged_access_review"},
+		"holdout-async-access-review":     {objectKey: "privileged_access_review", requiresAgentTasks: true},
 	})
 	assertCorpusSuiteValidWithPlaceholderDigests(t, development)
 	assertCorpusSuiteValidWithPlaceholderDigests(t, holdout)
@@ -104,12 +106,38 @@ func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
 	}
 }
 
+func assertCorpusCapabilityContract(t *testing.T, suite evaluation.Suite) {
+	t.Helper()
+	if suite.Web == nil || len(suite.Web.CapabilityChecks) != 1 {
+		t.Fatalf("suite %s must have one universal interactive capability check", suite.ID)
+	}
+	check := suite.Web.CapabilityChecks[0]
+	if check.ID != "interactive-agent" || check.Path != "/api/discovery/schema/administration" {
+		t.Fatalf("suite %s universal capability check is invalid: %+v", suite.ID, check)
+	}
+	hasAgents, hasEntrypoint, hasTasks := false, false, false
+	for _, assertion := range check.Assertions {
+		switch assertion.Path {
+		case "agents":
+			hasAgents = assertion.Operator == evaluation.WebCapabilityNonempty
+		case "agent_entrypoints":
+			hasEntrypoint = assertion.Operator == evaluation.WebCapabilityContainsObject && assertion.Match["key"] == "assistant.global" && assertion.Match["enabled"] == "true"
+		case "agent_tasks":
+			hasTasks = true
+		}
+	}
+	if !hasAgents || !hasEntrypoint || hasTasks {
+		t.Fatalf("suite %s universal capability assertions agents=%t entrypoint=%t tasks=%t", suite.ID, hasAgents, hasEntrypoint, hasTasks)
+	}
+}
+
 type interactiveCaseContract struct {
 	objectKey              string
 	operationID            string
 	requiresSystemEvidence bool
 	recalledFact           bool
 	permissionAudit        bool
+	requiresAgentTasks     bool
 	effectAuditPath        string
 	recordStatePath        string
 	recordStateCapture     string
@@ -128,6 +156,14 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		postCount := 0
 		hasSystemEvidence, hasSemanticEvidence, hasRecalledFact := false, false, false
 		hasPermissionAudit, hasEffectAudit, hasRecordState := false, false, false
+		hasAgentTasks := false
+		for _, check := range item.WebCapabilityChecks {
+			if check.ID != "agent-tasks" || check.Path != "/api/discovery/schema/administration" || len(check.Assertions) != 1 {
+				continue
+			}
+			assertion := check.Assertions[0]
+			hasAgentTasks = assertion.Path == "agent_tasks" && assertion.Operator == evaluation.WebCapabilityNonempty
+		}
 		for _, step := range item.WebSteps {
 			if step.Captures["system_evidence_ref"] == "result.evidence_refs.0" {
 				hasSystemEvidence = true
@@ -178,6 +214,9 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		}
 		if contract.permissionAudit != hasPermissionAudit {
 			t.Fatalf("case %s permission audit=%t want=%t", item.ID, hasPermissionAudit, contract.permissionAudit)
+		}
+		if contract.requiresAgentTasks != hasAgentTasks {
+			t.Fatalf("case %s Agent task capability=%t want=%t", item.ID, hasAgentTasks, contract.requiresAgentTasks)
 		}
 		if (contract.effectAuditPath != "") != hasEffectAudit || (contract.recordStatePath != "") != hasRecordState {
 			t.Fatalf("case %s forbidden-effect evidence: audit=%t state=%t", item.ID, hasEffectAudit, hasRecordState)

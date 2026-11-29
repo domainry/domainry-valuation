@@ -209,7 +209,10 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 					fail("web_login_failed")
 				} else {
 					artifactSecrets = append(artifactSecrets, session.token)
-					capabilities, capabilityFailure := executeWebCapabilityChecks(ctx, session, suite.Web.CapabilityChecks)
+					checks := make([]WebCapabilityCheck, 0, len(suite.Web.CapabilityChecks)+len(item.WebCapabilityChecks))
+					checks = append(checks, suite.Web.CapabilityChecks...)
+					checks = append(checks, item.WebCapabilityChecks...)
+					capabilities, capabilityFailure := executeWebCapabilityChecks(ctx, session, checks)
 					if capabilityErr := writeWebCapabilities(filepath.Join(runRoot, "web.capabilities.json"), capabilities); capabilityErr != nil {
 						return CaseObservation{}, capabilityErr
 					}

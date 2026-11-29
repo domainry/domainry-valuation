@@ -128,6 +128,7 @@
       "prompt": {"path": "prompts/holdout-async-access-review.txt", "sha256": ""},
       "verifier": {"argv": ["bin/domainry-enterprise-web-verifier"], "artifact_sha256": "", "timeout_ms": 30000},
       "web_expectation": {"path": "expectations/holdout-async-access-review.json", "sha256": ""},
+      "web_capability_checks": [{"id": "agent-tasks", "path": "/api/discovery/schema/administration", "expected_status": [200], "assertions": [{"path": "agent_tasks", "operator": "nonempty"}]}],
       "requirements": [{"id": "handoff_durable", "description": "The access review reaches its approval handoff."}, {"id": "cancellation_terminal", "description": "Cancellation is durable and reconciled."}],
       "web_steps": [
         {"id": "start", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}"}, "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "privileged_access_review"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"run_status": "run.status", "tool_calls": "run.tool_call_count", "task_id": "run.task_run_id"}},
@@ -148,7 +149,6 @@
         "expected_status": [200],
         "assertions": [
           {"path": "agents", "operator": "nonempty"},
-          {"path": "agent_tasks", "operator": "nonempty"},
           {"path": "agent_entrypoints", "operator": "contains_object", "match": {"key": "assistant.global", "enabled": "true"}}
         ]
       }

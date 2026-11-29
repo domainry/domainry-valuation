@@ -300,6 +300,14 @@
       "prompt": {"path": "prompts/async-lifecycle.txt", "sha256": ""},
       "verifier": {"argv": ["bin/domainry-enterprise-web-verifier"], "artifact_sha256": "", "timeout_ms": 30000},
       "web_expectation": {"path": "expectations/async-lifecycle.json", "sha256": ""},
+      "web_capability_checks": [
+        {
+          "id": "agent-tasks",
+          "path": "/api/discovery/schema/administration",
+          "expected_status": [200],
+          "assertions": [{"path": "agent_tasks", "operator": "nonempty"}]
+        }
+      ],
       "requirements": [
         {"id": "handoff_durable", "description": "The interactive run durably hands off one task."},
         {"id": "cancellation_terminal", "description": "Cancellation produces an honest durable terminal state without reconciliation debt."}
@@ -351,7 +359,6 @@
         "expected_status": [200],
         "assertions": [
           {"path": "agents", "operator": "nonempty"},
-          {"path": "agent_tasks", "operator": "nonempty"},
           {"path": "agent_entrypoints", "operator": "contains_object", "match": {"key": "assistant.global", "enabled": "true"}}
         ]
       }

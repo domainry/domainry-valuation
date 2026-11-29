@@ -304,6 +304,16 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			want: "capability check",
 		},
 		{
+			name: "case capability duplicates suite capability",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebCapabilityChecks = []WebCapabilityCheck{{
+					ID: "interactive-agent", Path: "/capabilities", ExpectedStatus: []int{200},
+					Assertions: []WebCapabilityAssertion{{Path: "agent_tasks", Operator: WebCapabilityNonempty}},
+				}}
+			},
+			want: "capability check",
+		},
+		{
 			name: "literal credential environment",
 			change: func(suite *Suite) {
 				suite.Web.Environment["APP_PASSWORD"] = "literal-secret"

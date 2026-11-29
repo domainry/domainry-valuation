@@ -63,11 +63,15 @@ The local SQLite product adapter provisions the fixed bootstrap administrator
 case-specific actor is provisioned in addition to that account.
 
 Before sending a benchmark prompt, the evaluator runs every suite-wide
-`web.capability_checks` probe with the authenticated session. Probes are
-GET-only and must prove that the required Agent catalog, task contracts and
-enabled entrypoint are actually published. Assertions support a non-empty
-value, an exact scalar value, or an array containing an object with exact
-scalar fields. A missing route or failed assertion produces
+`web.capability_checks` probe followed by the case's optional
+`web_capability_checks`, using the authenticated case session. Suite-wide
+checks prove universal capabilities such as the Agent catalog and enabled
+interactive entrypoint. Case checks prove only capabilities required by that
+principal and flow, such as task contracts for an asynchronous lifecycle case.
+Restricted principals are not required to discover unrelated Agent tasks.
+Probes are GET-only. Assertions support a non-empty value, an exact scalar
+value, or an array containing an object with exact scalar fields. Check IDs
+must be unique across the suite and case. A missing route or failed assertion produces
 `web_capability_missing`; transport or malformed-JSON evidence produces
 `web_capability_probe_failed`. Both remain failed observations in the
 denominator, but are classified as product capability failures rather than
