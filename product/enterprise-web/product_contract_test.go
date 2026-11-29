@@ -8,8 +8,10 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	agentsdk "github.com/domainry/domainry-agent-sdk"
+	agentmodule "github.com/domainry/domainry-agent/module"
 	"github.com/domainry/domainry-runtime/pkg/runtimeext"
 )
 
@@ -98,7 +100,8 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 }
 
 func TestAgentDefinitionsPreserveGatewayBoundary(t *testing.T) {
-	definitions := projectDefinitions()
+	budget := evaluationExecutionBudget{MaxSteps: 32, MaxToolCalls: 32, TimeoutSeconds: 600}
+	definitions := projectDefinitions(budget)
 	if got, want := len(definitions.Agents), 1; got != want {
 		t.Fatalf("agent count = %d, want %d", got, want)
 	}
@@ -116,7 +119,10 @@ func TestAgentDefinitionsPreserveGatewayBoundary(t *testing.T) {
 	if got, want := gatewayAgent.Tools, []string{"query_records", "get_record", "invoke_action"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("gateway tools = %v, want %v", got, want)
 	}
-	conversationAgent := evaluationConversationAgent()
+	if gatewayAgent.ExecutionLimits.MaxSteps != budget.MaxSteps || gatewayAgent.ExecutionLimits.MaxToolCalls != budget.MaxToolCalls || gatewayAgent.ExecutionLimits.TimeoutSeconds != budget.TimeoutSeconds {
+		t.Fatalf("gateway execution limits are not evaluator-owned: %+v", gatewayAgent.ExecutionLimits)
+	}
+	conversationAgent := evaluationConversationAgent(budget)
 	if got, want := conversationAgent.Tools, []string{"business_catalog", "query_records", "get_record", "query_related_records"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation tools = %v, want %v", got, want)
 	}
@@ -153,6 +159,24 @@ func TestAgentDefinitionsPreserveGatewayBoundary(t *testing.T) {
 		if !reflect.DeepEqual(task.AllowedObjects, []string{expected.object}) || !reflect.DeepEqual(task.AllowedActions, []string{expected.action}) {
 			t.Fatalf("task %q authority = objects %v actions %v", task.Key, task.AllowedObjects, task.AllowedActions)
 		}
+		if task.ExecutionLimits.MaxSteps != budget.MaxSteps || task.ExecutionLimits.MaxToolCalls != budget.MaxToolCalls || task.ExecutionLimits.TimeoutSeconds != budget.TimeoutSeconds {
+			t.Fatalf("task %q execution limits are not evaluator-owned: %+v", task.Key, task.ExecutionLimits)
+		}
+	}
+}
+
+func TestEvaluationConversationBudgetMatchesPublishedAgentLimits(t *testing.T) {
+	budget := evaluationExecutionBudget{MaxSteps: 32, MaxToolCalls: 32, TimeoutSeconds: 600}
+	options := agentmodule.Options{}
+	bindEvaluationConversationBudget(&options, budget, 10*time.Minute)
+	if !options.ConversationEnabled || options.ConversationOptions.MaxSteps != budget.MaxSteps || options.ConversationOptions.MaxToolCalls != budget.MaxToolCalls || options.ConversationOptions.RunTimeout != 10*time.Minute {
+		t.Fatalf("conversation engine does not enforce the evaluator-owned budget: %+v", options.ConversationOptions)
+	}
+	if options.ConversationOptions.ExternalCallTimeout != 2*time.Minute {
+		t.Fatalf("external call timeout = %s, want independent 2m safety bound", options.ConversationOptions.ExternalCallTimeout)
+	}
+	if got := options.ConversationOptions.AgentDefinitions; len(got) != 1 || got[0].ExecutionLimits.MaxSteps != budget.MaxSteps || got[0].ExecutionLimits.MaxToolCalls != budget.MaxToolCalls || got[0].ExecutionLimits.TimeoutSeconds != budget.TimeoutSeconds {
+		t.Fatalf("published Agent limits do not match the conversation engine budget: %+v", got)
 	}
 }
 

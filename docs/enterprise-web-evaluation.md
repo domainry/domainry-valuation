@@ -32,6 +32,9 @@ case/Agent/repetition. That process receives:
 - a fresh ephemeral secret root, outside retained artifacts, for startup-only
   credential delivery files; it is removed after the process exits;
 - the sealed model identity, budget and evaluator-owned model proxy URL;
+- explicit environment bindings for the frozen step, tool-call and timeout
+  limits; capability probes must prove the product published those exact Agent
+  limits before the case starts;
 - the model credential and Web login credential through declared environment
   names only.
 

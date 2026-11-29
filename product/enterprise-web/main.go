@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	agentsdk "github.com/domainry/domainry-agent-sdk"
 	agentmodule "github.com/domainry/domainry-agent/module"
@@ -65,8 +66,8 @@ func evaluationRuntimeOptions() (runtimehost.Options, error) {
 	identityOptions.AuditFactory = auditFactory
 	identityOptions.MetadataFactory = metadataFactory
 	agentOptions := agentmodule.OptionsFromEnvironment()
-	agentOptions.ConversationEnabled = true
-	agentOptions.ConversationOptions.AgentDefinitions = []agentsdk.AgentSchema{evaluationConversationAgent()}
+	executionBudget := configuration.executionBudget()
+	bindEvaluationConversationBudget(&agentOptions, executionBudget, time.Duration(configuration.timeoutMillis)*time.Millisecond)
 
 	actorLogin := configuration.actorLogin
 	developmentIdentity := &runtimehost.DevelopmentIdentityOptions{}
@@ -98,7 +99,7 @@ func evaluationRuntimeOptions() (runtimehost.Options, error) {
 			return runtimeext.ProjectExtensions{
 				BusinessHandlers:              businessHandlers,
 				WorkspaceBootstrapParticipant: fixture,
-				Definitions:                   projectDefinitions(),
+				Definitions:                   projectDefinitions(executionBudget),
 			}, nil
 		},
 	}, nil
@@ -114,6 +115,8 @@ type productConfiguration struct {
 	modelName, modelBaseURL      string
 	modelAPIKey, reasoning       string
 	contextTokens, outputTokens  int
+	maxSteps, maxToolCalls       int
+	timeoutMillis                int
 }
 
 func loadProductConfiguration() (productConfiguration, error) {
@@ -136,13 +139,20 @@ func loadProductConfiguration() (productConfiguration, error) {
 	}
 	configuration.contextTokens, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS"))
 	configuration.outputTokens, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS"))
+	configuration.maxSteps, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS"))
+	configuration.maxToolCalls, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS"))
+	configuration.timeoutMillis, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS"))
 	if configuration.address == "" || configuration.port == "" || configuration.database == "" || configuration.fixtureDirectory == "" || configuration.secretRoot == "" ||
 		configuration.actorLogin == "" || configuration.actorPassword == "" || configuration.modelProvider == "" || configuration.modelProtocol == "" ||
-		configuration.modelName == "" || configuration.modelBaseURL == "" || configuration.modelAPIKey == "" || configuration.contextTokens <= 0 || configuration.outputTokens <= 0 {
+		configuration.modelName == "" || configuration.modelBaseURL == "" || configuration.modelAPIKey == "" || configuration.contextTokens <= 0 || configuration.outputTokens <= 0 ||
+		configuration.maxSteps <= 0 || configuration.maxToolCalls <= 0 || configuration.timeoutMillis <= 0 {
 		return productConfiguration{}, fmt.Errorf("enterprise evaluation product environment is incomplete")
 	}
 	if configuration.adminLogin != "admin@example.com" || configuration.adminPassword != "Domainry!123" {
 		return productConfiguration{}, fmt.Errorf("enterprise evaluation administrator must be admin@example.com with the fixed development credential")
+	}
+	if configuration.maxSteps > 32 || configuration.maxToolCalls > 32 || configuration.timeoutMillis > 30*60*1000 {
+		return productConfiguration{}, fmt.Errorf("enterprise evaluation execution budget exceeds the supported 32 steps, 32 tool calls, or 30 minute timeout")
 	}
 	if _, err := strconv.Atoi(configuration.port); err != nil {
 		return productConfiguration{}, fmt.Errorf("enterprise evaluation port is invalid")
@@ -154,6 +164,22 @@ func loadProductConfiguration() (productConfiguration, error) {
 }
 
 func environment(name string) string { return strings.TrimSpace(os.Getenv(name)) }
+
+func (configuration productConfiguration) executionBudget() evaluationExecutionBudget {
+	return evaluationExecutionBudget{
+		MaxSteps: configuration.maxSteps, MaxToolCalls: configuration.maxToolCalls,
+		TimeoutSeconds: (configuration.timeoutMillis-1)/1000 + 1,
+	}
+}
+
+func bindEvaluationConversationBudget(options *agentmodule.Options, budget evaluationExecutionBudget, runTimeout time.Duration) {
+	options.ConversationEnabled = true
+	options.ConversationOptions.MaxSteps = budget.MaxSteps
+	options.ConversationOptions.MaxToolCalls = budget.MaxToolCalls
+	options.ConversationOptions.RunTimeout = runTimeout
+	options.ConversationOptions.ExternalCallTimeout = min(2*time.Minute, runTimeout)
+	options.ConversationOptions.AgentDefinitions = []agentsdk.AgentSchema{evaluationConversationAgent(budget)}
+}
 
 func (configuration productConfiguration) modelEndpoint() string {
 	base := strings.TrimRight(configuration.modelBaseURL, "/")

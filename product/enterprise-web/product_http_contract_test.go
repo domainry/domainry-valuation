@@ -397,6 +397,9 @@ func startEnterpriseProduct(t *testing.T, fixtureName, actorLogin, actorPassword
 		"DOMAINRY_EVALUATION_PRODUCT_REASONING":      "high",
 		"DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS": "32768",
 		"DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS":  "4096",
+		"DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS":      "32",
+		"DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS": "32",
+		"DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS":     "600000",
 	})
 	product.command.Stdout, product.command.Stderr = &product.stdout, &product.stderr
 	if err = product.command.Start(); err != nil {
@@ -446,8 +449,21 @@ func (product *runningEnterpriseProduct) stop(t *testing.T) {
 func assertPublishedAgentCapabilities(t *testing.T, product *runningEnterpriseProduct) {
 	t.Helper()
 	capabilities := product.request(t, http.MethodGet, "/api/discovery/schema/administration", "", nil)
-	if len(arrayValue(t, capabilities, "agents")) == 0 {
+	agents := arrayValue(t, capabilities, "agents")
+	if len(agents) == 0 {
 		t.Fatal("product did not publish Agent capabilities")
+	}
+	publishedBudget := false
+	for _, raw := range agents {
+		agent, ok := raw.(map[string]any)
+		if !ok || agent["key"] != evaluationAgentKey {
+			continue
+		}
+		limits, ok := agent["execution_limits"].(map[string]any)
+		publishedBudget = ok && limits["max_steps"] == float64(32) && limits["max_tool_calls"] == float64(32) && limits["timeout_seconds"] == float64(600)
+	}
+	if !publishedBudget {
+		t.Fatalf("product did not publish evaluator-owned execution limits: %#v", agents)
 	}
 	for _, raw := range arrayValue(t, capabilities, "agent_entrypoints") {
 		entrypoint, ok := raw.(map[string]any)

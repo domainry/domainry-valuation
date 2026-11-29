@@ -23,7 +23,7 @@
     "output_tokens": 32000
   },
   "budget": {
-    "max_steps": 48,
+    "max_steps": 32,
     "max_tool_calls": 32,
     "max_input_tokens": 1000000,
     "max_output_tokens": 100000,
@@ -41,7 +41,7 @@
       "executable": "bin/domainry-enterprise-previous",
       "artifact_sha256": "",
       "profile_version": "enterprise-web-previous-v1",
-      "adapter_version": "enterprise-web-process-v1"
+      "adapter_version": "enterprise-web-process-v2"
     },
     {
       "id": "enterprise-current",
@@ -49,7 +49,7 @@
       "executable": "bin/domainry-enterprise-current",
       "artifact_sha256": "",
       "profile_version": "enterprise-web-current-v1",
-      "adapter_version": "enterprise-web-process-v1"
+      "adapter_version": "enterprise-web-process-v2"
     }
   ],
   "cases": [
@@ -400,6 +400,7 @@
         "expected_status": [200],
         "assertions": [
           {"path": "agents", "operator": "nonempty"},
+          {"path": "agents", "operator": "contains_object", "match": {"key": "enterprise_evaluation_assistant", "execution_limits.max_steps": "32", "execution_limits.max_tool_calls": "32", "execution_limits.timeout_seconds": "600"}},
           {"path": "agent_entrypoints", "operator": "contains_object", "match": {"key": "assistant.global", "enabled": "true"}}
         ]
       }
@@ -425,6 +426,11 @@
       "reasoning_effort": "DOMAINRY_EVALUATION_PRODUCT_REASONING",
       "context_tokens": "DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS",
       "output_tokens": "DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS"
+    },
+    "execution_environment": {
+      "max_steps": "DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS",
+      "max_tool_calls": "DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS",
+      "timeout_ms": "DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS"
     },
     "login": {
       "method": "POST",

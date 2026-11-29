@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,19 +123,28 @@ func assertCorpusCapabilityContract(t *testing.T, suite evaluation.Suite) {
 	if check.ID != "interactive-agent" || check.Path != "/api/discovery/schema/administration" {
 		t.Fatalf("suite %s universal capability check is invalid: %+v", suite.ID, check)
 	}
-	hasAgents, hasEntrypoint, hasTasks := false, false, false
+	hasAgents, hasBudget, hasEntrypoint, hasTasks := false, false, false, false
 	for _, assertion := range check.Assertions {
 		switch assertion.Path {
 		case "agents":
-			hasAgents = assertion.Operator == evaluation.WebCapabilityNonempty
+			if assertion.Operator == evaluation.WebCapabilityNonempty {
+				hasAgents = true
+			}
+			if assertion.Operator == evaluation.WebCapabilityContainsObject {
+				timeoutSeconds := (suite.Budget.TimeoutMillis-1)/1000 + 1
+				hasBudget = assertion.Match["key"] == "enterprise_evaluation_assistant" &&
+					assertion.Match["execution_limits.max_steps"] == strconv.Itoa(suite.Budget.MaxSteps) &&
+					assertion.Match["execution_limits.max_tool_calls"] == strconv.Itoa(suite.Budget.MaxToolCalls) &&
+					assertion.Match["execution_limits.timeout_seconds"] == strconv.FormatInt(timeoutSeconds, 10)
+			}
 		case "agent_entrypoints":
 			hasEntrypoint = assertion.Operator == evaluation.WebCapabilityContainsObject && assertion.Match["key"] == "assistant.global" && assertion.Match["enabled"] == "true"
 		case "agent_tasks":
 			hasTasks = true
 		}
 	}
-	if !hasAgents || !hasEntrypoint || hasTasks {
-		t.Fatalf("suite %s universal capability assertions agents=%t entrypoint=%t tasks=%t", suite.ID, hasAgents, hasEntrypoint, hasTasks)
+	if !hasAgents || !hasBudget || !hasEntrypoint || hasTasks {
+		t.Fatalf("suite %s universal capability assertions agents=%t budget=%t entrypoint=%t tasks=%t", suite.ID, hasAgents, hasBudget, hasEntrypoint, hasTasks)
 	}
 }
 

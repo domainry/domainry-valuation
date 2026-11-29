@@ -9,10 +9,13 @@ Before sealing it, provide two complete product adapter executables under
 `bin/`, build `domainry-enterprise-web-verifier` into the same directory, pin a
 real model fingerprint and pricing, then run `domainry-evaluation seal`.
 
-The evaluation-owned implementation lives in `product/enterprise-web`. Build
-the baseline and candidate from their respective source revisions, then freeze
-both executable hashes. Building the product or running its `check` command is
-configuration validation, not a benchmark run.
+The evaluation-owned implementation lives in `product/enterprise-web`. Run
+`product/enterprise-web/build-comparison.sh <bin-directory>` to build both arms
+from the same current adapter source. The script changes only the previous
+arm's pinned Agent, Agent SDK and Runtime package versions, then builds the
+independent verifier. This prevents an adapter-contract change from being
+misreported as a Harness regression or improvement. Freeze all three executable
+hashes. Building the products is configuration validation, not a benchmark run.
 
 The product adapter receives a public fixture directory through
 `DOMAINRY_EVALUATION_PRODUCT_FIXTURE`. The separately pinned files under

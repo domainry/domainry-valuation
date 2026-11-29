@@ -338,6 +338,12 @@ func webProcessEnvironment(suite Suite, item CaseSpec, agent AgentSpec, repetiti
 			environment = append(environment, name+"="+value)
 		}
 	}
+	execution := suite.Web.ExecutionEnvironment
+	environment = append(environment,
+		execution.MaxSteps+"="+strconv.Itoa(suite.Budget.MaxSteps),
+		execution.MaxToolCalls+"="+strconv.Itoa(suite.Budget.MaxToolCalls),
+		execution.TimeoutMillis+"="+strconv.FormatInt(suite.Budget.TimeoutMillis, 10),
+	)
 	sessionID := fmt.Sprintf("%s-%s-%s-repetition-%03d", suite.ID, item.ID, agent.ID, repetition)
 	environment = append(environment,
 		"DOMAINRY_EVALUATION_AGENT_ID="+agent.ID,

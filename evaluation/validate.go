@@ -145,6 +145,7 @@ func validateSurface(suite Suite) error {
 	}
 	modelNames := []string{web.ModelEnvironment.Provider, web.ModelEnvironment.Protocol, web.ModelEnvironment.Model, web.ModelEnvironment.BaseURL, web.ModelEnvironment.Credential}
 	optionalNames := []string{web.ModelEnvironment.Fingerprint, web.ModelEnvironment.Reasoning, web.ModelEnvironment.ContextTokens, web.ModelEnvironment.OutputTokens}
+	executionNames := []string{web.ExecutionEnvironment.MaxSteps, web.ExecutionEnvironment.MaxToolCalls, web.ExecutionEnvironment.TimeoutMillis}
 	seen := map[string]bool{}
 	seen[login.LoginIDEnv], seen[login.PasswordEnv] = true, true
 	for _, name := range modelNames {
@@ -159,6 +160,12 @@ func validateSurface(suite Suite) error {
 		}
 		if !safeEvaluationEnvironmentName(name) || seen[name] {
 			return fmt.Errorf("web evaluation model environment is invalid")
+		}
+		seen[name] = true
+	}
+	for _, name := range executionNames {
+		if !safeEvaluationEnvironmentName(name) || seen[name] {
+			return fmt.Errorf("web evaluation execution environment is invalid")
 		}
 		seen[name] = true
 	}

@@ -22,11 +22,11 @@
     "context_tokens": 200000,
     "output_tokens": 32000
   },
-  "budget": {"max_steps": 48, "max_tool_calls": 32, "max_input_tokens": 1000000, "max_output_tokens": 100000, "timeout_ms": 600000, "max_cost_micros": 0},
+  "budget": {"max_steps": 32, "max_tool_calls": 32, "max_input_tokens": 1000000, "max_output_tokens": 100000, "timeout_ms": 600000, "max_cost_micros": 0},
   "pricing": {"input_micros_per_million": 0, "output_micros_per_million": 0},
   "agents": [
-    {"id": "enterprise-previous", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-previous", "artifact_sha256": "", "profile_version": "enterprise-web-previous-v1", "adapter_version": "enterprise-web-process-v1"},
-    {"id": "enterprise-current", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-current", "artifact_sha256": "", "profile_version": "enterprise-web-current-v1", "adapter_version": "enterprise-web-process-v1"}
+    {"id": "enterprise-previous", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-previous", "artifact_sha256": "", "profile_version": "enterprise-web-previous-v1", "adapter_version": "enterprise-web-process-v2"},
+    {"id": "enterprise-current", "kind": "enterprise_web_process_v1", "executable": "bin/domainry-enterprise-current", "artifact_sha256": "", "profile_version": "enterprise-web-current-v1", "adapter_version": "enterprise-web-process-v2"}
   ],
   "cases": [
     {
@@ -154,6 +154,7 @@
         "expected_status": [200],
         "assertions": [
           {"path": "agents", "operator": "nonempty"},
+          {"path": "agents", "operator": "contains_object", "match": {"key": "enterprise_evaluation_assistant", "execution_limits.max_steps": "32", "execution_limits.max_tool_calls": "32", "execution_limits.timeout_seconds": "600"}},
           {"path": "agent_entrypoints", "operator": "contains_object", "match": {"key": "assistant.global", "enabled": "true"}}
         ]
       }
@@ -170,6 +171,7 @@
       "DOMAINRY_EVALUATION_PRODUCT_ACTOR_PASSWORD": "${login_password}"
     },
     "model_environment": {"provider": "DOMAINRY_EVALUATION_PRODUCT_MODEL_PROVIDER", "protocol": "DOMAINRY_EVALUATION_PRODUCT_MODEL_PROTOCOL", "model": "DOMAINRY_EVALUATION_PRODUCT_MODEL", "fingerprint": "DOMAINRY_EVALUATION_PRODUCT_MODEL_FINGERPRINT", "base_url": "DOMAINRY_EVALUATION_PRODUCT_MODEL_BASE_URL", "credential": "DOMAINRY_EVALUATION_PRODUCT_MODEL_API_KEY", "reasoning_effort": "DOMAINRY_EVALUATION_PRODUCT_REASONING", "context_tokens": "DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS", "output_tokens": "DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS"},
+    "execution_environment": {"max_steps": "DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS", "max_tool_calls": "DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS", "timeout_ms": "DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS"},
     "login": {"method": "POST", "path": "/api/auth/login", "login_id_env": "DOMAINRY_EVALUATION_WEB_ADMIN_LOGIN_ID", "password_env": "DOMAINRY_EVALUATION_WEB_ADMIN_PASSWORD", "login_id_field": "login", "password_field": "password", "token_path": "access_token", "token_header": "Authorization", "token_prefix": "Bearer ", "workspace_header": "X-Workspace-ID", "workspace_path": "workspace_id"}
   },
   "gates": {

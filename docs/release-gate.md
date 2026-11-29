@@ -20,13 +20,17 @@ itself.
 
 The gate sequence is:
 
-1. Build complete candidate, baseline and verifier executables with
-   `-trimpath -buildvcs=false`.
+1. Use `product/enterprise-web/build-comparison.sh` to build complete candidate
+   and baseline executables from the same adapter source with distinct pinned
+   Harness dependencies, plus the independent verifier. The script builds with
+   `-trimpath -buildvcs=false` and without vendored source.
 2. Replace the template's non-routable model identity and zero pricing.
-3. Seal the package once; asset drift after sealing is an error.
-4. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
-5. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
-6. Publish the sealed suite, observations, report and artifact hashes together.
+3. Verify both products publish the suite's exact Agent step, tool-call and
+   timeout limits through the declared Web execution-environment bindings.
+4. Seal the package once; asset drift after sealing is an error.
+5. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
+6. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
+7. Publish the sealed suite, observations, report and artifact hashes together.
 
 The mechanical gate rejects regressions in success or requirements, incorrect
 completion, invalid acceptance, forbidden or repeated effects, failed recovery,

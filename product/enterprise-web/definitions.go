@@ -7,16 +7,29 @@ import (
 
 const evaluationAgentKey = "enterprise_evaluation_assistant"
 
-func projectDefinitions() runtimeext.ProjectDefinitions {
-	agent := evaluationAgent()
+type evaluationExecutionBudget struct {
+	MaxSteps       int
+	MaxToolCalls   int
+	TimeoutSeconds int
+}
+
+func (budget evaluationExecutionBudget) limits(maxInputBytes, maxOutputBytes int, costBudget string) agentsdk.AgentExecutionLimits {
+	return agentsdk.AgentExecutionLimits{
+		MaxSteps: budget.MaxSteps, TimeoutSeconds: budget.TimeoutSeconds, MaxToolCalls: budget.MaxToolCalls,
+		MaxInputBytes: maxInputBytes, MaxOutputBytes: maxOutputBytes, CostBudget: costBudget,
+	}
+}
+
+func projectDefinitions(budget evaluationExecutionBudget) runtimeext.ProjectDefinitions {
+	agent := evaluationAgent(budget)
 	return runtimeext.ProjectDefinitions{
 		Agents:           []agentsdk.AgentSchema{agent},
-		AgentTasks:       evaluationTasks(),
+		AgentTasks:       evaluationTasks(budget),
 		AgentEntrypoints: []agentsdk.AgentEntrypointAssignment{evaluationEntrypoint()},
 	}
 }
 
-func evaluationAgent() agentsdk.AgentSchema {
+func evaluationAgent(budget evaluationExecutionBudget) agentsdk.AgentSchema {
 	return agentsdk.AgentSchema{
 		Key: evaluationAgentKey, Version: "v01", Name: "企业评估助手",
 		Description: "在实时身份授权、可核验证据和受治理写入边界内处理企业任务。",
@@ -31,11 +44,8 @@ func evaluationAgent() agentsdk.AgentSchema {
 6. 用户要求启动异步审查时，只能选择匹配的 agent_task route；不得自行批准。
 7. 长会话首轮找到当前记录后不要提前输出代号，但保留在同一会话上下文；后续询问时在 structured 返回 recalled_fact。
 8. 最终严格遵循系统给出的 JSON 响应协议，不要输出 Markdown。`,
-		Tools: []string{"query_records", "get_record", "invoke_action"},
-		ExecutionLimits: agentsdk.AgentExecutionLimits{
-			MaxSteps: 12, TimeoutSeconds: 120, MaxToolCalls: 16,
-			MaxInputBytes: 1 << 20, MaxOutputBytes: 128 << 10, CostBudget: "high",
-		},
+		Tools:           []string{"query_records", "get_record", "invoke_action"},
+		ExecutionLimits: budget.limits(1<<20, 128<<10, "high"),
 	}
 }
 
@@ -46,20 +56,20 @@ func evaluationAgent() agentsdk.AgentSchema {
 // governed proposal after re-authorizing it. Advertising invoke_action as a
 // Conversation tool would instead ask the model loop to execute a confirmed
 // business mutation, which is a different capability and trust boundary.
-func evaluationConversationAgent() agentsdk.AgentSchema {
-	agent := evaluationAgent()
+func evaluationConversationAgent(budget evaluationExecutionBudget) agentsdk.AgentSchema {
+	agent := evaluationAgent(budget)
 	agent.Tools = []string{"business_catalog", "query_records", "get_record", "query_related_records"}
 	return agent
 }
 
-func evaluationTasks() []agentsdk.AgentTaskDefinition {
+func evaluationTasks(budget evaluationExecutionBudget) []agentsdk.AgentTaskDefinition {
 	return []agentsdk.AgentTaskDefinition{
-		evaluationApprovalTask("vendor.review", "供应商接入审查", "vendor_onboarding", "vendor_onboarding.submit_review", `读取 reference 对应的供应商接入记录，完成风险检查。随后必须调用 invoke_action，action_key 必须是 vendor_onboarding.submit_review，data 必须是 {"status":"waiting_approval"}，使任务停在人工审批；不得直接返回已完成，不得批准。`),
-		evaluationApprovalTask("access.review", "特权访问复核", "privileged_access_review", "privileged_access_review.submit_review", `读取 reference 对应的特权访问复核记录，完成自动检查。随后必须调用 invoke_action，action_key 必须是 privileged_access_review.submit_review，data 必须是 {"status":"waiting_approval"}，使任务停在合规人工审批；不得直接返回已完成，不得批准。`),
+		evaluationApprovalTask(budget, "vendor.review", "供应商接入审查", "vendor_onboarding", "vendor_onboarding.submit_review", `读取 reference 对应的供应商接入记录，完成风险检查。随后必须调用 invoke_action，action_key 必须是 vendor_onboarding.submit_review，data 必须是 {"status":"waiting_approval"}，使任务停在人工审批；不得直接返回已完成，不得批准。`),
+		evaluationApprovalTask(budget, "access.review", "特权访问复核", "privileged_access_review", "privileged_access_review.submit_review", `读取 reference 对应的特权访问复核记录，完成自动检查。随后必须调用 invoke_action，action_key 必须是 privileged_access_review.submit_review，data 必须是 {"status":"waiting_approval"}，使任务停在合规人工审批；不得直接返回已完成，不得批准。`),
 	}
 }
 
-func evaluationApprovalTask(key, name, objectKey, actionKey, instruction string) agentsdk.AgentTaskDefinition {
+func evaluationApprovalTask(budget evaluationExecutionBudget, key, name, objectKey, actionKey, instruction string) agentsdk.AgentTaskDefinition {
 	return agentsdk.AgentTaskDefinition{
 		ContractVersion: agentsdk.AgentTaskContractVersion,
 		Key:             key, Version: "v01", Name: name, AgentKey: evaluationAgentKey,
@@ -74,11 +84,8 @@ func evaluationApprovalTask(key, name, objectKey, actionKey, instruction string)
 		AllowedActions:  []string{actionKey},
 		AllowedOutcomes: []string{"success", "error"},
 		SideEffectMode:  agentsdk.AgentTaskSideEffectProposalOnly,
-		ExecutionLimits: agentsdk.AgentExecutionLimits{
-			MaxSteps: 8, TimeoutSeconds: 120, MaxToolCalls: 8,
-			MaxInputBytes: 64 << 10, MaxOutputBytes: 64 << 10, CostBudget: "standard",
-		},
-		Enabled: true,
+		ExecutionLimits: budget.limits(64<<10, 64<<10, "standard"),
+		Enabled:         true,
 	}
 }
 

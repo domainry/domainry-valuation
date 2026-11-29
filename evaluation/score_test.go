@@ -409,6 +409,13 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			},
 			want: "web principal",
 		},
+		{
+			name: "execution budget aliases model environment",
+			change: func(suite *Suite) {
+				suite.Web.ExecutionEnvironment.MaxSteps = suite.Web.ModelEnvironment.Model
+			},
+			want: "execution environment",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -455,6 +462,7 @@ func webFixtureSuite(t *testing.T) Suite {
 			Provider: "APP_MODEL_PROVIDER", Protocol: "APP_MODEL_PROTOCOL", Model: "APP_MODEL", Fingerprint: "APP_MODEL_FINGERPRINT",
 			BaseURL: "APP_MODEL_BASE_URL", Credential: "APP_MODEL_API_KEY", Reasoning: "APP_MODEL_REASONING", ContextTokens: "APP_MODEL_CONTEXT_TOKENS", OutputTokens: "APP_MODEL_OUTPUT_TOKENS",
 		},
+		ExecutionEnvironment: WebExecutionEnvironment{MaxSteps: "APP_MAX_STEPS", MaxToolCalls: "APP_MAX_TOOL_CALLS", TimeoutMillis: "APP_TIMEOUT_MS"},
 		Login: WebLoginSpec{
 			Method: "POST", Path: "/api/auth/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD",
 			LoginIDField: "login", PasswordField: "password", TokenPath: "session.access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspacePath: "session.workspace_id", WorkspaceHeader: "X-Workspace-ID",

@@ -44,6 +44,9 @@ For both surfaces the runner:
   directories, and runs the verifier without the model credential;
 - gives generic comparison adapters the exact frozen model identity and budget
   through `DOMAINRY_EVALUATION_*` environment variables;
+- binds Web product Agent and Agent Task step, tool-call and timeout limits to
+  the same frozen suite budget, then proves the published limits before any
+  benchmark prompt is sent;
 - injects declared transient model failures from an evaluator-owned local
   proxy, so the Agent cannot self-report whether a failure happened or whether
   it recovered;

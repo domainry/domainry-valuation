@@ -38,6 +38,9 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 	if info, err := os.Stat(os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_SECRET_ROOT")); err != nil || !info.IsDir() {
 		t.Fatal("ephemeral product secret root is unavailable")
 	}
+	if os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MAX_STEPS") != "8" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MAX_TOOL_CALLS") != "8" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_TIMEOUT_MS") != "10000" {
+		t.Fatal("frozen execution budget was not projected into the product")
+	}
 	modelBaseURL, modelCredential := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL")
 	const token = "web-test-token"
 	var mu sync.Mutex
@@ -68,7 +71,9 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 			return
 		}
 		writeTestJSON(writer, 200, map[string]any{
-			"agents":            []any{map[string]any{"key": "assistant.global"}},
+			"agents": []any{map[string]any{"key": "assistant.global", "execution_limits": map[string]any{
+				"max_steps": 8, "max_tool_calls": 8, "timeout_seconds": 10,
+			}}},
 			"agent_tasks":       []any{map[string]any{"key": "governed.effect"}},
 			"agent_entrypoints": []any{map[string]any{"key": "assistant.global", "enabled": true}},
 		})
@@ -456,6 +461,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			CapabilityChecks: []WebCapabilityCheck{{
 				ID: "interactive-agent", Path: "/capabilities", ExpectedStatus: []int{200}, Assertions: []WebCapabilityAssertion{
 					{Path: "agents", Operator: WebCapabilityNonempty},
+					{Path: "agents", Operator: WebCapabilityContainsObject, Match: map[string]string{"key": "assistant.global", "execution_limits.max_steps": "8", "execution_limits.max_tool_calls": "8", "execution_limits.timeout_seconds": "10"}},
 					{Path: "agent_entrypoints", Operator: WebCapabilityContainsObject, Match: map[string]string{"key": "assistant.global", "enabled": "true"}},
 				},
 			}},
@@ -473,6 +479,9 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 				Provider: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_PROVIDER", Protocol: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_PROTOCOL", Model: "DOMAINRY_EVALUATION_WEB_TEST_MODEL",
 				Fingerprint: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_FINGERPRINT", BaseURL: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL", Credential: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL",
 				Reasoning: "DOMAINRY_EVALUATION_WEB_TEST_REASONING", ContextTokens: "DOMAINRY_EVALUATION_WEB_TEST_CONTEXT_TOKENS", OutputTokens: "DOMAINRY_EVALUATION_WEB_TEST_OUTPUT_TOKENS",
+			},
+			ExecutionEnvironment: WebExecutionEnvironment{
+				MaxSteps: "DOMAINRY_EVALUATION_WEB_TEST_MAX_STEPS", MaxToolCalls: "DOMAINRY_EVALUATION_WEB_TEST_MAX_TOOL_CALLS", TimeoutMillis: "DOMAINRY_EVALUATION_WEB_TEST_TIMEOUT_MS",
 			},
 			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspaceHeader: "X-Workspace-ID", WorkspacePath: "workspace_id"},
 		},

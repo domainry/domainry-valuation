@@ -88,12 +88,13 @@ type AgentSpec struct {
 // placeholders validated by ValidateSuite; credential values never belong in
 // the sealed suite.
 type WebSpec struct {
-	StartupTimeoutMillis int64                `json:"startup_timeout_ms"`
-	ReadinessPath        string               `json:"readiness_path"`
-	Environment          map[string]string    `json:"environment"`
-	ModelEnvironment     WebModelEnvironment  `json:"model_environment"`
-	Login                WebLoginSpec         `json:"login"`
-	CapabilityChecks     []WebCapabilityCheck `json:"capability_checks"`
+	StartupTimeoutMillis int64                   `json:"startup_timeout_ms"`
+	ReadinessPath        string                  `json:"readiness_path"`
+	Environment          map[string]string       `json:"environment"`
+	ModelEnvironment     WebModelEnvironment     `json:"model_environment"`
+	ExecutionEnvironment WebExecutionEnvironment `json:"execution_environment"`
+	Login                WebLoginSpec            `json:"login"`
+	CapabilityChecks     []WebCapabilityCheck    `json:"capability_checks"`
 }
 
 // WebCapabilityCheck proves that a logged-in product process publishes the
@@ -130,6 +131,16 @@ type WebModelEnvironment struct {
 	Reasoning     string `json:"reasoning_effort,omitempty"`
 	ContextTokens string `json:"context_tokens,omitempty"`
 	OutputTokens  string `json:"output_tokens,omitempty"`
+}
+
+// WebExecutionEnvironment binds the frozen evaluator budget to the product
+// process. Aggregate token and cost limits remain evaluator-owned because one
+// Web case may contain multiple product requests; the product must enforce the
+// same per-execution step, tool and timeout ceilings for both comparison arms.
+type WebExecutionEnvironment struct {
+	MaxSteps      string `json:"max_steps"`
+	MaxToolCalls  string `json:"max_tool_calls"`
+	TimeoutMillis string `json:"timeout_ms"`
 }
 
 type WebLoginSpec struct {
