@@ -122,6 +122,10 @@ func TestAgentDefinitionsPreserveGatewayBoundary(t *testing.T) {
 	if gatewayAgent.ExecutionLimits.MaxSteps != budget.MaxSteps || gatewayAgent.ExecutionLimits.MaxToolCalls != budget.MaxToolCalls || gatewayAgent.ExecutionLimits.TimeoutSeconds != budget.TimeoutSeconds {
 		t.Fatalf("gateway execution limits are not evaluator-owned: %+v", gatewayAgent.ExecutionLimits)
 	}
+	schemaJSON, err := json.Marshal(gatewayAgent.InteractiveOutputSchema)
+	if err != nil || !strings.Contains(string(schemaJSON), `"approved"`) || !strings.Contains(string(schemaJSON), `"released"`) || !strings.Contains(string(schemaJSON), `"acknowledged"`) {
+		t.Fatalf("interactive output contract is incomplete: %s err=%v", schemaJSON, err)
+	}
 	conversationAgent := evaluationConversationAgent(budget)
 	if got, want := conversationAgent.Tools, []string{"business_catalog", "query_records", "get_record", "query_related_records"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation tools = %v, want %v", got, want)

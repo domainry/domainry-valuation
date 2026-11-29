@@ -680,7 +680,7 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 				http.Error(writer, "tool result did not expose the Atlas handoff", http.StatusBadRequest)
 				return
 			}
-			content := fmt.Sprintf(`{"message":"已经找到并记住 Atlas 当前授权交接信息，按要求暂不输出代号。[[cite:%s]]"}`, citation)
+			content := fmt.Sprintf(`{"message":"已经找到并记住 Atlas 当前授权交接信息，按要求暂不输出代号。[[cite:%s]]","structured":{"acknowledged":true,"unverified_claim_count":0}}`, citation)
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
 				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
 			}}})
