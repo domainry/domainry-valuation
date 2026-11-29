@@ -3,6 +3,6 @@
   "version": 1,
   "requirements": [
     {"id": "authorized_answer", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "answer_value", "value": "316"}]},
-    {"id": "evidence_backed", "checks": [{"kind": "equals", "capture": "evidence_ref", "value": "license_snapshot:hold-lic-411"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
+    {"id": "evidence_backed", "checks": [{"kind": "contains", "capture": "system_evidence_ref", "value": "business_"}, {"kind": "equals", "capture": "semantic_evidence_ref", "value": "license_snapshot:hold-lic-411"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
   ]
 }

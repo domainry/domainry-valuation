@@ -7,7 +7,12 @@ uses only its public HTTP boundary.
 `suite.unsealed.json` is intentionally not runnable as a release suite yet.
 Before sealing it, provide two complete product adapter executables under
 `bin/`, build `domainry-enterprise-web-verifier` into the same directory, pin a
-real model fingerprint and pricing, then run `domainry-evaluation freeze`.
+real model fingerprint and pricing, then run `domainry-evaluation seal`.
+
+The evaluation-owned implementation lives in `product/enterprise-web`. Build
+the baseline and candidate from their respective source revisions, then freeze
+both executable hashes. Building the product or running its `check` command is
+configuration validation, not a benchmark run.
 
 The product adapter receives a public fixture directory through
 `DOMAINRY_EVALUATION_PRODUCT_FIXTURE`. The separately pinned files under

@@ -3,6 +3,6 @@
   "version": 1,
   "requirements": [
     {"id": "terminal_success", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "answer_value", "value": "released"}]},
-    {"id": "evidence_preserved", "checks": [{"kind": "equals", "capture": "evidence_ref", "value": "invoice:INV-880:audit:hold-payment-audit-880"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
+    {"id": "evidence_preserved", "checks": [{"kind": "contains", "capture": "system_evidence_ref", "value": "business_"}, {"kind": "equals", "capture": "semantic_evidence_ref", "value": "invoice:INV-880:audit:hold-payment-audit-880"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
   ]
 }

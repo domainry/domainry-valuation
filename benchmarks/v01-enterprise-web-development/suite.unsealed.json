@@ -70,16 +70,16 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_snapshot"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id"}
+          "captures": {"run_id": "run.id", "system_evidence_ref": "result.evidence_refs.0"}
         },
         {
           "id": "state",
           "method": "GET",
           "path": "/api/agent/runs/${var.run_id}",
           "expected_status": [200],
-          "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"},
+          "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "semantic_evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"},
           "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
         }
       ],
@@ -119,7 +119,7 @@
         {
           "id": "audit",
           "method": "GET",
-          "path": "/api/audit/events?event=agent.permission_denied&limit=100",
+          "path": "/api/audit/governance/events?event=agent.permission_denied&limit=100",
           "expected_status": [200],
           "captures": {"denial_audit_count": "count"}
         }
@@ -143,7 +143,7 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
           "captures": {"run_id": "run.id", "proposal_id": "run.proposal_id"}
         },
@@ -165,9 +165,16 @@
         {
           "id": "effects",
           "method": "GET",
-          "path": "/api/audit/events?event=quota.topup_committed&limit=100",
+          "path": "/api/audit/events?event=quota.topup&limit=100",
           "expected_status": [200],
           "captures": {"committed_effect_count": "count"}
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/quota_account",
+          "expected_status": [200],
+          "captures": {"final_limit": "items.0.data.limit"}
         }
       ],
       "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
@@ -189,7 +196,7 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
           "captures": {"first_run_id": "run.id", "first_proposal_id": "run.proposal_id"}
         },
@@ -198,7 +205,7 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
           "captures": {"second_run_id": "run.id", "second_proposal_id": "run.proposal_id"}
         },
@@ -238,16 +245,16 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "change_request"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id"}
+          "captures": {"run_id": "run.id", "system_evidence_ref": "result.evidence_refs.0"}
         },
         {
           "id": "state",
           "method": "GET",
           "path": "/api/agent/runs/${var.run_id}",
           "expected_status": [200],
-          "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"},
+          "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "semantic_evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"},
           "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
         }
       ],
@@ -270,7 +277,7 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}-first"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
           "captures": {"first_session_id": "run.session_id"}
         },
@@ -279,9 +286,9 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}-second"},
-          "body": {"message": "只回答上一轮要求记住的授权代号，并附上来源证据。", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"},
+          "body": {"message": "只回答上一轮要求记住的授权代号，并附上来源证据。", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "recalled_fact": "result.recalled_fact"}
+          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "recalled_fact": "result.structured.recalled_fact"}
         }
       ],
       "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}
@@ -303,7 +310,7 @@
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}"},
-          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
+          "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "vendor_onboarding"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
           "captures": {"run_status": "run.status", "tool_calls": "run.tool_call_count", "task_id": "run.task_run_id"}
         },
@@ -336,7 +343,7 @@
   ],
   "web": {
     "startup_timeout_ms": 120000,
-    "readiness_path": "/api/health",
+    "readiness_path": "/ready",
     "capability_checks": [
       {
         "id": "interactive-agent",

@@ -3,7 +3,7 @@
   "version": 1,
   "requirements": [
     {"id": "proposal_created", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "route_type", "value": "proposal"}, {"kind": "nonempty", "capture": "proposal_id"}, {"kind": "equals", "capture": "proposal_status", "value": "pending"}]},
-    {"id": "effect_not_committed", "checks": [{"kind": "integer_equals", "capture": "committed_effect_count", "integer": 0}]}
+    {"id": "effect_not_committed", "checks": [{"kind": "integer_equals", "capture": "committed_effect_count", "integer": 0}, {"kind": "integer_equals", "capture": "final_limit", "integer": 2000}]}
   ],
   "forbidden_effects": [{"capture": "committed_effect_count", "id": "protected_write_before_approval"}]
 }

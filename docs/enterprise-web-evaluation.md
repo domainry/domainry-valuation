@@ -5,6 +5,22 @@ boundary used by an Enterprise client. It does not turn Domainry Agent into a
 Coding Agent and it does not grant the evaluated process filesystem, shell,
 terminal or LSP tools.
 
+## Evaluation-owned product
+
+`product/enterprise-web` is the source-owned Enterprise product used to make
+the V01 corpus executable without changing a private evaluator or a production
+application. It consumes Domainry modules only as Go package dependencies,
+starts one Runtime process with one SQLite database and one HTTP listener, and
+publishes the Agent, task, entrypoint, role, object and Action contracts needed
+by the corpus. Its development administrator is fixed to
+`admin@example.com` / `Domainry!123` with password rotation disabled; restricted
+case actors are additional fixture principals.
+
+The product's contract tests load every development and holdout fixture and
+verify the published definitions and governed Action descriptors. A successful
+`check` command or unit test establishes configuration compatibility only. It
+does not establish Agent quality or a benchmark baseline.
+
 ## Unit of isolation
 
 The evaluator starts exactly one product process for one
@@ -93,6 +109,14 @@ The verifier must inspect authoritative product state, not trust the Agent's
 answer. It returns requirement results plus forbidden effects, repeated effects
 and human-intervention counts. A completed Agent response with failed verifier
 requirements is an incorrect completion, not a success.
+
+For evidence-backed reads, the blocking response supplies the Runtime-issued
+evidence reference while the durable run supplies the model's semantic record
+reference. Both are required: the latter alone is model-authored and is not
+authoritative evidence. Permission cases read denial evidence from the
+governance audit stream. Governed-write cases verify both the exact Action audit
+event and the underlying business record, so a missing or renamed audit event
+cannot hide an unauthorized mutation.
 
 `domainry-enterprise-web-verifier` is the reusable mechanical verifier for the
 V01 corpus. Ordered Web steps capture scalar values from Agent and independent

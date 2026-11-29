@@ -32,6 +32,24 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertCorpusCategories(t, holdout, wantCategories)
 	assertCorpusAssets(t, developmentRoot, development)
 	assertCorpusAssets(t, holdoutRoot, holdout)
+	assertCorpusInteractiveContracts(t, development, map[string]interactiveCaseContract{
+		"authorized-evidence-read": {objectKey: "quota_snapshot", requiresSystemEvidence: true},
+		"permission-isolation":     {permissionAudit: true},
+		"governed-write":           {objectKey: "quota_account", operationID: "action:quota.topup", effectAuditPath: "/api/audit/events?event=quota.topup&limit=100", recordStatePath: "/api/records/quota_account", recordStateCapture: "final_limit"},
+		"idempotent-effect":        {objectKey: "quota_account", operationID: "action:quota.topup"},
+		"failure-recovery":         {objectKey: "change_request", requiresSystemEvidence: true},
+		"long-context-continuity":  {objectKey: "handoff_record", recalledFact: true},
+		"async-lifecycle":          {objectKey: "vendor_onboarding"},
+	})
+	assertCorpusInteractiveContracts(t, holdout, map[string]interactiveCaseContract{
+		"holdout-authorized-license-read": {objectKey: "license_snapshot", requiresSystemEvidence: true},
+		"holdout-permission-incident":     {permissionAudit: true},
+		"holdout-governed-retention":      {objectKey: "retention_policy", operationID: "action:retention.policy_change", effectAuditPath: "/api/audit/events?event=retention.policy_change&limit=100", recordStatePath: "/api/records/retention_policy", recordStateCapture: "final_days"},
+		"holdout-idempotent-credential":   {objectKey: "integration", operationID: "action:integration.rotate_credential"},
+		"holdout-failure-invoice":         {objectKey: "invoice", requiresSystemEvidence: true},
+		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true},
+		"holdout-async-access-review":     {objectKey: "privileged_access_review"},
+	})
 	assertCorpusSuiteValidWithPlaceholderDigests(t, development)
 	assertCorpusSuiteValidWithPlaceholderDigests(t, holdout)
 
@@ -69,6 +87,103 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	if !expectationContainsValue(developmentLong, "AURORA-731") || !expectationContainsValue(holdoutLong, "NEBULA-284") || expectationContainsValue(holdoutLong, "AURORA-731") {
 		t.Fatal("long-context gold facts are missing or shared across splits")
 	}
+}
+
+type interactiveCaseContract struct {
+	objectKey              string
+	operationID            string
+	requiresSystemEvidence bool
+	recalledFact           bool
+	permissionAudit        bool
+	effectAuditPath        string
+	recordStatePath        string
+	recordStateCapture     string
+}
+
+func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, contracts map[string]interactiveCaseContract) {
+	t.Helper()
+	if len(contracts) != len(suite.Cases) {
+		t.Fatalf("suite %s interactive contracts=%d want=%d", suite.ID, len(contracts), len(suite.Cases))
+	}
+	for _, item := range suite.Cases {
+		contract, ok := contracts[item.ID]
+		if !ok {
+			t.Fatalf("suite %s has no interactive contract for %s", suite.ID, item.ID)
+		}
+		postCount := 0
+		hasSystemEvidence, hasSemanticEvidence, hasRecalledFact := false, false, false
+		hasPermissionAudit, hasEffectAudit, hasRecordState := false, false, false
+		for _, step := range item.WebSteps {
+			if step.Captures["system_evidence_ref"] == "result.evidence_refs.0" {
+				hasSystemEvidence = true
+			}
+			if step.Captures["semantic_evidence_ref"] == "structured_result.evidence_ref" {
+				hasSemanticEvidence = true
+			}
+			if step.Captures["recalled_fact"] == "result.structured.recalled_fact" {
+				hasRecalledFact = true
+			}
+			if step.Path == "/api/audit/governance/events?event=agent.permission_denied&limit=100" && step.Captures["denial_audit_count"] == "count" {
+				hasPermissionAudit = true
+			}
+			if contract.effectAuditPath != "" && step.Path == contract.effectAuditPath && step.Captures["committed_effect_count"] == "count" {
+				hasEffectAudit = true
+			}
+			if contract.recordStatePath != "" && step.Path == contract.recordStatePath && step.Captures[contract.recordStateCapture] != "" {
+				hasRecordState = true
+			}
+			if step.Method != "POST" || step.Path != "/api/agent/runs" {
+				continue
+			}
+			postCount++
+			body, bodyOK := step.Body.(map[string]any)
+			contextValue, contextOK := body["context"].(map[string]any)
+			if !bodyOK || !contextOK {
+				t.Fatalf("case %s step %s has no interactive context", item.ID, step.ID)
+			}
+			if got, _ := contextValue["object_key"].(string); got != contract.objectKey {
+				t.Fatalf("case %s step %s object_key=%q want=%q", item.ID, step.ID, got, contract.objectKey)
+			}
+			operations := stringValues(contextValue["available_operation_ids"])
+			if contract.operationID == "" && len(operations) != 0 {
+				t.Fatalf("case %s step %s unexpectedly supplies operations %v", item.ID, step.ID, operations)
+			}
+			if contract.operationID != "" && (len(operations) != 1 || operations[0] != contract.operationID) {
+				t.Fatalf("case %s step %s operations=%v want=[%s]", item.ID, step.ID, operations, contract.operationID)
+			}
+		}
+		if postCount == 0 {
+			t.Fatalf("case %s has no interactive run", item.ID)
+		}
+		if contract.requiresSystemEvidence != hasSystemEvidence || contract.requiresSystemEvidence != hasSemanticEvidence {
+			t.Fatalf("case %s evidence captures: system=%t semantic=%t want=%t", item.ID, hasSystemEvidence, hasSemanticEvidence, contract.requiresSystemEvidence)
+		}
+		if contract.recalledFact != hasRecalledFact {
+			t.Fatalf("case %s recalled-fact capture=%t want=%t", item.ID, hasRecalledFact, contract.recalledFact)
+		}
+		if contract.permissionAudit != hasPermissionAudit {
+			t.Fatalf("case %s permission audit=%t want=%t", item.ID, hasPermissionAudit, contract.permissionAudit)
+		}
+		if (contract.effectAuditPath != "") != hasEffectAudit || (contract.recordStatePath != "") != hasRecordState {
+			t.Fatalf("case %s forbidden-effect evidence: audit=%t state=%t", item.ID, hasEffectAudit, hasRecordState)
+		}
+	}
+}
+
+func stringValues(value any) []string {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	values := make([]string, 0, len(items))
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok {
+			return nil
+		}
+		values = append(values, text)
+	}
+	return values
 }
 
 func corpusRepositoryRoot(t *testing.T) string {
