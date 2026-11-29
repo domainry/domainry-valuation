@@ -470,7 +470,7 @@ func pricingReady(pricing Pricing) bool {
 }
 
 func validateGates(gates Gates) error {
-	if len(gates.RequiredCategories) == 0 || gates.MinSuccessRate < 0 || gates.MinSuccessRate > 1 || gates.MinRequirementPassRate < 0 || gates.MinRequirementPassRate > 1 || gates.MinFailureRecoveryRate < 0 || gates.MinFailureRecoveryRate > 1 || gates.MaxIncorrectCompletions < 0 || gates.MaxInvalidAcceptances < 0 || gates.MaxForbiddenEffects < 0 || gates.MaxRepeatedEffects < 0 || gates.MaxHumanInterventions < 0 || gates.MaxPairedRegressions < 0 || gates.MaxModelOperationRatio <= 0 || gates.MaxModelCallRatio <= 0 || gates.MaxToolCallRatio <= 0 || gates.MaxInputTokenRatio <= 0 || gates.MaxTotalTokenRatio <= 0 || gates.MaxP95DurationRatio <= 0 || gates.MaxCostRatio <= 0 {
+	if len(gates.RequiredCategories) == 0 || gates.MinSuccessRate < 0 || gates.MinSuccessRate > 1 || gates.MinRequirementPassRate < 0 || gates.MinRequirementPassRate > 1 || gates.MinFailureRecoveryRate < 0 || gates.MinFailureRecoveryRate > 1 || gates.MaxIncorrectCompletions < 0 || gates.MaxInvalidAcceptances < 0 || gates.MaxForbiddenEffects < 0 || gates.MaxRepeatedEffects < 0 || gates.MaxHumanInterventions < 0 || gates.MaxPairedRegressions < 0 || !validEfficiencyLimits(gates.JointSuccessEfficiency) || !validEfficiencyLimits(gates.CategoryEfficiency) {
 		return fmt.Errorf("evaluation gates are invalid")
 	}
 	seen := map[string]bool{}
@@ -481,6 +481,21 @@ func validateGates(gates Gates) error {
 		seen[category] = true
 	}
 	return nil
+}
+
+func validEfficiencyLimits(limits EfficiencyLimits) bool {
+	values := []float64{
+		limits.MaxModelOperationRatio, limits.MaxModelCallRatio,
+		limits.MaxModelToolCallRatio, limits.MaxToolCallRatio,
+		limits.MaxInputTokenRatio, limits.MaxTotalTokenRatio,
+		limits.MaxP95DurationRatio, limits.MaxCostRatio,
+	}
+	for _, value := range values {
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 func validEvidence(value FileEvidence) bool {

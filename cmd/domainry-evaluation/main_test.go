@@ -81,7 +81,12 @@ func TestVerifyReportCommandRecomputesPublishedReport(t *testing.T) {
 			ID: "case-1", Category: "repair", Repository: evaluation.FileEvidence{Path: "fixtures/case-1", SHA256: digest}, Prompt: evaluation.FileEvidence{Path: "prompts/case-1.txt", SHA256: digest},
 			Verifier: evaluation.CommandSpec{Argv: []string{"bin/verifier"}, ArtifactSHA256: digest, TimeoutMillis: 1_000}, Requirements: []evaluation.RequirementSpec{{ID: "verified", Description: "verified"}}, AllowedChangePrefixes: []string{"fixed.txt"},
 		}},
-		Gates: evaluation.Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: evaluation.Gates{
+			RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1,
+			JointSuccessEfficiency:   evaluation.EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1, MaxCostRatio: 1},
+			CategoryEfficiency:       evaluation.EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1, MaxCostRatio: 1},
+			RequireSuccessNonregress: true,
+		},
 	}
 	var err error
 	suite, err = evaluation.SealSuite(suite)

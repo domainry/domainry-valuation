@@ -63,7 +63,12 @@ func fixtureSuite(t *testing.T) Suite {
 			ID: "case-1", Category: "repair", Repository: FileEvidence{Path: "fixtures/case-1", SHA256: strings.Repeat("3", 64)}, Prompt: FileEvidence{Path: "prompts/case-1.txt", SHA256: strings.Repeat("4", 64)},
 			Verifier: CommandSpec{Argv: []string{"bin/verifier", "./..."}, ArtifactSHA256: strings.Repeat("5", 64), TimeoutMillis: 30_000}, Requirements: []RequirementSpec{{ID: "tests", Description: "focused tests pass"}, {ID: "scope", Description: "unrelated files remain unchanged"}}, AllowedChangePrefixes: []string{"input.txt"},
 		}},
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{
+			RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 0.95, MaxHumanInterventions: 0,
+			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1},
+			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 1.25, MaxCostRatio: 1},
+			RequireSuccessNonregress: true,
+		},
 	}
 	sealed, err := SealSuite(suite)
 	if err != nil {
@@ -105,8 +110,51 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.StepRatio == nil || *report.Comparison.StepRatio != 1 || report.Comparison.ModelOperationRatio == nil || *report.Comparison.ModelOperationRatio != 1 || report.Comparison.ModelCallRatio == nil || *report.Comparison.ModelCallRatio != 1 || report.Comparison.ModelToolCallRatio == nil || *report.Comparison.ModelToolCallRatio != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
+	raw := report.Comparison.AllObservationRatios
+	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || raw.StepRatio == nil || *raw.StepRatio != 1 || raw.ModelOperationRatio == nil || *raw.ModelOperationRatio != 1 || raw.ModelCallRatio == nil || *raw.ModelCallRatio != 1 || raw.ModelToolCallRatio == nil || *raw.ModelToolCallRatio != 1 || raw.ToolCallRatio == nil || *raw.ToolCallRatio != 1 || raw.InputTokenRatio == nil || *raw.InputTokenRatio != 0.9 || raw.TotalTokenRatio == nil || *raw.TotalTokenRatio != 1_000.0/1_100.0 || report.Comparison.JointSuccessEfficiency.Pairs != 0 {
 		t.Fatalf("unexpected report: %+v", report)
+	}
+	for _, gate := range report.Gates {
+		if strings.Contains(gate.Key, "joint_success_efficiency/") && (gate.Applicable || !gate.Passed || gate.Actual != "n/a") {
+			t.Fatalf("non-comparable efficiency gate was not explicit N/A: %+v", gate)
+		}
+	}
+}
+
+func TestEvaluateEfficiencyUsesOnlyJointSuccessPairs(t *testing.T) {
+	suite := fixtureSuite(t)
+	second := suite.Cases[0]
+	second.ID = "case-2"
+	second.Repository = FileEvidence{Path: "fixtures/case-2", SHA256: strings.Repeat("6", 64)}
+	second.Prompt = FileEvidence{Path: "prompts/case-2.txt", SHA256: strings.Repeat("7", 64)}
+	suite.Cases = append(suite.Cases, second)
+	suite.Budget.MaxCostMicros = 100_000
+	suite, _ = SealSuite(suite)
+	caseTwo := func(result CaseObservation) CaseObservation {
+		result.CaseID = "case-2"
+		result, _ = SealObservation(result)
+		return result
+	}
+	results := []CaseObservation{
+		observation(t, "control", RunCompleted, true, 1_000, 2_000),
+		observation(t, "domainry", RunCompleted, true, 900, 1_500),
+		caseTwo(observation(t, "control", RunFailed, false, 100, 200)),
+		caseTwo(observation(t, "domainry", RunCompleted, true, 9_000, 9_000)),
+	}
+	suiteHash, _ := SuiteSHA256(suite)
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := report.Comparison.AllObservationRatios
+	paired := report.Comparison.JointSuccessEfficiency
+	if !report.Passed || report.Comparison.PairedOutcomes.JointSuccesses != 1 || report.Comparison.PairedOutcomes.CandidateWins != 1 || paired.Pairs != 1 || paired.Candidate.InputTokens != 900 || paired.Baseline.InputTokens != 1_000 || paired.Ratios.InputTokenRatio == nil || *paired.Ratios.InputTokenRatio != 0.9 || raw.InputTokenRatio == nil || *raw.InputTokenRatio <= 1 {
+		t.Fatalf("failed-only work contaminated comparable efficiency: %+v", report)
+	}
+	for _, gate := range report.Gates {
+		if strings.Contains(gate.Key, "joint_success_efficiency/") && (!gate.Applicable || !gate.Passed) {
+			t.Fatalf("joint-success efficiency gate did not use the comparable pair: %+v", gate)
+		}
 	}
 }
 
@@ -296,9 +344,9 @@ func TestEvaluateCategoryEfficiencyCannotHideBehindAggregateSavings(t *testing.T
 	overallPassed, repairFailed := false, false
 	for _, gate := range report.Gates {
 		switch gate.Key {
-		case "input_token_ratio":
+		case "joint_success_efficiency/input_token_ratio":
 			overallPassed = gate.Passed
-		case "category/repair/input_token_ratio":
+		case "category/repair/joint_success_efficiency/input_token_ratio":
 			repairFailed = !gate.Passed
 		}
 	}
@@ -314,10 +362,11 @@ func TestEvaluateGatesHumanInterventionModelOperationCallToolAndTokenEfficiency(
 		change func(*CaseObservation)
 	}{
 		{name: "human intervention", gate: "human_interventions", change: func(result *CaseObservation) { result.HumanInterventions = 1 }},
-		{name: "model operations", gate: "model_operation_ratio", change: func(result *CaseObservation) { result.Usage.ModelOperations = 3; result.Usage.ModelCalls = 3 }},
-		{name: "provider model calls", gate: "model_call_ratio", change: func(result *CaseObservation) { result.Usage.ModelCalls = 3 }},
-		{name: "tool calls", gate: "tool_call_ratio", change: func(result *CaseObservation) { result.Usage.ToolCalls = 3 }},
-		{name: "total tokens", gate: "total_token_ratio", change: func(result *CaseObservation) {
+		{name: "model operations", gate: "joint_success_efficiency/model_operation_ratio", change: func(result *CaseObservation) { result.Usage.ModelOperations = 3; result.Usage.ModelCalls = 3 }},
+		{name: "provider model calls", gate: "joint_success_efficiency/model_call_ratio", change: func(result *CaseObservation) { result.Usage.ModelCalls = 3 }},
+		{name: "model tool calls", gate: "joint_success_efficiency/model_tool_call_ratio", change: func(result *CaseObservation) { result.Usage.ModelToolCalls = 3 }},
+		{name: "tool calls", gate: "joint_success_efficiency/tool_call_ratio", change: func(result *CaseObservation) { result.Usage.ToolCalls = 3 }},
+		{name: "total tokens", gate: "joint_success_efficiency/total_token_ratio", change: func(result *CaseObservation) {
 			result.Usage.OutputTokens = 300
 			result.Usage.CostMicros, _ = tokenCost(result.Usage, testPricing())
 		}},
@@ -325,9 +374,10 @@ func TestEvaluateGatesHumanInterventionModelOperationCallToolAndTokenEfficiency(
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			suite := fixtureSuite(t)
-			suite.Gates.MaxCostRatio = 10
+			suite.Gates.JointSuccessEfficiency.MaxCostRatio = 10
+			suite.Gates.CategoryEfficiency.MaxCostRatio = 10
 			suite, _ = SealSuite(suite)
-			control := observation(t, "control", RunFailed, false, 1_000, 2_000)
+			control := observation(t, "control", RunCompleted, true, 1_000, 2_000)
 			candidate := observation(t, "domainry", RunCompleted, true, 900, 1_500)
 			test.change(&candidate)
 			candidate, _ = SealObservation(candidate)
@@ -375,7 +425,8 @@ func TestEvaluateRejectsAggregateMetricOverflow(t *testing.T) {
 	suite.Repetitions = 2
 	suite.Budget.MaxInputTokens = math.MaxInt64
 	suite.Pricing = Pricing{}
-	suite.Gates.MaxCostRatio = 2
+	suite.Gates.JointSuccessEfficiency.MaxCostRatio = 2
+	suite.Gates.CategoryEfficiency.MaxCostRatio = 2
 	suite, _ = SealSuite(suite)
 	results := make([]CaseObservation, 0, 4)
 	for _, agent := range []string{"control", "domainry"} {

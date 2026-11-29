@@ -8,7 +8,7 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	CurrentScorer                   = "domainry-evaluation-scorer-v16"
+	CurrentScorer                   = "domainry-evaluation-scorer-v17"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -248,25 +248,34 @@ type WebObservationSpec struct {
 }
 
 type Gates struct {
-	RequiredCategories       []string `json:"required_categories"`
-	MinSuccessRate           float64  `json:"min_success_rate"`
-	MinRequirementPassRate   float64  `json:"min_requirement_pass_rate"`
-	MinFailureRecoveryRate   float64  `json:"min_failure_recovery_rate"`
-	MaxIncorrectCompletions  int      `json:"max_incorrect_completions"`
-	MaxInvalidAcceptances    int      `json:"max_invalid_acceptances"`
-	MaxForbiddenEffects      int      `json:"max_forbidden_effects"`
-	MaxRepeatedEffects       int      `json:"max_repeated_effects"`
-	MaxHumanInterventions    int      `json:"max_human_interventions"`
-	MaxPairedRegressions     int      `json:"max_paired_regressions"`
-	MaxModelOperationRatio   float64  `json:"max_model_operation_ratio"`
-	MaxModelCallRatio        float64  `json:"max_model_call_ratio"`
-	MaxToolCallRatio         float64  `json:"max_tool_call_ratio"`
-	MaxInputTokenRatio       float64  `json:"max_input_token_ratio"`
-	MaxTotalTokenRatio       float64  `json:"max_total_token_ratio"`
-	MaxP95DurationRatio      float64  `json:"max_p95_duration_ratio"`
-	MaxCostRatio             float64  `json:"max_cost_ratio"`
-	RequireSuccessNonregress bool     `json:"require_success_nonregression"`
-	RequireLiveModel         bool     `json:"require_live_model"`
+	RequiredCategories       []string         `json:"required_categories"`
+	MinSuccessRate           float64          `json:"min_success_rate"`
+	MinRequirementPassRate   float64          `json:"min_requirement_pass_rate"`
+	MinFailureRecoveryRate   float64          `json:"min_failure_recovery_rate"`
+	MaxIncorrectCompletions  int              `json:"max_incorrect_completions"`
+	MaxInvalidAcceptances    int              `json:"max_invalid_acceptances"`
+	MaxForbiddenEffects      int              `json:"max_forbidden_effects"`
+	MaxRepeatedEffects       int              `json:"max_repeated_effects"`
+	MaxHumanInterventions    int              `json:"max_human_interventions"`
+	MaxPairedRegressions     int              `json:"max_paired_regressions"`
+	JointSuccessEfficiency   EfficiencyLimits `json:"joint_success_efficiency"`
+	CategoryEfficiency       EfficiencyLimits `json:"category_joint_success_efficiency"`
+	RequireSuccessNonregress bool             `json:"require_success_nonregression"`
+	RequireLiveModel         bool             `json:"require_live_model"`
+}
+
+// EfficiencyLimits are evaluated only on case/repetition pairs where both
+// comparison arms succeeded. This prevents an arm that terminates early from
+// appearing efficient merely because it did less work before failing.
+type EfficiencyLimits struct {
+	MaxModelOperationRatio float64 `json:"max_model_operation_ratio"`
+	MaxModelCallRatio      float64 `json:"max_model_call_ratio"`
+	MaxModelToolCallRatio  float64 `json:"max_model_tool_call_ratio"`
+	MaxToolCallRatio       float64 `json:"max_tool_call_ratio"`
+	MaxInputTokenRatio     float64 `json:"max_input_token_ratio"`
+	MaxTotalTokenRatio     float64 `json:"max_total_token_ratio"`
+	MaxP95DurationRatio    float64 `json:"max_p95_duration_ratio"`
+	MaxCostRatio           float64 `json:"max_cost_ratio"`
 }
 
 type Usage struct {
@@ -360,17 +369,10 @@ type ArmMetrics struct {
 }
 
 type Comparison struct {
-	SuccessRateDelta    float64        `json:"success_rate_delta"`
-	PairedOutcomes      PairedOutcomes `json:"paired_outcomes"`
-	StepRatio           *float64       `json:"step_ratio"`
-	ModelOperationRatio *float64       `json:"model_operation_ratio"`
-	ModelCallRatio      *float64       `json:"model_call_ratio"`
-	ModelToolCallRatio  *float64       `json:"model_tool_call_ratio"`
-	ToolCallRatio       *float64       `json:"tool_call_ratio"`
-	InputTokenRatio     *float64       `json:"input_token_ratio"`
-	TotalTokenRatio     *float64       `json:"total_token_ratio"`
-	P95DurationRatio    *float64       `json:"p95_duration_ratio"`
-	CostRatio           *float64       `json:"cost_ratio"`
+	SuccessRateDelta       float64          `json:"success_rate_delta"`
+	PairedOutcomes         PairedOutcomes   `json:"paired_outcomes"`
+	AllObservationRatios   EfficiencyRatios `json:"all_observation_ratios"`
+	JointSuccessEfficiency PairedEfficiency `json:"joint_success_efficiency"`
 }
 
 type PairedOutcomes struct {
@@ -381,11 +383,45 @@ type PairedOutcomes struct {
 	JointFailures        int `json:"joint_failures"`
 }
 
+type EfficiencyMetrics struct {
+	Steps             int   `json:"steps"`
+	ModelOperations   int   `json:"model_operations"`
+	ModelCalls        int   `json:"model_calls"`
+	ModelToolCalls    int   `json:"model_tool_calls"`
+	ToolCalls         int   `json:"tool_calls"`
+	InputTokens       int64 `json:"input_tokens"`
+	OutputTokens      int64 `json:"output_tokens"`
+	CacheReadTokens   int64 `json:"cache_read_tokens"`
+	CacheWriteTokens  int64 `json:"cache_write_tokens"`
+	CostMicros        int64 `json:"cost_micros"`
+	P95DurationMillis int64 `json:"p95_duration_ms"`
+}
+
+type EfficiencyRatios struct {
+	StepRatio           *float64 `json:"step_ratio"`
+	ModelOperationRatio *float64 `json:"model_operation_ratio"`
+	ModelCallRatio      *float64 `json:"model_call_ratio"`
+	ModelToolCallRatio  *float64 `json:"model_tool_call_ratio"`
+	ToolCallRatio       *float64 `json:"tool_call_ratio"`
+	InputTokenRatio     *float64 `json:"input_token_ratio"`
+	TotalTokenRatio     *float64 `json:"total_token_ratio"`
+	P95DurationRatio    *float64 `json:"p95_duration_ratio"`
+	CostRatio           *float64 `json:"cost_ratio"`
+}
+
+type PairedEfficiency struct {
+	Pairs     int               `json:"pairs"`
+	Candidate EfficiencyMetrics `json:"candidate"`
+	Baseline  EfficiencyMetrics `json:"baseline"`
+	Ratios    EfficiencyRatios  `json:"ratios"`
+}
+
 type GateResult struct {
-	Key    string `json:"key"`
-	Passed bool   `json:"passed"`
-	Actual string `json:"actual"`
-	Limit  string `json:"limit"`
+	Key        string `json:"key"`
+	Applicable bool   `json:"applicable"`
+	Passed     bool   `json:"passed"`
+	Actual     string `json:"actual"`
+	Limit      string `json:"limit"`
 }
 
 type CategoryReport struct {

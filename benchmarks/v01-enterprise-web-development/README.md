@@ -30,6 +30,16 @@ For the local SQLite adapter, the suite host credential must bootstrap
 `must_change_password=false`. Case-specific actor credentials are additional
 principals; they do not replace that fixed administrator.
 
-The seven cases deliberately describe a target Enterprise contract. The
-current Verdent Enterprise composition has conversations disabled and no Agent
-entrypoint, so these files must not be presented as a measured product result.
+Efficiency is gated on joint-success pairs rather than all attempts. The
+complete joint-success aggregate allows at most 5% growth in calls, tokens and
+cost and 10% in p95 latency. Each three-repetition category
+uses a predeclared 15% ceiling (20% for model-issued function calls and p95)
+to catch material local regressions without treating ordinary model sampling
+variance as a release failure. These limits are frozen identically in the
+holdout template before holdout execution; raw all-attempt ratios remain
+diagnostic and cannot make an early failure look efficient.
+
+The seven cases describe the Enterprise contract exercised by the
+evaluation-owned product adapter. Only a sealed record-mode matrix is a
+measured product result; source inspection, adapter builds and unit tests are
+not benchmark evidence.

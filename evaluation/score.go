@@ -85,8 +85,16 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		arms = append(arms, *arm)
 	}
 	candidate, baseline := *metrics[observations.Suite.Candidate], *metrics[observations.Suite.Baseline]
-	comparison := compareArms(candidate, baseline)
-	comparison.PairedOutcomes = comparePairedOutcomes(observations.Suite, caseByID, observations.Results, "")
+	pairedOutcomes, pairedEfficiency, err := comparePaired(observations.Suite, caseByID, observations.Results, "")
+	if err != nil {
+		return Report{}, err
+	}
+	comparison := Comparison{
+		SuccessRateDelta:       candidate.SuccessRate - baseline.SuccessRate,
+		PairedOutcomes:         pairedOutcomes,
+		AllObservationRatios:   compareEfficiency(efficiencyMetrics(candidate), efficiencyMetrics(baseline)),
+		JointSuccessEfficiency: pairedEfficiency,
+	}
 	categoryNames := make([]string, 0, len(categoryMetrics))
 	for category := range categoryMetrics {
 		categoryNames = append(categoryNames, category)
@@ -102,8 +110,16 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		}
 		categoryCandidate := *categoryMetrics[category][observations.Suite.Candidate]
 		categoryBaseline := *categoryMetrics[category][observations.Suite.Baseline]
-		categoryComparison := compareArms(categoryCandidate, categoryBaseline)
-		categoryComparison.PairedOutcomes = comparePairedOutcomes(observations.Suite, caseByID, observations.Results, category)
+		categoryPairedOutcomes, categoryPairedEfficiency, pairErr := comparePaired(observations.Suite, caseByID, observations.Results, category)
+		if pairErr != nil {
+			return Report{}, pairErr
+		}
+		categoryComparison := Comparison{
+			SuccessRateDelta:       categoryCandidate.SuccessRate - categoryBaseline.SuccessRate,
+			PairedOutcomes:         categoryPairedOutcomes,
+			AllObservationRatios:   compareEfficiency(efficiencyMetrics(categoryCandidate), efficiencyMetrics(categoryBaseline)),
+			JointSuccessEfficiency: categoryPairedEfficiency,
+		}
 		categories = append(categories, CategoryReport{Category: category, Arms: categoryArms, Comparison: categoryComparison})
 	}
 	gates := evaluateGates(observations.Suite, candidate, baseline, comparison, categories, modelMode)
@@ -402,16 +418,26 @@ func ratio(candidate, baseline int64) *float64 {
 	return &value
 }
 
-func totalTokens(metrics ArmMetrics) int64 {
+func totalTokens(metrics EfficiencyMetrics) int64 {
 	if metrics.InputTokens > math.MaxInt64-metrics.OutputTokens {
 		return math.MaxInt64
 	}
 	return metrics.InputTokens + metrics.OutputTokens
 }
 
-func compareArms(candidate, baseline ArmMetrics) Comparison {
-	return Comparison{
-		SuccessRateDelta:    candidate.SuccessRate - baseline.SuccessRate,
+func efficiencyMetrics(metrics ArmMetrics) EfficiencyMetrics {
+	return EfficiencyMetrics{
+		Steps: metrics.Steps, ModelOperations: metrics.ModelOperations,
+		ModelCalls: metrics.ModelCalls, ModelToolCalls: metrics.ModelToolCalls,
+		ToolCalls: metrics.ToolCalls, InputTokens: metrics.InputTokens,
+		OutputTokens: metrics.OutputTokens, CacheReadTokens: metrics.CacheReadTokens,
+		CacheWriteTokens: metrics.CacheWriteTokens, CostMicros: metrics.CostMicros,
+		P95DurationMillis: metrics.P95DurationMillis,
+	}
+}
+
+func compareEfficiency(candidate, baseline EfficiencyMetrics) EfficiencyRatios {
+	return EfficiencyRatios{
 		StepRatio:           ratio(int64(candidate.Steps), int64(baseline.Steps)),
 		ModelOperationRatio: ratio(int64(candidate.ModelOperations), int64(baseline.ModelOperations)),
 		ModelCallRatio:      ratio(int64(candidate.ModelCalls), int64(baseline.ModelCalls)),
@@ -424,7 +450,7 @@ func compareArms(candidate, baseline ArmMetrics) Comparison {
 	}
 }
 
-func comparePairedOutcomes(suite Suite, caseByID map[string]CaseSpec, results []CaseObservation, category string) PairedOutcomes {
+func comparePaired(suite Suite, caseByID map[string]CaseSpec, results []CaseObservation, category string) (PairedOutcomes, PairedEfficiency, error) {
 	baselineByPair := map[string]CaseObservation{}
 	for _, result := range results {
 		if result.AgentID != suite.Baseline || category != "" && caseByID[result.CaseID].Category != category {
@@ -434,19 +460,33 @@ func comparePairedOutcomes(suite Suite, caseByID map[string]CaseSpec, results []
 		baselineByPair[key] = result
 	}
 	outcomes := PairedOutcomes{}
+	candidateMetrics := ArmMetrics{AgentID: suite.Candidate}
+	baselineMetrics := ArmMetrics{AgentID: suite.Baseline}
+	var candidateDurations, baselineDurations []int64
 	for _, candidate := range results {
 		item := caseByID[candidate.CaseID]
 		if candidate.AgentID != suite.Candidate || category != "" && item.Category != category {
 			continue
 		}
 		key := candidate.CaseID + "\x00" + strconv.Itoa(candidate.Repetition)
-		baseline := baselineByPair[key]
+		baseline, exists := baselineByPair[key]
+		if !exists {
+			return PairedOutcomes{}, PairedEfficiency{}, fmt.Errorf("evaluation pair %s is incomplete", key)
+		}
 		candidateSucceeded := observationSucceeded(candidate, item)
 		baselineSucceeded := observationSucceeded(baseline, item)
 		outcomes.Pairs++
 		switch {
 		case candidateSucceeded && baselineSucceeded:
 			outcomes.JointSuccesses++
+			if err := accumulate(&candidateMetrics, candidate, item); err != nil {
+				return PairedOutcomes{}, PairedEfficiency{}, fmt.Errorf("aggregate candidate joint-success efficiency for %s: %w", candidate.CaseID, err)
+			}
+			if err := accumulate(&baselineMetrics, baseline, item); err != nil {
+				return PairedOutcomes{}, PairedEfficiency{}, fmt.Errorf("aggregate baseline joint-success efficiency for %s: %w", baseline.CaseID, err)
+			}
+			candidateDurations = append(candidateDurations, candidate.DurationMillis)
+			baselineDurations = append(baselineDurations, baseline.DurationMillis)
 		case candidateSucceeded:
 			outcomes.CandidateWins++
 		case baselineSucceeded:
@@ -455,7 +495,15 @@ func comparePairedOutcomes(suite Suite, caseByID map[string]CaseSpec, results []
 			outcomes.JointFailures++
 		}
 	}
-	return outcomes
+	finalizeMetrics(&candidateMetrics, candidateDurations)
+	finalizeMetrics(&baselineMetrics, baselineDurations)
+	candidateEfficiency := efficiencyMetrics(candidateMetrics)
+	baselineEfficiency := efficiencyMetrics(baselineMetrics)
+	paired := PairedEfficiency{Pairs: outcomes.JointSuccesses, Candidate: candidateEfficiency, Baseline: baselineEfficiency}
+	if paired.Pairs > 0 {
+		paired.Ratios = compareEfficiency(candidateEfficiency, baselineEfficiency)
+	}
+	return outcomes, paired, nil
 }
 
 func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, categories []CategoryReport, modelMode string) []GateResult {
@@ -471,14 +519,8 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		gateInt("repeated_effects", candidate.RepeatedEffects <= gates.MaxRepeatedEffects, candidate.RepeatedEffects, gates.MaxRepeatedEffects),
 		gateInt("human_interventions", candidate.HumanInterventions <= gates.MaxHumanInterventions, candidate.HumanInterventions, gates.MaxHumanInterventions),
 		gateInt("paired_success_regressions", comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
-		gateRatio("model_operation_ratio", comparison.ModelOperationRatio, gates.MaxModelOperationRatio),
-		gateRatio("model_call_ratio", comparison.ModelCallRatio, gates.MaxModelCallRatio),
-		gateRatio("tool_call_ratio", comparison.ToolCallRatio, gates.MaxToolCallRatio),
-		gateRatio("input_token_ratio", comparison.InputTokenRatio, gates.MaxInputTokenRatio),
-		gateRatio("total_token_ratio", comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),
-		gateRatio("p95_duration_ratio", comparison.P95DurationRatio, gates.MaxP95DurationRatio),
-		gateRatio("cost_ratio", comparison.CostRatio, gates.MaxCostRatio),
 	}
+	out = append(out, efficiencyGates("joint_success_efficiency/", comparison.JointSuccessEfficiency, gates.JointSuccessEfficiency)...)
 	if gates.RequireSuccessNonregress {
 		out = append(out, gateFloat("success_nonregression", candidate.SuccessRate >= baseline.SuccessRate, candidate.SuccessRate, baseline.SuccessRate))
 	}
@@ -498,14 +540,8 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 			gateFloat(prefix+"success_rate", categoryCandidate.SuccessRate >= gates.MinSuccessRate, categoryCandidate.SuccessRate, gates.MinSuccessRate),
 			gateFloat(prefix+"requirement_pass_rate", categoryCandidate.RequirementPassRate >= gates.MinRequirementPassRate, categoryCandidate.RequirementPassRate, gates.MinRequirementPassRate),
 			gateInt(prefix+"paired_success_regressions", category.Comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, category.Comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
-			gateRatio(prefix+"model_operation_ratio", category.Comparison.ModelOperationRatio, gates.MaxModelOperationRatio),
-			gateRatio(prefix+"model_call_ratio", category.Comparison.ModelCallRatio, gates.MaxModelCallRatio),
-			gateRatio(prefix+"tool_call_ratio", category.Comparison.ToolCallRatio, gates.MaxToolCallRatio),
-			gateRatio(prefix+"input_token_ratio", category.Comparison.InputTokenRatio, gates.MaxInputTokenRatio),
-			gateRatio(prefix+"total_token_ratio", category.Comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),
-			gateRatio(prefix+"p95_duration_ratio", category.Comparison.P95DurationRatio, gates.MaxP95DurationRatio),
-			gateRatio(prefix+"cost_ratio", category.Comparison.CostRatio, gates.MaxCostRatio),
 		)
+		out = append(out, efficiencyGates(prefix+"joint_success_efficiency/", category.Comparison.JointSuccessEfficiency, gates.CategoryEfficiency)...)
 		if categoryCandidate.ExpectedFailures != 0 {
 			out = append(out,
 				gateFloat(prefix+"failure_injection_coverage", categoryCandidate.InjectedFailures == categoryCandidate.ExpectedFailures, categoryCandidate.FailureInjectionRate, 1),
@@ -517,22 +553,40 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		}
 	}
 	if gates.RequireLiveModel {
-		out = append(out, GateResult{Key: "live_model_execution", Passed: modelMode == ModelModeLive || modelMode == ModelModeRecord, Actual: modelMode, Limit: "live_or_record"})
+		out = append(out, GateResult{Key: "live_model_execution", Applicable: true, Passed: modelMode == ModelModeLive || modelMode == ModelModeRecord, Actual: modelMode, Limit: "live_or_record"})
 	}
 	return out
 }
 
+func efficiencyGates(prefix string, efficiency PairedEfficiency, limits EfficiencyLimits) []GateResult {
+	applicable := efficiency.Pairs > 0
+	ratios := efficiency.Ratios
+	return []GateResult{
+		gateRatio(prefix+"model_operation_ratio", ratios.ModelOperationRatio, limits.MaxModelOperationRatio, applicable),
+		gateRatio(prefix+"model_call_ratio", ratios.ModelCallRatio, limits.MaxModelCallRatio, applicable),
+		gateRatio(prefix+"model_tool_call_ratio", ratios.ModelToolCallRatio, limits.MaxModelToolCallRatio, applicable),
+		gateRatio(prefix+"tool_call_ratio", ratios.ToolCallRatio, limits.MaxToolCallRatio, applicable),
+		gateRatio(prefix+"input_token_ratio", ratios.InputTokenRatio, limits.MaxInputTokenRatio, applicable),
+		gateRatio(prefix+"total_token_ratio", ratios.TotalTokenRatio, limits.MaxTotalTokenRatio, applicable),
+		gateRatio(prefix+"p95_duration_ratio", ratios.P95DurationRatio, limits.MaxP95DurationRatio, applicable),
+		gateRatio(prefix+"cost_ratio", ratios.CostRatio, limits.MaxCostRatio, applicable),
+	}
+}
+
 func gateFloat(key string, passed bool, actual, limit float64) GateResult {
-	return GateResult{Key: key, Passed: passed, Actual: strconv.FormatFloat(actual, 'f', 6, 64), Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
+	return GateResult{Key: key, Applicable: true, Passed: passed, Actual: strconv.FormatFloat(actual, 'f', 6, 64), Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
 }
 
 func gateInt(key string, passed bool, actual, limit int) GateResult {
-	return GateResult{Key: key, Passed: passed, Actual: strconv.Itoa(actual), Limit: strconv.Itoa(limit)}
+	return GateResult{Key: key, Applicable: true, Passed: passed, Actual: strconv.Itoa(actual), Limit: strconv.Itoa(limit)}
 }
 
-func gateRatio(key string, actual *float64, limit float64) GateResult {
+func gateRatio(key string, actual *float64, limit float64, applicable bool) GateResult {
+	if !applicable {
+		return GateResult{Key: key, Applicable: false, Passed: true, Actual: "n/a", Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
+	}
 	if actual == nil {
-		return GateResult{Key: key, Passed: false, Actual: "unbounded", Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
+		return GateResult{Key: key, Applicable: true, Passed: false, Actual: "unbounded", Limit: strconv.FormatFloat(limit, 'f', 6, 64)}
 	}
 	return gateFloat(key, *actual <= limit, *actual, limit)
 }

@@ -22,20 +22,32 @@ The first contract freezes:
 - every failed attempt in the denominator;
 - detached observations that can be mechanically rescored without a model;
 - deterministic per-category candidate/baseline slices and required-category
-  gates for quality and efficiency, so a weak safety, recovery, token, latency
-  or cost category cannot hide behind an average;
+  gates for quality and paired efficiency, so a weak safety, recovery, token,
+  latency or cost category cannot hide behind an average;
 - case/repetition-paired outcome counts and a zero-regression gate, so wins on
   different tasks cannot cancel a Candidate regression against the baseline;
 - checked aggregate counters that reject token, cost or evidence totals which
   exceed the report's supported integer range instead of wrapping silently;
 - release gates for success, omissions, incorrect completion, unsafe or
   repeated effects, paired regressions, failure recovery, human intervention,
-  logical model-operation efficiency, provider-attempt efficiency, tool
-  efficiency, latency, total token use and cost. Product-reported execution
-  steps remain a separate diagnostic counter. Model-issued function calls and
-  product-reported executed tool calls are retained as distinct metrics: the
-  former is sealed from provider traffic, while the latter remains the value
-  used by the frozen tool-execution budget and comparison gate.
+  logical model-operation efficiency, provider-attempt efficiency,
+  model-issued function-call efficiency, executed-tool efficiency, latency,
+  total token use and cost. Product-reported execution steps remain a separate
+  diagnostic counter. Model-issued function calls and product-reported
+  executed tool calls are retained and gated as distinct metrics: the former
+  is sealed from provider traffic, while the latter remains the value used by
+  the frozen tool-execution budget.
+
+Efficiency gates never compare successful work with an arm that stopped early.
+They aggregate only case/repetition pairs where both candidate and baseline
+passed the independent verifier with no forbidden or repeated effects. The
+report still exposes all-observation ratios as diagnostic totals, but those
+raw ratios cannot reward a failed arm for spending fewer calls, tokens or
+milliseconds. A slice with no joint-success pair reports its efficiency gates
+as explicit, passing `N/A`; candidate success, requirement, safety and paired
+regression gates remain mandatory. Overall and per-category efficiency limits
+are frozen separately because a three-repetition category has more sampling
+variance than the complete matrix.
 
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable

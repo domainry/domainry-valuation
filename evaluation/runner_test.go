@@ -359,7 +359,12 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 		// The scorer's duration gate is covered by deterministic unit tests. A single
 		// subprocess sample here is scheduler-sensitive, so it must not make this
 		// record/replay integration test flaky.
-		Gates: Gates{RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{
+			RequiredCategories: []string{"repair"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0,
+			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
+			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
+			RequireSuccessNonregress: true,
+		},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {
@@ -573,7 +578,12 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		// The scorer's duration gate is covered by deterministic unit tests. A single
 		// subprocess sample here is scheduler-sensitive, so it must not make this
 		// record/replay integration test flaky.
-		Gates: Gates{RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0, MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1, RequireSuccessNonregress: true},
+		Gates: Gates{
+			RequiredCategories: []string{"governed_effect"}, MinSuccessRate: 1, MinRequirementPassRate: 1, MinFailureRecoveryRate: 1, MaxHumanInterventions: 0,
+			JointSuccessEfficiency:   EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
+			CategoryEfficiency:       EfficiencyLimits{MaxModelOperationRatio: 1, MaxModelCallRatio: 1, MaxModelToolCallRatio: 1, MaxToolCallRatio: 1, MaxInputTokenRatio: 1, MaxTotalTokenRatio: 1, MaxP95DurationRatio: 100, MaxCostRatio: 1},
+			RequireSuccessNonregress: true,
+		},
 	}
 	suite, err = SealSuite(suite)
 	if err != nil {

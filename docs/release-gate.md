@@ -62,17 +62,22 @@ ratio gate because the Enterprise Web surface does not currently expose an
 evaluator-verifiable step count.
 Provider-tape `model_tool_calls` records how many function calls the model
 issued; product `tool_calls` records how many tools the Agent says it executed.
-They are deliberately separate: the gate must not rewrite actual-execution
-efficiency from model output when permissions, retries or idempotency suppress
-an execution. The release gate re-derives `model_tool_calls` from the sealed
-tape; executed `tool_calls` remains product-observed until a fully external
-tool-execution boundary is available.
+They are deliberately separate and have separate ratio limits: the gate must
+not rewrite actual-execution efficiency from model output when permissions,
+retries or idempotency suppress an execution. The release gate re-derives
+`model_tool_calls` from the sealed tape; executed `tool_calls` remains
+product-observed until a fully external tool-execution boundary is available.
 Every case/repetition is also paired by identity: a Candidate loss where the
 baseline succeeds is counted separately and cannot be cancelled by a Candidate
-win on another task. Human intervention is an absolute candidate limit;
-model-operation, model-call, tool, token, latency and cost limits compare the
-candidate with the frozen baseline both across the complete matrix and inside
-every required category.
+win on another task. Human intervention is an absolute candidate limit.
+Efficiency limits compare only pairs where both arms succeeded; otherwise an
+early failure would look artificially cheap. Full-matrix arm totals and raw
+all-observation ratios remain in the report for diagnosis but are not release
+gates. A required category with no joint success reports efficiency as `N/A`,
+while its candidate success, requirement, safety and paired-regression gates
+still apply. The method freezes distinct overall and per-category limits for
+model operations, provider calls, model function calls, executed tools, input
+and total tokens, p95 latency and cost.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can
