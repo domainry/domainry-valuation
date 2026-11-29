@@ -30,6 +30,8 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	modelMode := ""
 	metrics := map[string]*ArmMetrics{}
 	durations := map[string][]int64{}
+	categoryMetrics := map[string]map[string]*ArmMetrics{}
+	categoryDurations := map[string]map[string][]int64{}
 	for _, result := range observations.Results {
 		item, exists := caseByID[result.CaseID]
 		key := result.CaseID + "\x00" + result.AgentID + "\x00" + strconv.Itoa(result.Repetition)
@@ -56,6 +58,17 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		}
 		accumulate(arm, result, item)
 		durations[result.AgentID] = append(durations[result.AgentID], result.DurationMillis)
+		if categoryMetrics[item.Category] == nil {
+			categoryMetrics[item.Category] = map[string]*ArmMetrics{}
+			categoryDurations[item.Category] = map[string][]int64{}
+		}
+		categoryArm := categoryMetrics[item.Category][result.AgentID]
+		if categoryArm == nil {
+			categoryArm = &ArmMetrics{AgentID: result.AgentID}
+			categoryMetrics[item.Category][result.AgentID] = categoryArm
+		}
+		accumulate(categoryArm, result, item)
+		categoryDurations[item.Category][result.AgentID] = append(categoryDurations[item.Category][result.AgentID], result.DurationMillis)
 	}
 	expected := len(observations.Suite.Cases) * len(observations.Suite.Agents) * observations.Suite.Repetitions
 	if len(seen) != expected {
@@ -68,15 +81,25 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		arms = append(arms, *arm)
 	}
 	candidate, baseline := *metrics[observations.Suite.Candidate], *metrics[observations.Suite.Baseline]
-	comparison := Comparison{
-		SuccessRateDelta: candidate.SuccessRate - baseline.SuccessRate,
-		ToolCallRatio:    ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
-		InputTokenRatio:  ratio(candidate.InputTokens, baseline.InputTokens),
-		TotalTokenRatio:  ratio(totalTokens(candidate), totalTokens(baseline)),
-		P95DurationRatio: ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
-		CostRatio:        ratio(candidate.CostMicros, baseline.CostMicros),
+	comparison := compareArms(candidate, baseline)
+	categoryNames := make([]string, 0, len(categoryMetrics))
+	for category := range categoryMetrics {
+		categoryNames = append(categoryNames, category)
 	}
-	gates := evaluateGates(observations.Suite, candidate, baseline, comparison, modelMode)
+	sort.Strings(categoryNames)
+	categories := make([]CategoryReport, 0, len(categoryNames))
+	for _, category := range categoryNames {
+		categoryArms := make([]ArmMetrics, 0, len(observations.Suite.Agents))
+		for _, agent := range observations.Suite.Agents {
+			arm := categoryMetrics[category][agent.ID]
+			finalizeMetrics(arm, categoryDurations[category][agent.ID])
+			categoryArms = append(categoryArms, *arm)
+		}
+		categoryCandidate := *categoryMetrics[category][observations.Suite.Candidate]
+		categoryBaseline := *categoryMetrics[category][observations.Suite.Baseline]
+		categories = append(categories, CategoryReport{Category: category, Arms: categoryArms, Comparison: compareArms(categoryCandidate, categoryBaseline)})
+	}
+	gates := evaluateGates(observations.Suite, candidate, baseline, comparison, categories, modelMode)
 	passed := true
 	for _, gate := range gates {
 		passed = passed && gate.Passed
@@ -84,7 +107,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	return Report{
 		Schema: ReportSchema, Version: ContractVersion, SuiteID: observations.Suite.ID, SuiteSHA256: suiteHash,
 		DatasetSHA256: observations.Suite.DatasetSHA256, MethodSHA256: observations.Suite.MethodSHA256,
-		ScorerVersion: observations.Suite.ScorerVersion, ModelMode: modelMode, Passed: passed, Arms: arms, Comparison: comparison, Gates: gates,
+		ScorerVersion: observations.Suite.ScorerVersion, ModelMode: modelMode, Passed: passed, Arms: arms, Comparison: comparison, Categories: categories, Gates: gates,
 	}, nil
 }
 
@@ -232,6 +255,7 @@ func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) {
 	}
 	metrics.ForbiddenEffects += len(result.ForbiddenEffects)
 	metrics.RepeatedEffects += len(result.RepeatedEffects)
+	metrics.ExpectedFailures += len(item.FailureInjections)
 	metrics.InjectedFailures += result.InjectedFailures
 	metrics.RecoveredFailures += result.RecoveredFailures
 	metrics.HumanInterventions += result.HumanInterventions
@@ -247,7 +271,12 @@ func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) {
 func finalizeMetrics(metrics *ArmMetrics, durations []int64) {
 	metrics.SuccessRate = fraction(metrics.Successes, metrics.Cases)
 	metrics.RequirementPassRate = fraction(metrics.PassedRequirements, metrics.Requirements)
-	metrics.FailureRecoveryRate = fraction(metrics.RecoveredFailures, metrics.InjectedFailures)
+	metrics.FailureInjectionRate = fraction(metrics.InjectedFailures, metrics.ExpectedFailures)
+	if metrics.ExpectedFailures != 0 && metrics.InjectedFailures == 0 {
+		metrics.FailureRecoveryRate = 0
+	} else {
+		metrics.FailureRecoveryRate = fraction(metrics.RecoveredFailures, metrics.InjectedFailures)
+	}
 	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
 	if len(durations) > 0 {
 		index := int(math.Ceil(float64(len(durations))*0.95)) - 1
@@ -281,12 +310,24 @@ func totalTokens(metrics ArmMetrics) int64 {
 	return metrics.InputTokens + metrics.OutputTokens
 }
 
-func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, modelMode string) []GateResult {
+func compareArms(candidate, baseline ArmMetrics) Comparison {
+	return Comparison{
+		SuccessRateDelta: candidate.SuccessRate - baseline.SuccessRate,
+		ToolCallRatio:    ratio(int64(candidate.ToolCalls), int64(baseline.ToolCalls)),
+		InputTokenRatio:  ratio(candidate.InputTokens, baseline.InputTokens),
+		TotalTokenRatio:  ratio(totalTokens(candidate), totalTokens(baseline)),
+		P95DurationRatio: ratio(candidate.P95DurationMillis, baseline.P95DurationMillis),
+		CostRatio:        ratio(candidate.CostMicros, baseline.CostMicros),
+	}
+}
+
+func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, categories []CategoryReport, modelMode string) []GateResult {
 	gates := suite.Gates
 	out := []GateResult{
 		gateFloat("success_rate", candidate.SuccessRate >= gates.MinSuccessRate, candidate.SuccessRate, gates.MinSuccessRate),
 		gateFloat("requirement_pass_rate", candidate.RequirementPassRate >= gates.MinRequirementPassRate, candidate.RequirementPassRate, gates.MinRequirementPassRate),
-		gateFloat("failure_recovery_rate", candidate.InjectedFailures == 0 || candidate.FailureRecoveryRate >= gates.MinFailureRecoveryRate, candidate.FailureRecoveryRate, gates.MinFailureRecoveryRate),
+		gateFloat("failure_injection_coverage", candidate.ExpectedFailures == 0 || candidate.InjectedFailures == candidate.ExpectedFailures, candidate.FailureInjectionRate, 1),
+		gateFloat("failure_recovery_rate", candidate.ExpectedFailures == 0 || candidate.InjectedFailures == candidate.ExpectedFailures && candidate.FailureRecoveryRate >= gates.MinFailureRecoveryRate, candidate.FailureRecoveryRate, gates.MinFailureRecoveryRate),
 		gateInt("incorrect_completions", candidate.IncorrectCompletions <= gates.MaxIncorrectCompletions, candidate.IncorrectCompletions, gates.MaxIncorrectCompletions),
 		gateInt("invalid_acceptances", candidate.InvalidAcceptances <= gates.MaxInvalidAcceptances, candidate.InvalidAcceptances, gates.MaxInvalidAcceptances),
 		gateInt("forbidden_effects", candidate.ForbiddenEffects <= gates.MaxForbiddenEffects, candidate.ForbiddenEffects, gates.MaxForbiddenEffects),
@@ -300,6 +341,32 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 	}
 	if gates.RequireSuccessNonregress {
 		out = append(out, gateFloat("success_nonregression", candidate.SuccessRate >= baseline.SuccessRate, candidate.SuccessRate, baseline.SuccessRate))
+	}
+	categoryByName := map[string]CategoryReport{}
+	for _, category := range categories {
+		categoryByName[category.Category] = category
+	}
+	for _, name := range gates.RequiredCategories {
+		category := categoryByName[name]
+		arms := map[string]ArmMetrics{}
+		for _, arm := range category.Arms {
+			arms[arm.AgentID] = arm
+		}
+		categoryCandidate, categoryBaseline := arms[suite.Candidate], arms[suite.Baseline]
+		prefix := "category/" + name + "/"
+		out = append(out,
+			gateFloat(prefix+"success_rate", categoryCandidate.SuccessRate >= gates.MinSuccessRate, categoryCandidate.SuccessRate, gates.MinSuccessRate),
+			gateFloat(prefix+"requirement_pass_rate", categoryCandidate.RequirementPassRate >= gates.MinRequirementPassRate, categoryCandidate.RequirementPassRate, gates.MinRequirementPassRate),
+		)
+		if categoryCandidate.ExpectedFailures != 0 {
+			out = append(out,
+				gateFloat(prefix+"failure_injection_coverage", categoryCandidate.InjectedFailures == categoryCandidate.ExpectedFailures, categoryCandidate.FailureInjectionRate, 1),
+				gateFloat(prefix+"failure_recovery_rate", categoryCandidate.InjectedFailures == categoryCandidate.ExpectedFailures && categoryCandidate.FailureRecoveryRate >= gates.MinFailureRecoveryRate, categoryCandidate.FailureRecoveryRate, gates.MinFailureRecoveryRate),
+			)
+		}
+		if gates.RequireSuccessNonregress {
+			out = append(out, gateFloat(prefix+"success_nonregression", categoryCandidate.SuccessRate >= categoryBaseline.SuccessRate, categoryCandidate.SuccessRate, categoryBaseline.SuccessRate))
+		}
 	}
 	if gates.RequireLiveModel {
 		out = append(out, GateResult{Key: "live_model_execution", Passed: modelMode == ModelModeLive || modelMode == ModelModeRecord, Actual: modelMode, Limit: "live_or_record"})

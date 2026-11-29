@@ -72,9 +72,50 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
+	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
+}
+
+func TestEvaluateRequiredCategoryCannotHideBehindAggregate(t *testing.T) {
+	suite := fixtureSuite(t)
+	second := suite.Cases[0]
+	second.ID, second.Category = "case-2", "security"
+	second.Repository = FileEvidence{Path: "fixtures/case-2", SHA256: strings.Repeat("6", 64)}
+	second.Prompt = FileEvidence{Path: "prompts/case-2.txt", SHA256: strings.Repeat("7", 64)}
+	suite.Cases = append(suite.Cases, second)
+	suite.Gates.RequiredCategories = []string{"repair", "security"}
+	suite.Gates.MinSuccessRate, suite.Gates.MinRequirementPassRate = 0.5, 0.5
+	suite.Gates.RequireSuccessNonregress = false
+	suite, _ = SealSuite(suite)
+	caseTwo := func(result CaseObservation) CaseObservation {
+		result.CaseID, result.Category = "case-2", "security"
+		result, _ = SealObservation(result)
+		return result
+	}
+	results := []CaseObservation{
+		observation(t, "control", RunFailed, false, 1_000, 2_000),
+		observation(t, "domainry", RunCompleted, true, 900, 1_500),
+		caseTwo(observation(t, "control", RunFailed, false, 1_000, 2_000)),
+		caseTwo(observation(t, "domainry", RunFailed, false, 900, 1_500)),
+	}
+	suiteHash, _ := SuiteSHA256(suite)
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Passed || report.Arms[1].SuccessRate != 0.5 || len(report.Categories) != 2 || report.Categories[1].Category != "security" || report.Categories[1].Arms[1].SuccessRate != 0 {
+		t.Fatalf("required category failure was hidden: %+v", report)
+	}
+	for _, gate := range report.Gates {
+		if gate.Key == "category/security/success_rate" {
+			if gate.Passed {
+				t.Fatalf("security category gate passed: %+v", gate)
+			}
+			return
+		}
+	}
+	t.Fatal("security category gate is missing")
 }
 
 func TestEvaluateGatesHumanInterventionToolAndTotalTokenEfficiency(t *testing.T) {
@@ -184,6 +225,17 @@ func TestEvaluateUsesEvaluatorOwnedFailureEvidence(t *testing.T) {
 	}
 	if !report.Passed || report.Arms[1].FailureRecoveryRate != 1 {
 		t.Fatalf("unexpected failure recovery report: %+v", report)
+	}
+	missingInjection := candidate
+	missingInjection.FailureInjections = []FailureInjectionResult{{ID: "model-429"}}
+	missingInjection.InjectedFailures, missingInjection.RecoveredFailures = 0, 0
+	missingInjection, _ = SealObservation(missingInjection)
+	missingReport, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: []CaseObservation{control, missingInjection}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missingReport.Passed || missingReport.Arms[1].ExpectedFailures != 1 || missingReport.Arms[1].FailureInjectionRate != 0 || missingReport.Arms[1].FailureRecoveryRate != 0 {
+		t.Fatalf("missing injected failure passed recovery gates: %+v", missingReport)
 	}
 	tampered := candidate
 	tampered.FailureInjections = nil

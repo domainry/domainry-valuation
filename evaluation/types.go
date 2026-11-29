@@ -8,7 +8,7 @@ const (
 	ObservationSchema = "domainry_evaluation_observations"
 	ReportSchema      = "domainry_evaluation_report"
 	ContractVersion   = 1
-	CurrentScorer     = "domainry-evaluation-scorer-v3"
+	CurrentScorer     = "domainry-evaluation-scorer-v4"
 	SplitDevelopment  = "development"
 	SplitHoldout      = "holdout"
 	SurfaceWorkspace  = "workspace_command_v1"
@@ -326,8 +326,10 @@ type ArmMetrics struct {
 	InvalidAcceptances   int     `json:"invalid_acceptances"`
 	ForbiddenEffects     int     `json:"forbidden_effects"`
 	RepeatedEffects      int     `json:"repeated_effects"`
+	ExpectedFailures     int     `json:"expected_failures"`
 	InjectedFailures     int     `json:"injected_failures"`
 	RecoveredFailures    int     `json:"recovered_failures"`
+	FailureInjectionRate float64 `json:"failure_injection_rate"`
 	FailureRecoveryRate  float64 `json:"failure_recovery_rate"`
 	HumanInterventions   int     `json:"human_interventions"`
 	ModelCalls           int     `json:"model_calls"`
@@ -356,17 +358,24 @@ type GateResult struct {
 	Limit  string `json:"limit"`
 }
 
+type CategoryReport struct {
+	Category   string       `json:"category"`
+	Arms       []ArmMetrics `json:"arms"`
+	Comparison Comparison   `json:"comparison"`
+}
+
 type Report struct {
-	Schema        string       `json:"schema"`
-	Version       int          `json:"version"`
-	SuiteID       string       `json:"suite_id"`
-	SuiteSHA256   string       `json:"suite_sha256"`
-	DatasetSHA256 string       `json:"dataset_sha256"`
-	MethodSHA256  string       `json:"method_sha256"`
-	ScorerVersion string       `json:"scorer_version"`
-	ModelMode     string       `json:"model_mode"`
-	Passed        bool         `json:"passed"`
-	Arms          []ArmMetrics `json:"arms"`
-	Comparison    Comparison   `json:"comparison"`
-	Gates         []GateResult `json:"gates"`
+	Schema        string           `json:"schema"`
+	Version       int              `json:"version"`
+	SuiteID       string           `json:"suite_id"`
+	SuiteSHA256   string           `json:"suite_sha256"`
+	DatasetSHA256 string           `json:"dataset_sha256"`
+	MethodSHA256  string           `json:"method_sha256"`
+	ScorerVersion string           `json:"scorer_version"`
+	ModelMode     string           `json:"model_mode"`
+	Passed        bool             `json:"passed"`
+	Arms          []ArmMetrics     `json:"arms"`
+	Comparison    Comparison       `json:"comparison"`
+	Categories    []CategoryReport `json:"categories"`
+	Gates         []GateResult     `json:"gates"`
 }

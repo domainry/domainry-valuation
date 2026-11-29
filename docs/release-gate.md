@@ -31,9 +31,12 @@ The gate sequence is:
 4. Seal the package once; asset drift after sealing is an error.
 5. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
 6. Invoke `domainry-evaluation gate -input observations.json -artifacts-root <run-root>`.
+   Every required category is gated independently, and every declared transient
+   failure must actually be injected before its recovery evidence can pass.
 7. Publish the sealed suite, observations, report and artifact hashes together.
 
-The mechanical gate rejects regressions in success or requirements, incorrect
+The mechanical gate rejects regressions in success or requirements, category
+failures hidden by aggregate averages, missing failure injection, incorrect
 completion, invalid acceptance, forbidden or repeated effects, failed recovery,
 human intervention, tool calls, input and total tokens, p95 latency, or cost.
 Human intervention is an absolute candidate limit; tool, token, latency and cost

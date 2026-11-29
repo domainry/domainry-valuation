@@ -16,6 +16,8 @@ The first contract freezes:
 - independent verifier requirements and evidence;
 - every failed attempt in the denominator;
 - detached observations that can be mechanically rescored without a model;
+- deterministic per-category candidate/baseline slices and required-category
+  gates, so a weak safety or recovery category cannot hide behind an average;
 - release gates for success, omissions, incorrect completion, unsafe or
   repeated effects, failure recovery, human intervention, tool efficiency,
   latency, total token use and cost.
@@ -52,7 +54,8 @@ For both surfaces the runner:
 - injects declared transient model failures from an evaluator-owned local
   proxy, so the Agent cannot self-report whether a failure happened or whether
   it recovered; recovery requires a later 2xx provider response, not merely a
-  later retry attempt;
+  later retry attempt, and declared injections must reach 100% coverage before
+  recovery gates can pass;
 - records sanitized model-response tapes bound to the exact dataset, method and
   complete suite hashes, and replays them only when every normalized request
   matches in sequence;
