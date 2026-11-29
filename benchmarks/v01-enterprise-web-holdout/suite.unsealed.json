@@ -171,7 +171,7 @@
       }
     ],
     "environment": {
-      "DOMAINRY_EVALUATION_PRODUCT_ADDRESS": "${address}",
+      "DOMAINRY_EVALUATION_PRODUCT_ADDRESS": "${host}",
       "DOMAINRY_EVALUATION_PRODUCT_PORT": "${port}",
       "DOMAINRY_EVALUATION_PRODUCT_DATABASE": "${database_path}",
       "DOMAINRY_EVALUATION_PRODUCT_FIXTURE": "${workspace}",

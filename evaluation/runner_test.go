@@ -43,6 +43,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		return
 	}
 	address := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_ADDRESS")
+	host := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_HOST")
 	loginID, password := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_LOGIN_ID"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_PASSWORD")
 	if os.Getenv("DOMAINRY_EVALUATION_WEB_EXPECTATION") != "" {
 		t.Fatal("evaluator-only expectation reached product process")
@@ -52,6 +53,9 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 	}
 	if port := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_PORT"); port == "" || !strings.HasSuffix(address, ":"+port) {
 		t.Fatal("product port placeholder was projected incorrectly")
+	}
+	if host != "127.0.0.1" {
+		t.Fatal("product host placeholder was projected incorrectly")
 	}
 	if info, err := os.Stat(os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_SECRET_ROOT")); err != nil || !info.IsDir() {
 		t.Fatal("ephemeral product secret root is unavailable")
@@ -547,6 +551,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			}},
 			Environment: map[string]string{
 				"DOMAINRY_EVALUATION_WEB_TEST_ADDRESS":          "${address}",
+				"DOMAINRY_EVALUATION_WEB_TEST_HOST":             "${host}",
 				"DOMAINRY_EVALUATION_WEB_TEST_PORT":             "${port}",
 				"DOMAINRY_EVALUATION_WEB_TEST_SECRET_ROOT":      "${secret_root}",
 				"DOMAINRY_EVALUATION_WEB_TEST_DEFAULT_LOGIN_ID": "${default_login_id}",

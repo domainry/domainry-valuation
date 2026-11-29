@@ -172,7 +172,7 @@ func validateSurface(suite Suite) error {
 		seen[name] = true
 	}
 	allowed := map[string]bool{
-		"address": true, "port": true, "base_url": true, "run_root": true, "secret_root": true, "workspace": true, "database_path": true,
+		"address": true, "host": true, "port": true, "base_url": true, "run_root": true, "secret_root": true, "workspace": true, "database_path": true,
 		"model_provider": true, "model_protocol": true, "model": true, "model_fingerprint": true, "model_base_url": true,
 		"model_credential": true, "reasoning_effort": true, "context_tokens": true, "output_tokens": true,
 		"default_login_id": true, "default_login_password": true, "login_id": true, "login_password": true,

@@ -170,7 +170,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		if addressErr != nil {
 			return CaseObservation{}, addressErr
 		}
-		_, port, splitErr := net.SplitHostPort(address)
+		host, port, splitErr := net.SplitHostPort(address)
 		if splitErr != nil {
 			return CaseObservation{}, splitErr
 		}
@@ -180,7 +180,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		}
 		defer os.RemoveAll(secretRoot)
 		baseURL := "http://" + address
-		environment, environmentErr := webProcessEnvironment(suite, item, agent, repetition, workspace, runRoot, secretRoot, address, port, baseURL, modelBaseURL, agentCredential, defaultLoginID, defaultLoginPassword, loginID, loginPassword, options)
+		environment, environmentErr := webProcessEnvironment(suite, item, agent, repetition, workspace, runRoot, secretRoot, address, host, port, baseURL, modelBaseURL, agentCredential, defaultLoginID, defaultLoginPassword, loginID, loginPassword, options)
 		if environmentErr != nil {
 			return CaseObservation{}, environmentErr
 		}
@@ -289,13 +289,13 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	return observation, nil
 }
 
-func webProcessEnvironment(suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, secretRoot, address, port, baseURL, modelBaseURL, credential, defaultLoginID, defaultLoginPassword, loginID, loginPassword string, options RunOptions) ([]string, error) {
+func webProcessEnvironment(suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, secretRoot, address, host, port, baseURL, modelBaseURL, credential, defaultLoginID, defaultLoginPassword, loginID, loginPassword string, options RunOptions) ([]string, error) {
 	environment, err := isolatedEnvironment(runRoot, "agent", options.AdditionalSafeEnvNames, "")
 	if err != nil {
 		return nil, err
 	}
 	values := map[string]any{
-		"address": address, "port": port, "base_url": baseURL, "run_root": runRoot, "secret_root": secretRoot, "workspace": workspace,
+		"address": address, "host": host, "port": port, "base_url": baseURL, "run_root": runRoot, "secret_root": secretRoot, "workspace": workspace,
 		"database_path":  filepath.Join(workspace, "evaluation.sqlite"),
 		"model_provider": suite.Model.Provider, "model_protocol": suite.Model.Protocol, "model": suite.Model.Model,
 		"model_fingerprint": suite.Model.Fingerprint, "model_base_url": modelBaseURL, "model_credential": credential,
