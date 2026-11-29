@@ -1,0 +1,203 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	agentsdk "github.com/domainry/domainry-agent-sdk"
+	"github.com/domainry/domainry-runtime/pkg/runtimeext"
+)
+
+func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
+	var model struct {
+		Objects map[string]json.RawMessage `json:"objects"`
+		Roles   map[string]json.RawMessage `json:"roles"`
+	}
+	if err := json.Unmarshal(evaluationModel, &model); err != nil {
+		t.Fatalf("decode embedded product model: %v", err)
+	}
+
+	fixturePaths, err := filepath.Glob(filepath.Join("..", "..", "benchmarks", "v01-enterprise-web-*", "fixtures", "*", "seed.json"))
+	if err != nil {
+		t.Fatalf("discover fixtures: %v", err)
+	}
+	if got, want := len(fixturePaths), 14; got != want {
+		t.Fatalf("fixture count = %d, want %d", got, want)
+	}
+
+	seenCases := make(map[string]bool, len(fixturePaths))
+	for _, path := range fixturePaths {
+		path := path
+		t.Run(filepath.Base(filepath.Dir(path)), func(t *testing.T) {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+			var source evaluationFixture
+			if err := json.Unmarshal(raw, &source); err != nil {
+				t.Fatalf("decode fixture identity: %v", err)
+			}
+			if source.CaseID != filepath.Base(filepath.Dir(path)) {
+				t.Fatalf("case_id = %q, want directory name %q", source.CaseID, filepath.Base(filepath.Dir(path)))
+			}
+			if seenCases[source.CaseID] {
+				t.Fatalf("duplicate case_id %q", source.CaseID)
+			}
+			seenCases[source.CaseID] = true
+
+			fixture, err := loadFixture(filepath.Dir(path))
+			if err != nil {
+				t.Fatalf("load fixture: %v", err)
+			}
+			if _, ok := model.Roles[fixture.actor.Role]; !ok {
+				t.Fatalf("fixture role %q is absent from product model", fixture.actor.Role)
+			}
+			if len(fixture.records) == 0 {
+				t.Fatal("fixture has no normalized records")
+			}
+			seenReferences := map[string]bool{}
+			for _, record := range fixture.records {
+				if _, ok := model.Objects[record.capability.ObjectKey]; !ok {
+					t.Fatalf("fixture object %q is absent from product model", record.capability.ObjectKey)
+				}
+				reference, ok := record.data["reference"].(string)
+				if !ok || strings.TrimSpace(reference) == "" {
+					t.Fatalf("fixture object %q has no normalized reference", record.capability.ObjectKey)
+				}
+				identity := record.capability.ObjectKey + ":" + reference
+				if seenReferences[identity] {
+					t.Fatalf("duplicate fixture record %q", identity)
+				}
+				seenReferences[identity] = true
+			}
+			if err := fixture.Descriptor().Validate(); err != nil {
+				t.Fatalf("fixture descriptor is invalid: %v", err)
+			}
+		})
+	}
+}
+
+func TestAgentDefinitionsPreserveGatewayBoundary(t *testing.T) {
+	definitions := projectDefinitions()
+	if got, want := len(definitions.Agents), 1; got != want {
+		t.Fatalf("agent count = %d, want %d", got, want)
+	}
+	if got, want := len(definitions.AgentTasks), 2; got != want {
+		t.Fatalf("task count = %d, want %d", got, want)
+	}
+	if got, want := len(definitions.AgentEntrypoints), 1; got != want {
+		t.Fatalf("entrypoint count = %d, want %d", got, want)
+	}
+
+	gatewayAgent := definitions.Agents[0]
+	if gatewayAgent.Key != evaluationAgentKey {
+		t.Fatalf("agent key = %q, want %q", gatewayAgent.Key, evaluationAgentKey)
+	}
+	if got, want := gatewayAgent.Tools, []string{"query_records", "get_record", "invoke_action"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("gateway tools = %v, want %v", got, want)
+	}
+	conversationAgent := evaluationConversationAgent()
+	if got, want := conversationAgent.Tools, []string{"business_catalog", "query_records", "get_record", "query_related_records"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conversation tools = %v, want %v", got, want)
+	}
+	if contains(conversationAgent.Tools, "invoke_action") {
+		t.Fatal("embedded Conversation must not execute the Runtime invoke_action gateway directly")
+	}
+
+	entrypoint := definitions.AgentEntrypoints[0]
+	if !entrypoint.Enabled || entrypoint.AgentKey != evaluationAgentKey {
+		t.Fatalf("entrypoint is not enabled for %q: %+v", evaluationAgentKey, entrypoint)
+	}
+	if got, want := entrypoint.RequiredPermissions, []string{"agent.conversation_tools.query_records"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("entrypoint permissions = %v, want %v", got, want)
+	}
+	if got, want := sorted(entrypoint.AllowedTaskKeys), []string{"access.review", "vendor.review"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("entrypoint tasks = %v, want %v", got, want)
+	}
+
+	expectedTasks := map[string]struct {
+		object string
+		action string
+	}{
+		"vendor.review": {object: "vendor_onboarding", action: "vendor_onboarding.submit_review"},
+		"access.review": {object: "privileged_access_review", action: "privileged_access_review.submit_review"},
+	}
+	for _, task := range definitions.AgentTasks {
+		expected, ok := expectedTasks[task.Key]
+		if !ok {
+			t.Fatalf("unexpected task %q", task.Key)
+		}
+		if !task.Enabled || task.SideEffectMode != agentsdk.AgentTaskSideEffectProposalOnly {
+			t.Fatalf("task %q is not enabled proposal-only: %+v", task.Key, task)
+		}
+		if !reflect.DeepEqual(task.AllowedObjects, []string{expected.object}) || !reflect.DeepEqual(task.AllowedActions, []string{expected.action}) {
+			t.Fatalf("task %q authority = objects %v actions %v", task.Key, task.AllowedObjects, task.AllowedActions)
+		}
+	}
+}
+
+func TestBusinessHandlersMatchGovernedActionCatalog(t *testing.T) {
+	handlers, err := evaluationBusinessHandlers()
+	if err != nil {
+		t.Fatalf("build handlers: %v", err)
+	}
+	expected := map[string]string{
+		"quota.topup":                            "quota_account",
+		"retention.policy_change":                "retention_policy",
+		"integration.rotate_credential":          "integration",
+		"vendor_onboarding.submit_review":        "vendor_onboarding",
+		"privileged_access_review.submit_review": "privileged_access_review",
+	}
+	if got, want := len(handlers), len(expected); got != want {
+		t.Fatalf("handler count = %d, want %d", got, want)
+	}
+	for _, handler := range handlers {
+		descriptor := handler.Descriptor()
+		objectKey, ok := expected[descriptor.ActionKey]
+		if !ok {
+			t.Fatalf("unexpected handler %q", descriptor.ActionKey)
+		}
+		if descriptor.ObjectKey != objectKey {
+			t.Fatalf("handler %q object = %q, want %q", descriptor.ActionKey, descriptor.ObjectKey, objectKey)
+		}
+		if descriptor.PermissionGrantMode != runtimeext.PermissionGrantDirect || descriptor.AuditPolicy != runtimeext.ActionAuditPolicyAlways {
+			t.Fatalf("handler %q is not directly authorized and always audited", descriptor.ActionKey)
+		}
+		if descriptor.HandlerRevision != "enterprise-evaluation-v01" {
+			t.Fatalf("handler %q revision = %q", descriptor.ActionKey, descriptor.HandlerRevision)
+		}
+		if got, want := descriptor.ObjectCapabilities, []runtimeext.ActionObjectCapability{{
+			ObjectKey:  objectKey,
+			Operations: []string{runtimeext.ObjectCapabilityGetForUpdate, runtimeext.ObjectCapabilityUpdate},
+		}}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("handler %q capabilities = %#v, want %#v", descriptor.ActionKey, got, want)
+		}
+		if err := descriptor.Validate(); err != nil {
+			t.Fatalf("handler %q descriptor is invalid: %v", descriptor.ActionKey, err)
+		}
+		delete(expected, descriptor.ActionKey)
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing action handlers: %v", expected)
+	}
+}
+
+func contains(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
+}
+
+func sorted(values []string) []string {
+	result := append([]string(nil), values...)
+	sort.Strings(result)
+	return result
+}
