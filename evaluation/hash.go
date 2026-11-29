@@ -40,13 +40,14 @@ func MethodSHA256(suite Suite) (string, error) {
 	}
 	projection := struct {
 		ScorerVersion       string
+		Repetitions         int
 		Candidate, Baseline string
 		Model               ModelSpec
 		Budget              Budget
 		Pricing             Pricing
 		Agents              []agentMethod
 		Gates               Gates
-	}{suite.ScorerVersion, suite.Candidate, suite.Baseline, suite.Model, suite.Budget, suite.Pricing, agents, suite.Gates}
+	}{suite.ScorerVersion, suite.Repetitions, suite.Candidate, suite.Baseline, suite.Model, suite.Budget, suite.Pricing, agents, suite.Gates}
 	return hashJSON(projection)
 }
 

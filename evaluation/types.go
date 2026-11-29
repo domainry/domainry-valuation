@@ -31,6 +31,7 @@ type Suite struct {
 	DatasetSHA256 string      `json:"dataset_sha256"`
 	MethodSHA256  string      `json:"method_sha256"`
 	ScorerVersion string      `json:"scorer_version"`
+	Repetitions   int         `json:"repetitions"`
 	Candidate     string      `json:"candidate"`
 	Baseline      string      `json:"baseline"`
 	Model         ModelSpec   `json:"model"`
@@ -152,6 +153,7 @@ type FailureInjectionResult struct {
 
 type CaseObservation struct {
 	CaseID             string                   `json:"case_id"`
+	Repetition         int                      `json:"repetition"`
 	Category           string                   `json:"category"`
 	AgentID            string                   `json:"agent_id"`
 	AgentStatus        string                   `json:"agent_status"`

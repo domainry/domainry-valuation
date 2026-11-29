@@ -25,7 +25,7 @@ func ValidateSuite(suite Suite) error {
 	if suite.Split == SplitHoldout && !suite.Frozen {
 		return fmt.Errorf("holdout suite must be frozen")
 	}
-	if suite.ScorerVersion != CurrentScorer || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
+	if suite.ScorerVersion != CurrentScorer || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
 		return fmt.Errorf("evaluation comparison identity is invalid")
 	}
 	if err := validateModelAndBudget(suite); err != nil {

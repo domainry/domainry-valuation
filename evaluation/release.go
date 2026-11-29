@@ -44,13 +44,13 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 		if !caseOK || !agentOK {
 			return Report{}, fmt.Errorf("release artifact identity is invalid")
 		}
-		path := filepath.Join(root, "runs", item.ID, agent.ID, "model.tape.json")
+		path := filepath.Join(root, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", result.Repetition), "model.tape.json")
 		digest, digestErr := FileSHA256(path)
 		if digestErr != nil || digest != result.ModelTapeSHA256 {
 			return Report{}, fmt.Errorf("release model tape %s/%s hash is invalid", item.ID, agent.ID)
 		}
 		var tape modelTape
-		if err = decodeStrictJSONFile(path, &tape); err != nil || validateModelTape(tape, suite, item, agent) != nil || len(tape.Exchanges) != result.ModelExchanges {
+		if err = decodeStrictJSONFile(path, &tape); err != nil || validateModelTape(tape, suite, item, agent, result.Repetition) != nil || len(tape.Exchanges) != result.ModelExchanges {
 			return Report{}, fmt.Errorf("release model tape %s/%s evidence is invalid", item.ID, agent.ID)
 		}
 		expectedFailures := failureResultsFromExchanges(tape.Exchanges, item.FailureInjections)

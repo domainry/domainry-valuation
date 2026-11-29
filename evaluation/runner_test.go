@@ -107,7 +107,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	promptHash, _ := FileSHA256(promptPath)
 	executableHash, _ := FileSHA256(executable)
 	suite := Suite{
-		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer,
+		Schema: SuiteSchema, Version: ContractVersion, ID: "runner-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, Repetitions: 2,
 		Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
@@ -138,7 +138,7 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Passed || report.Arms[0].Successes != 0 || report.Arms[1].Successes != 1 || len(observations.Results) != 2 {
+	if !report.Passed || report.Arms[0].Cases != 2 || report.Arms[0].Successes != 0 || report.Arms[1].Cases != 2 || report.Arms[1].Successes != 2 || len(observations.Results) != 4 {
 		t.Fatalf("unexpected evaluation: observations=%+v report=%+v", observations.Results, report)
 	}
 	for _, result := range observations.Results {
@@ -146,8 +146,15 @@ func TestRunSuiteIsolatesArmsAndKeepsCredentialsOutOfVerifier(t *testing.T) {
 			t.Fatalf("record observation has invalid tape evidence: %+v", result)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(output, "runs", "case-1", "control", "workspace", "fixed.txt")); !os.IsNotExist(err) {
-		t.Fatalf("control workspace observed candidate effect: %v", err)
+	for repetition := 1; repetition <= suite.Repetitions; repetition++ {
+		controlPath := filepath.Join(output, "runs", "case-1", "control", fmt.Sprintf("repetition-%03d", repetition), "workspace", "fixed.txt")
+		if _, err := os.Stat(controlPath); !os.IsNotExist(err) {
+			t.Fatalf("control workspace observed candidate effect in repetition %d: %v", repetition, err)
+		}
+		candidatePath := filepath.Join(output, "runs", "case-1", "candidate", fmt.Sprintf("repetition-%03d", repetition), "workspace", "fixed.txt")
+		if _, err := os.Stat(candidatePath); err != nil {
+			t.Fatalf("candidate repetition %d is missing its isolated effect: %v", repetition, err)
+		}
 	}
 	if err := filepath.Walk(output, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil || info.IsDir() {

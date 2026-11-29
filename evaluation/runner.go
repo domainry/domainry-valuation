@@ -120,15 +120,17 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 	observations.SuiteSHA256, _ = SuiteSHA256(suite)
 	for _, item := range suite.Cases {
 		for _, agent := range suite.Agents {
-			result, runErr := runCase(ctx, suite, item, agent, base, output, options)
-			if runErr != nil {
-				return ObservationSuite{}, runErr
+			for repetition := 1; repetition <= suite.Repetitions; repetition++ {
+				result, runErr := runCase(ctx, suite, item, agent, repetition, base, output, options)
+				if runErr != nil {
+					return ObservationSuite{}, runErr
+				}
+				result, err = SealObservation(result)
+				if err != nil {
+					return ObservationSuite{}, err
+				}
+				observations.Results = append(observations.Results, result)
 			}
-			result, err = SealObservation(result)
-			if err != nil {
-				return ObservationSuite{}, err
-			}
-			observations.Results = append(observations.Results, result)
 		}
 	}
 	return observations, nil
@@ -159,8 +161,8 @@ func verifyAssets(suite Suite, base string) error {
 	return nil
 }
 
-func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, base, output string, options RunOptions) (CaseObservation, error) {
-	runRoot := filepath.Join(output, "runs", item.ID, agent.ID)
+func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, repetition int, base, output string, options RunOptions) (CaseObservation, error) {
+	runRoot := filepath.Join(output, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition))
 	if err := os.MkdirAll(runRoot, 0o700); err != nil {
 		return CaseObservation{}, err
 	}
@@ -188,8 +190,8 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	var failures *modelFailureController
 	var tape *modelTapeController
 	if options.ModelMode == ModelModeReplay {
-		tapePath := filepath.Join(options.ReplayDirectory, "runs", item.ID, agent.ID, "model.tape.json")
-		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, workspace, runRoot)
+		tapePath := filepath.Join(options.ReplayDirectory, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition), "model.tape.json")
+		tape, err = newReplayModelTapeController(tapePath, suite, item, agent, repetition, workspace, runRoot)
 		if err != nil {
 			return CaseObservation{}, err
 		}
@@ -203,7 +205,7 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 			modelBaseURL = failures.BaseURL()
 		}
 		if options.ModelMode == ModelModeRecord {
-			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, workspace, runRoot, credential)
+			tape, err = newRecordingModelTapeController(modelBaseURL, suite, item, agent, repetition, workspace, runRoot, credential)
 			if err != nil {
 				if failures != nil {
 					failures.Close()
@@ -219,8 +221,9 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	if tape != nil {
 		defer tape.Close()
 	}
-	agentResult, parsed := executeAgent(ctx, suite, item, agent, workspace, promptPath, runRoot, options, modelBaseURL, credential)
+	agentResult, parsed := executeAgent(ctx, suite, item, agent, repetition, workspace, promptPath, runRoot, options, modelBaseURL, credential)
 	parsed.ModelMode = options.ModelMode
+	parsed.Repetition = repetition
 	if tape != nil {
 		tape.Close()
 		if options.ModelMode == ModelModeReplay {
@@ -264,11 +267,12 @@ func runCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, b
 	return parsed, nil
 }
 
-func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, workspace, promptPath, runRoot string, options RunOptions, modelBaseURL, credential string) (processResult, CaseObservation) {
+func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, promptPath, runRoot string, options RunOptions, modelBaseURL, credential string) (processResult, CaseObservation) {
 	if credential == "" {
 		return processResult{}, failedObservation("model_credential_missing")
 	}
 	executable := resolvePath(options.BaseDirectory, agent.Executable)
+	sessionID := fmt.Sprintf("%s-%s-%s-repetition-%03d", suite.ID, item.ID, agent.ID, repetition)
 	arguments := append([]string(nil), agent.PublicArguments...)
 	if agent.Kind == AgentDomainry {
 		if !options.OuterSandboxAttested {
@@ -276,7 +280,7 @@ func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSp
 		}
 		arguments = append(arguments,
 			"--prompt-file", promptPath, "--workdir", workspace,
-			"--session-id", suite.ID+"-"+item.ID+"-"+agent.ID,
+			"--session-id", sessionID,
 			"--model", suite.Model.Model, "--provider", suite.Model.Provider,
 			"--protocol", suite.Model.Protocol, "--base-url", modelBaseURL,
 			"--reasoning-effort", suite.Model.Reasoning,
@@ -297,7 +301,7 @@ func executeAgent(ctx context.Context, suite Suite, item CaseSpec, agent AgentSp
 		"DOMAINRY_EVALUATION_AGENT_ID="+agent.ID,
 		"DOMAINRY_EVALUATION_PROMPT_FILE="+promptPath,
 		"DOMAINRY_EVALUATION_WORKDIR="+workspace,
-		"DOMAINRY_EVALUATION_SESSION_ID="+suite.ID+"-"+item.ID+"-"+agent.ID,
+		"DOMAINRY_EVALUATION_SESSION_ID="+sessionID,
 		"DOMAINRY_EVALUATION_MODEL_PROVIDER="+suite.Model.Provider,
 		"DOMAINRY_EVALUATION_MODEL_PROTOCOL="+suite.Model.Protocol,
 		"DOMAINRY_EVALUATION_MODEL="+suite.Model.Model,

@@ -5,7 +5,7 @@ fixture gate inside `domainry-agent`. The fixture gate remains a fast component
 regression; it does not execute a released headless binary against a model.
 
 A release orchestrator must provide one isolated task container or VM per
-case/arm. Only the case workspace, prompt and pinned binaries may be mounted.
+case/arm/repetition. Only the case workspace, prompt and pinned binaries may be mounted.
 The model credential is injected into the Agent process, while the verifier is
 started without it. The orchestrator may set
 `DOMAINRY_AGENT_OUTER_SANDBOX=1` only after that boundary exists; the flag is an

@@ -13,7 +13,7 @@ func fixtureSuite(t *testing.T) Suite {
 	t.Helper()
 	suite := Suite{
 		Schema: SuiteSchema, Version: ContractVersion, ID: "coding-core-v1", Split: SplitHoldout, Frozen: true,
-		ScorerVersion: CurrentScorer, Candidate: "domainry", Baseline: "control",
+		ScorerVersion: CurrentScorer, Repetitions: 1, Candidate: "domainry", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "frontier", Fingerprint: "frontier-v1", Reasoning: "high", BaseURL: "https://models.example.test", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 200_000, OutputTokens: 32_000},
 		Budget:  Budget{MaxSteps: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 60_000, MaxCostMicros: 10_000},
 		Pricing: Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000},
@@ -37,7 +37,7 @@ func fixtureSuite(t *testing.T) Suite {
 func observation(t *testing.T, agent string, status string, verifier bool, input int64, duration int64) CaseObservation {
 	t.Helper()
 	result := CaseObservation{
-		CaseID: "case-1", Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
+		CaseID: "case-1", Repetition: 1, Category: "repair", AgentID: agent, AgentStatus: status, Accepted: status == RunCompleted, VerifierPassed: verifier,
 		Requirements:   []RequirementResult{{ID: "tests", Passed: verifier, Evidence: []string{"verifier:exit-0"}}, {ID: "scope", Passed: verifier, Evidence: []string{"tree:allowed"}}},
 		DurationMillis: duration, ModelMode: ModelModeLive,
 		Usage: Usage{ModelCalls: 2, ToolCalls: 2, InputTokens: input, OutputTokens: 100, CostMicros: tokenCost(input, 100, Pricing{InputMicrosPerMillion: 2_000_000, OutputMicrosPerMillion: 8_000_000})},
@@ -195,7 +195,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			result := &observations.Results[index]
 			tape := modelTape{
 				Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: observations.Suite.DatasetSHA256,
-				CaseID: result.CaseID, AgentID: result.AgentID, ModelFingerprint: observations.Suite.Model.Fingerprint, Protocol: observations.Suite.Model.Protocol,
+				CaseID: result.CaseID, AgentID: result.AgentID, Repetition: result.Repetition, ModelFingerprint: observations.Suite.Model.Fingerprint, Protocol: observations.Suite.Model.Protocol,
 			}
 			for sequence := 1; sequence <= result.Usage.ModelCalls; sequence++ {
 				response := []byte(fmt.Sprintf(`{"sequence":%d}`, sequence))
@@ -206,7 +206,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			}
 			tape, _ = sealModelTape(tape)
 			raw, _ := json.Marshal(tape)
-			path := filepath.Join(root, "runs", items[result.CaseID].ID, agents[result.AgentID].ID, "model.tape.json")
+			path := filepath.Join(root, "runs", items[result.CaseID].ID, agents[result.AgentID].ID, fmt.Sprintf("repetition-%03d", result.Repetition), "model.tape.json")
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -242,7 +242,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 	if _, err = GateRelease(makeObservations(ModelModeRecord, development), recordedRoot); err == nil {
 		t.Fatal("development evidence entered the release gate")
 	}
-	tapePath := filepath.Join(recordedRoot, "runs", "case-1", "domainry", "model.tape.json")
+	tapePath := filepath.Join(recordedRoot, "runs", "case-1", "domainry", "repetition-001", "model.tape.json")
 	if err = os.WriteFile(tapePath, []byte(`{"tampered":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

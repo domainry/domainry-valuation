@@ -37,7 +37,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), Model: ModelSpec{BaseURL: upstream.URL + "/gateway/v1", Fingerprint: "fixture-1", Protocol: "responses"}}
 	item := CaseSpec{ID: "case-1"}
 	agent := AgentSpec{ID: "candidate"}
-	recorder, err := newRecordingModelTapeController(upstream.URL+"/gateway/v1", suite, item, agent, recordWorkspace, recordRunRoot, credential)
+	recorder, err := newRecordingModelTapeController(upstream.URL+"/gateway/v1", suite, item, agent, 1, recordWorkspace, recordRunRoot, credential)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestModelTapeRecordsSanitizedTrafficAndReplaysWithNewPaths(t *testing.T) {
 
 	replayWorkspace := filepath.Join(t.TempDir(), "replay", "workspace")
 	replayRunRoot := filepath.Dir(replayWorkspace)
-	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, replayWorkspace, replayRunRoot)
+	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, replayWorkspace, replayRunRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Fingerprint: "fixture-2", Protocol: "responses"}}
 	item, agent := CaseSpec{ID: "case-2"}, AgentSpec{ID: "candidate"}
 	tape := modelTape{
-		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol,
+		Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: 1, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol,
 		Exchanges: []modelTapeExchange{{Sequence: 1, Method: http.MethodPost, Path: "/v1/responses", RequestSHA256: digestBytes([]byte(`{"expected":true}`)), ResponseStatus: 200, ResponseBody: []byte(`{}`), ResponseSHA256: digestBytes([]byte(`{}`))}},
 	}
 	tape, _ = sealModelTape(tape)
@@ -127,7 +127,7 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	replay, err := newReplayModelTapeController(path, suite, item, agent, workspace, filepath.Dir(workspace))
+	replay, err := newReplayModelTapeController(path, suite, item, agent, 1, workspace, filepath.Dir(workspace))
 	if err != nil {
 		t.Fatal(err)
 	}

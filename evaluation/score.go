@@ -32,8 +32,8 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	durations := map[string][]int64{}
 	for _, result := range observations.Results {
 		item, exists := caseByID[result.CaseID]
-		key := result.CaseID + "\x00" + result.AgentID
-		if !exists || !agentIDs[result.AgentID] || seen[key] || result.Category != item.Category {
+		key := result.CaseID + "\x00" + result.AgentID + "\x00" + strconv.Itoa(result.Repetition)
+		if !exists || !agentIDs[result.AgentID] || result.Repetition < 1 || result.Repetition > observations.Suite.Repetitions || seen[key] || result.Category != item.Category {
 			return Report{}, fmt.Errorf("evaluation observation identity is invalid")
 		}
 		sealed, hashErr := SealObservation(result)
@@ -57,7 +57,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		accumulate(arm, result, item)
 		durations[result.AgentID] = append(durations[result.AgentID], result.DurationMillis)
 	}
-	expected := len(observations.Suite.Cases) * len(observations.Suite.Agents)
+	expected := len(observations.Suite.Cases) * len(observations.Suite.Agents) * observations.Suite.Repetitions
 	if len(seen) != expected {
 		return Report{}, fmt.Errorf("evaluation matrix is incomplete: got %d of %d observations", len(seen), expected)
 	}

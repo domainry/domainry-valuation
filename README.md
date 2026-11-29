@@ -9,6 +9,7 @@ The first contract freezes:
 - the complete task corpus and prompt hashes;
 - candidate and baseline executable hashes;
 - one shared model identity, reasoning level and execution budget;
+- a frozen repetition count applied to every case/Agent arm;
 - independent verifier requirements and evidence;
 - every failed attempt in the denominator;
 - detached observations that can be mechanically rescored without a model;
@@ -36,6 +37,8 @@ The runner now:
   it recovered;
 - records sanitized model-response tapes with request hashes and replays them
   only when every normalized request matches in sequence;
+- gives every repetition an independent workspace, session and model tape, and
+  includes every repetition in the scoring denominator;
 - records changed paths, rejects changes outside declared prefixes, seals each
   observation and evaluates the complete comparison matrix.
 
@@ -95,6 +98,10 @@ calculates every declared binary, repository and prompt digest before sealing
 the dataset and method. If an already-recorded asset hash has drifted, sealing
 fails; the suite author must explicitly clear that one hash to acknowledge and
 freeze the intentional change.
+
+`repetitions` is part of the sealed method identity. A value of `3` means that
+every case runs three times for every Agent arm; it never means "retry until a
+pass." All three observations are required, independently sealed and counted.
 
 ## V01 live coding corpus
 

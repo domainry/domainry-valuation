@@ -7,6 +7,7 @@
   "dataset_sha256": "",
   "method_sha256": "",
   "scorer_version": "domainry-evaluation-scorer-v1",
+  "repetitions": 3,
   "candidate": "domainry-current",
   "baseline": "domainry-previous",
   "model": {

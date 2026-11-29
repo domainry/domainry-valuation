@@ -33,6 +33,7 @@ type modelTape struct {
 	DatasetSHA256    string              `json:"dataset_sha256"`
 	CaseID           string              `json:"case_id"`
 	AgentID          string              `json:"agent_id"`
+	Repetition       int                 `json:"repetition"`
 	ModelFingerprint string              `json:"model_fingerprint"`
 	Protocol         string              `json:"protocol"`
 	Exchanges        []modelTapeExchange `json:"exchanges"`
@@ -66,7 +67,7 @@ type modelTapeController struct {
 	firstErr   error
 }
 
-func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, workspace, runRoot, credential string) (*modelTapeController, error) {
+func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, credential string) (*modelTapeController, error) {
 	upstream, err := parseTapeEndpoint(rawUpstream)
 	if err != nil {
 		return nil, err
@@ -77,13 +78,13 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	}
 	controller := &modelTapeController{
 		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), workspace: workspace, runRoot: runRoot, credential: credential,
-		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol},
+		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, ModelFingerprint: suite.Model.Fingerprint, Protocol: suite.Model.Protocol},
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
 }
 
-func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent AgentSpec, workspace, runRoot string) (*modelTapeController, error) {
+func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot string) (*modelTapeController, error) {
 	if _, err := FileSHA256(path); err != nil {
 		return nil, fmt.Errorf("validate evaluation model tape file: %w", err)
 	}
@@ -91,7 +92,7 @@ func newReplayModelTapeController(path string, suite Suite, item CaseSpec, agent
 	if err := decodeStrictJSONFile(path, &tape); err != nil {
 		return nil, fmt.Errorf("read evaluation model tape: %w", err)
 	}
-	if err := validateModelTape(tape, suite, item, agent); err != nil {
+	if err := validateModelTape(tape, suite, item, agent, repetition); err != nil {
 		return nil, err
 	}
 	original, err := parseTapeEndpoint(suite.Model.BaseURL)
@@ -290,8 +291,8 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 	return results
 }
 
-func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec) error {
-	if tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || tape.DatasetSHA256 != suite.DatasetSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Protocol != suite.Model.Protocol {
+func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec, repetition int) error {
+	if tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || tape.DatasetSHA256 != suite.DatasetSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Protocol != suite.Model.Protocol {
 		return fmt.Errorf("evaluation model tape identity is invalid")
 	}
 	sealed, err := sealModelTape(tape)
