@@ -47,8 +47,11 @@ The mechanical gate rejects regressions in success or requirements, category
 failures hidden by aggregate averages, missing failure injection, incorrect
 completion, invalid acceptance, forbidden or repeated effects, failed recovery,
 human intervention, tool calls, input and total tokens, p95 latency, or cost.
-Human intervention is an absolute candidate limit; tool, token, latency and cost
-limits compare the candidate with the frozen baseline arm.
+Every case/repetition is also paired by identity: a Candidate loss where the
+baseline succeeds is counted separately and cannot be cancelled by a Candidate
+win on another task. Human intervention is an absolute candidate limit; tool,
+token, latency and cost limits compare the candidate with the frozen baseline
+both across the complete matrix and inside every required category.
 
 `gate` exits 2 for invalid provenance, 1 for a valid but failed benchmark, and
 0 only for a mechanically passing, recorded, frozen holdout. Replay can

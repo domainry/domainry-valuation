@@ -118,6 +118,87 @@ func TestEvaluateRequiredCategoryCannotHideBehindAggregate(t *testing.T) {
 	t.Fatal("security category gate is missing")
 }
 
+func TestEvaluatePairedRegressionCannotHideBehindAggregateTie(t *testing.T) {
+	suite := fixtureSuite(t)
+	second := suite.Cases[0]
+	second.ID = "case-2"
+	second.Repository = FileEvidence{Path: "fixtures/case-2", SHA256: strings.Repeat("6", 64)}
+	second.Prompt = FileEvidence{Path: "prompts/case-2.txt", SHA256: strings.Repeat("7", 64)}
+	suite.Cases = append(suite.Cases, second)
+	suite.Gates.MinSuccessRate, suite.Gates.MinRequirementPassRate = 0.5, 0.5
+	suite, _ = SealSuite(suite)
+	caseTwo := func(result CaseObservation) CaseObservation {
+		result.CaseID = "case-2"
+		result, _ = SealObservation(result)
+		return result
+	}
+	results := []CaseObservation{
+		observation(t, "control", RunFailed, false, 1_000, 2_000),
+		observation(t, "domainry", RunCompleted, true, 900, 1_500),
+		caseTwo(observation(t, "control", RunCompleted, true, 1_000, 2_000)),
+		caseTwo(observation(t, "domainry", RunFailed, false, 900, 1_500)),
+	}
+	suiteHash, _ := SuiteSHA256(suite)
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired := report.Comparison.PairedOutcomes
+	if report.Passed || report.Comparison.SuccessRateDelta != 0 || paired.Pairs != 2 || paired.CandidateWins != 1 || paired.CandidateRegressions != 1 {
+		t.Fatalf("paired regression was hidden behind an aggregate tie: %+v", report)
+	}
+	for _, gate := range report.Gates {
+		if gate.Key == "paired_success_regressions" {
+			if gate.Passed {
+				t.Fatalf("paired regression gate passed: %+v", gate)
+			}
+			return
+		}
+	}
+	t.Fatal("paired regression gate is missing")
+}
+
+func TestEvaluateCategoryEfficiencyCannotHideBehindAggregateSavings(t *testing.T) {
+	suite := fixtureSuite(t)
+	second := suite.Cases[0]
+	second.ID, second.Category = "case-2", "security"
+	second.Repository = FileEvidence{Path: "fixtures/case-2", SHA256: strings.Repeat("6", 64)}
+	second.Prompt = FileEvidence{Path: "prompts/case-2.txt", SHA256: strings.Repeat("7", 64)}
+	suite.Cases = append(suite.Cases, second)
+	suite.Gates.RequiredCategories = []string{"repair", "security"}
+	suite, _ = SealSuite(suite)
+	caseResult := func(caseID, category, agent string, input int64) CaseObservation {
+		result := observation(t, agent, RunCompleted, true, input, 1_000)
+		result.CaseID, result.Category = caseID, category
+		result.Usage.CostMicros, _ = tokenCost(result.Usage, suite.Pricing)
+		result, _ = SealObservation(result)
+		return result
+	}
+	results := []CaseObservation{
+		caseResult("case-1", "repair", "control", 1_000),
+		caseResult("case-1", "repair", "domainry", 1_500),
+		caseResult("case-2", "security", "control", 1_000),
+		caseResult("case-2", "security", "domainry", 500),
+	}
+	suiteHash, _ := SuiteSHA256(suite)
+	report, err := Evaluate(ObservationSuite{Schema: ObservationSchema, Version: ContractVersion, Suite: suite, SuiteSHA256: suiteHash, Results: results})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overallPassed, repairFailed := false, false
+	for _, gate := range report.Gates {
+		switch gate.Key {
+		case "input_token_ratio":
+			overallPassed = gate.Passed
+		case "category/repair/input_token_ratio":
+			repairFailed = !gate.Passed
+		}
+	}
+	if report.Passed || !overallPassed || !repairFailed {
+		t.Fatalf("category efficiency regression was hidden by aggregate savings: %+v", report)
+	}
+}
+
 func TestEvaluateGatesHumanInterventionToolAndTotalTokenEfficiency(t *testing.T) {
 	tests := []struct {
 		name   string

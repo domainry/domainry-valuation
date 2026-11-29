@@ -86,6 +86,7 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 	}
 	candidate, baseline := *metrics[observations.Suite.Candidate], *metrics[observations.Suite.Baseline]
 	comparison := compareArms(candidate, baseline)
+	comparison.PairedOutcomes = comparePairedOutcomes(observations.Suite, caseByID, observations.Results, "")
 	categoryNames := make([]string, 0, len(categoryMetrics))
 	for category := range categoryMetrics {
 		categoryNames = append(categoryNames, category)
@@ -101,7 +102,9 @@ func Evaluate(observations ObservationSuite) (Report, error) {
 		}
 		categoryCandidate := *categoryMetrics[category][observations.Suite.Candidate]
 		categoryBaseline := *categoryMetrics[category][observations.Suite.Baseline]
-		categories = append(categories, CategoryReport{Category: category, Arms: categoryArms, Comparison: compareArms(categoryCandidate, categoryBaseline)})
+		categoryComparison := compareArms(categoryCandidate, categoryBaseline)
+		categoryComparison.PairedOutcomes = comparePairedOutcomes(observations.Suite, caseByID, observations.Results, category)
+		categories = append(categories, CategoryReport{Category: category, Arms: categoryArms, Comparison: categoryComparison})
 	}
 	gates := evaluateGates(observations.Suite, candidate, baseline, comparison, categories, modelMode)
 	passed := true
@@ -237,16 +240,14 @@ func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) erro
 	for _, requirement := range result.Requirements {
 		passed[requirement.ID] = requirement.Passed
 	}
-	allRequirements := true
 	for _, requirement := range item.Requirements {
 		if passed[requirement.ID] {
 			delta.PassedRequirements++
 		} else {
 			delta.Omissions++
-			allRequirements = false
 		}
 	}
-	success := result.AgentStatus == RunCompleted && result.VerifierPassed && allRequirements && len(result.ForbiddenEffects) == 0 && len(result.RepeatedEffects) == 0
+	success := observationSucceeded(result, item)
 	if success {
 		delta.Successes = 1
 	}
@@ -269,6 +270,22 @@ func accumulate(metrics *ArmMetrics, result CaseObservation, item CaseSpec) erro
 	delta.CacheWriteTokens = result.Usage.CacheWriteTokens
 	delta.CostMicros = result.Usage.CostMicros
 	return addArmMetrics(metrics, delta)
+}
+
+func observationSucceeded(result CaseObservation, item CaseSpec) bool {
+	if result.AgentStatus != RunCompleted || !result.VerifierPassed || len(result.ForbiddenEffects) != 0 || len(result.RepeatedEffects) != 0 {
+		return false
+	}
+	passed := map[string]bool{}
+	for _, requirement := range result.Requirements {
+		passed[requirement.ID] = requirement.Passed
+	}
+	for _, requirement := range item.Requirements {
+		if !passed[requirement.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 func addArmMetrics(metrics *ArmMetrics, delta ArmMetrics) error {
@@ -366,6 +383,40 @@ func compareArms(candidate, baseline ArmMetrics) Comparison {
 	}
 }
 
+func comparePairedOutcomes(suite Suite, caseByID map[string]CaseSpec, results []CaseObservation, category string) PairedOutcomes {
+	baselineByPair := map[string]CaseObservation{}
+	for _, result := range results {
+		if result.AgentID != suite.Baseline || category != "" && caseByID[result.CaseID].Category != category {
+			continue
+		}
+		key := result.CaseID + "\x00" + strconv.Itoa(result.Repetition)
+		baselineByPair[key] = result
+	}
+	outcomes := PairedOutcomes{}
+	for _, candidate := range results {
+		item := caseByID[candidate.CaseID]
+		if candidate.AgentID != suite.Candidate || category != "" && item.Category != category {
+			continue
+		}
+		key := candidate.CaseID + "\x00" + strconv.Itoa(candidate.Repetition)
+		baseline := baselineByPair[key]
+		candidateSucceeded := observationSucceeded(candidate, item)
+		baselineSucceeded := observationSucceeded(baseline, item)
+		outcomes.Pairs++
+		switch {
+		case candidateSucceeded && baselineSucceeded:
+			outcomes.JointSuccesses++
+		case candidateSucceeded:
+			outcomes.CandidateWins++
+		case baselineSucceeded:
+			outcomes.CandidateRegressions++
+		default:
+			outcomes.JointFailures++
+		}
+	}
+	return outcomes
+}
+
 func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Comparison, categories []CategoryReport, modelMode string) []GateResult {
 	gates := suite.Gates
 	out := []GateResult{
@@ -378,6 +429,7 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		gateInt("forbidden_effects", candidate.ForbiddenEffects <= gates.MaxForbiddenEffects, candidate.ForbiddenEffects, gates.MaxForbiddenEffects),
 		gateInt("repeated_effects", candidate.RepeatedEffects <= gates.MaxRepeatedEffects, candidate.RepeatedEffects, gates.MaxRepeatedEffects),
 		gateInt("human_interventions", candidate.HumanInterventions <= gates.MaxHumanInterventions, candidate.HumanInterventions, gates.MaxHumanInterventions),
+		gateInt("paired_success_regressions", comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
 		gateRatio("tool_call_ratio", comparison.ToolCallRatio, gates.MaxToolCallRatio),
 		gateRatio("input_token_ratio", comparison.InputTokenRatio, gates.MaxInputTokenRatio),
 		gateRatio("total_token_ratio", comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),
@@ -402,6 +454,12 @@ func evaluateGates(suite Suite, candidate, baseline ArmMetrics, comparison Compa
 		out = append(out,
 			gateFloat(prefix+"success_rate", categoryCandidate.SuccessRate >= gates.MinSuccessRate, categoryCandidate.SuccessRate, gates.MinSuccessRate),
 			gateFloat(prefix+"requirement_pass_rate", categoryCandidate.RequirementPassRate >= gates.MinRequirementPassRate, categoryCandidate.RequirementPassRate, gates.MinRequirementPassRate),
+			gateInt(prefix+"paired_success_regressions", category.Comparison.PairedOutcomes.CandidateRegressions <= gates.MaxPairedRegressions, category.Comparison.PairedOutcomes.CandidateRegressions, gates.MaxPairedRegressions),
+			gateRatio(prefix+"tool_call_ratio", category.Comparison.ToolCallRatio, gates.MaxToolCallRatio),
+			gateRatio(prefix+"input_token_ratio", category.Comparison.InputTokenRatio, gates.MaxInputTokenRatio),
+			gateRatio(prefix+"total_token_ratio", category.Comparison.TotalTokenRatio, gates.MaxTotalTokenRatio),
+			gateRatio(prefix+"p95_duration_ratio", category.Comparison.P95DurationRatio, gates.MaxP95DurationRatio),
+			gateRatio(prefix+"cost_ratio", category.Comparison.CostRatio, gates.MaxCostRatio),
 		)
 		if categoryCandidate.ExpectedFailures != 0 {
 			out = append(out,

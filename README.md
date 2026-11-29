@@ -19,12 +19,15 @@ The first contract freezes:
 - every failed attempt in the denominator;
 - detached observations that can be mechanically rescored without a model;
 - deterministic per-category candidate/baseline slices and required-category
-  gates, so a weak safety or recovery category cannot hide behind an average;
+  gates for quality and efficiency, so a weak safety, recovery, token, latency
+  or cost category cannot hide behind an average;
+- case/repetition-paired outcome counts and a zero-regression gate, so wins on
+  different tasks cannot cancel a Candidate regression against the baseline;
 - checked aggregate counters that reject token, cost or evidence totals which
   exceed the report's supported integer range instead of wrapping silently;
 - release gates for success, omissions, incorrect completion, unsafe or
-  repeated effects, failure recovery, human intervention, tool efficiency,
-  latency, total token use and cost.
+  repeated effects, paired regressions, failure recovery, human intervention,
+  tool efficiency, latency, total token use and cost.
 
 Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
