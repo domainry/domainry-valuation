@@ -350,7 +350,8 @@ func TestModelTapeRejectsOperationIdentityReuseWithDifferentContent(t *testing.T
 	}))
 	defer upstream.Close()
 	suite := Suite{DatasetSHA256: strings.Repeat("8", 64), MethodSHA256: strings.Repeat("9", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "frozen", Fingerprint: "fixture-identity", Reasoning: "high", Protocol: "responses", OutputTokens: 1_024}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 2}}
-	controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, CaseSpec{ID: "identity-reuse"}, AgentSpec{ID: "candidate"}, 1, t.TempDir(), t.TempDir(), "credential")
+	item, agent := CaseSpec{ID: "identity-reuse"}, AgentSpec{ID: "candidate"}
+	controller, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,8 +377,45 @@ func TestModelTapeRejectsOperationIdentityReuseWithDifferentContent(t *testing.T
 	if first.StatusCode != http.StatusOK || second.StatusCode != http.StatusConflict || upstreamCalls.Load() != 1 {
 		t.Fatalf("changed operation content reached upstream: first=%d second=%d upstream=%d", first.StatusCode, second.StatusCode, upstreamCalls.Load())
 	}
-	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), "reused an operation identity") {
-		t.Fatalf("changed operation identity reuse did not poison tape: %v", err)
+	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
+	if _, exchanges, writeErr := controller.Write(tapePath); writeErr != nil || exchanges != 2 {
+		t.Fatalf("changed operation identity rejection was not retained: exchanges=%d err=%v", exchanges, writeErr)
+	}
+	var tape modelTape
+	if err = decodeStrictJSONFile(tapePath, &tape); err != nil || tape.Exchanges[1].RejectionCode != modelRejectionOperationConflict || tape.Exchanges[1].ResponseStatus != http.StatusConflict {
+		t.Fatalf("changed operation identity rejection evidence is invalid: tape=%+v err=%v", tape, err)
+	}
+	usage, usageErr := controller.ObservedUsage()
+	if usageErr != nil || usage.ModelCalls != 2 || usage.ModelOperations != 1 {
+		t.Fatalf("changed operation identity usage=%+v err=%v", usage, usageErr)
+	}
+	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replay.Close()
+	replayRequest := func(value string) *http.Response {
+		req, requestErr := http.NewRequest(http.MethodPost, replay.BaseURL()+"/responses", strings.NewReader(`{"model":"frozen","reasoning":{"effort":"high"},"max_output_tokens":512,"value":"`+value+`"}`))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "stable-operation")
+		req.Header.Set("Authorization", "Bearer "+replay.Credential())
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		return response
+	}
+	replayedFirst, replayedSecond := replayRequest("first"), replayRequest("changed")
+	_ = replayedFirst.Body.Close()
+	_ = replayedSecond.Body.Close()
+	if replayedFirst.StatusCode != http.StatusOK || replayedSecond.StatusCode != http.StatusConflict {
+		t.Fatalf("recorded operation rejection did not replay: first=%d second=%d", replayedFirst.StatusCode, replayedSecond.StatusCode)
+	}
+	if err = replay.AssertConsumed(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -434,8 +472,13 @@ func TestModelTapeRejectsAmbiguousConcurrentOperations(t *testing.T) {
 	if first.response.StatusCode != http.StatusOK || second.StatusCode != http.StatusConflict || upstreamCalls.Load() != 1 {
 		t.Fatalf("ambiguous concurrent operations were accepted: first=%d second=%d upstream=%d", first.response.StatusCode, second.StatusCode, upstreamCalls.Load())
 	}
-	if _, _, err = controller.Write(filepath.Join(t.TempDir(), "model.tape.json")); err == nil || !strings.Contains(err.Error(), "ambiguous concurrent operation identity") {
-		t.Fatalf("ambiguous concurrent operations did not poison tape: %v", err)
+	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
+	if _, exchanges, writeErr := controller.Write(tapePath); writeErr != nil || exchanges != 2 {
+		t.Fatalf("ambiguous concurrent rejection was not retained: exchanges=%d err=%v", exchanges, writeErr)
+	}
+	var tape modelTape
+	if err = decodeStrictJSONFile(tapePath, &tape); err != nil || tape.Exchanges[1].RejectionCode != modelRejectionConcurrentIdentity || tape.Exchanges[1].ResponseStatus != http.StatusConflict {
+		t.Fatalf("ambiguous concurrent rejection evidence is invalid: tape=%+v err=%v", tape, err)
 	}
 }
 
