@@ -154,16 +154,21 @@ proxy. Declared transient failures are injected before the real provider and
 recorded in sequence. Before forwarding, the proxy requires the exact frozen
 POST endpoint, top-level model name and protocol-specific reasoning effort
 (`reasoning_effort`, `output_config.effort` or `reasoning.effort`). A mismatched
-or ambiguous request poisons the run and never reaches the provider. Model call
-count, model-issued tool-call count and token use are derived from JSON or SSE
-provider traffic in the tape, overriding product self-reporting. Release gating
-re-derives those values from the sealed tape and rejects any mismatch. Every
-tape also carries the sealed dataset hash, method hash and complete suite hash,
-so evidence recorded under a different Agent binary, budget, model route, gate
-or suite cannot be replayed or admitted to a release report. The fingerprint is
-still a frozen route declaration rather than provider attestation; the tape
-proves the exact requested model and reasoning level, not an undisclosed
-provider-side alias implementation.
+or ambiguous request poisons the run and never reaches the provider. Each
+request must also carry the protocol-specific output-token field with a positive
+integer no greater than the frozen model maximum; a smaller per-step value is a
+valid Agent strategy. The proxy refuses the first request beyond the frozen
+model-call budget, so an overlong loop cannot continue spending provider quota
+and merely fail after the fact. Model call count, model-issued tool-call count
+and token use are derived from JSON or SSE provider traffic in the tape,
+overriding product self-reporting. Release gating re-derives those values from
+the sealed tape and rejects any mismatch. Every tape also carries the sealed
+dataset hash, method hash and complete suite hash, so evidence recorded under a
+different Agent binary, budget, model route, gate or suite cannot be replayed
+or admitted to a release report. The fingerprint is still a frozen route
+declaration rather than provider attestation; the tape proves the exact
+requested model and reasoning level, not an undisclosed provider-side alias
+implementation.
 
 An injected failure is counted as recovered only when a later model exchange
 returns a 2xx provider status. A second failed retry is not recovery; final task

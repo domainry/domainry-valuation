@@ -69,7 +69,9 @@ For both surfaces the runner:
 - records sanitized model-response tapes bound to the exact dataset, method and
   complete suite hashes; the evaluator rejects any request whose protocol
   endpoint, model name or protocol-specific reasoning effort differs from the
-  frozen suite, and replays only when every normalized request matches in
+  frozen suite, requires every request to carry a positive output-token limit
+  no larger than the frozen model limit, stops model traffic at the frozen
+  model-call budget, and replays only when every normalized request matches in
   sequence;
 - gives every repetition an independent workspace, session and model tape, and
   includes every repetition in the scoring denominator;

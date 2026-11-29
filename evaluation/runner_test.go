@@ -45,10 +45,10 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 	}
 	modelBaseURL, modelCredential := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL")
 	modelName, modelReasoning := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_REASONING")
-	if modelName != "fixture" || modelReasoning != "high" {
+	if modelName != "fixture" || modelReasoning != "high" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_OUTPUT_TOKENS") != "8192" {
 		t.Fatal("frozen model request identity was projected incorrectly")
 	}
-	modelPayload, _ := json.Marshal(map[string]any{"model": modelName, "reasoning": map[string]any{"effort": modelReasoning}, "input": "web evaluation"})
+	modelPayload, _ := json.Marshal(map[string]any{"model": modelName, "reasoning": map[string]any{"effort": modelReasoning}, "max_output_tokens": 8_192, "input": "web evaluation"})
 	newModelRequest := func() *http.Request {
 		request, _ := http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", bytes.NewReader(modelPayload))
 		request.Header.Set("Authorization", "Bearer "+modelCredential)

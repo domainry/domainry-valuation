@@ -21,7 +21,7 @@ import (
 
 const (
 	modelTapeSchema  = "domainry_evaluation_model_tape"
-	modelTapeVersion = 3
+	modelTapeVersion = 4
 	maxModelTapeBody = 16 * 1024 * 1024
 	failureHeader    = "X-Domainry-Evaluation-Failure-ID"
 	workspaceMarker  = "${DOMAINRY_EVALUATION_WORKSPACE}"
@@ -41,6 +41,8 @@ type modelTape struct {
 	ModelFingerprint string              `json:"model_fingerprint"`
 	Reasoning        string              `json:"reasoning_effort"`
 	Protocol         string              `json:"protocol"`
+	MaxModelCalls    int                 `json:"max_model_calls"`
+	MaxOutputTokens  int                 `json:"max_output_tokens"`
 	Exchanges        []modelTapeExchange `json:"exchanges"`
 	EvidenceSHA256   string              `json:"evidence_sha256"`
 }
@@ -51,6 +53,7 @@ type modelTapeExchange struct {
 	Path              string              `json:"path"`
 	RequestModel      string              `json:"request_model"`
 	RequestReasoning  string              `json:"request_reasoning_effort"`
+	RequestMaxOutput  int64               `json:"request_max_output_tokens"`
 	RequestSHA256     string              `json:"request_sha256"`
 	ResponseStatus    int                 `json:"response_status"`
 	ResponseHeaders   map[string][]string `json:"response_headers,omitempty"`
@@ -94,7 +97,7 @@ func newRecordingModelTapeController(rawUpstream string, suite Suite, item CaseS
 	}
 	controller := &modelTapeController{
 		mode: ModelModeRecord, upstream: upstream, basePath: original.EscapedPath(), expectedPath: expectedPath, workspace: workspace, runRoot: runRoot, credential: credential,
-		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol},
+		tape: modelTape{Schema: modelTapeSchema, Version: modelTapeVersion, DatasetSHA256: suite.DatasetSHA256, MethodSHA256: suite.MethodSHA256, SuiteSHA256: suiteSHA256, CaseID: item.ID, AgentID: agent.ID, Repetition: repetition, Model: suite.Model.Model, ModelFingerprint: suite.Model.Fingerprint, Reasoning: suite.Model.Reasoning, Protocol: suite.Model.Protocol, MaxModelCalls: suite.Budget.MaxSteps, MaxOutputTokens: suite.Model.OutputTokens},
 	}
 	controller.server = httptest.NewServer(http.HandlerFunc(controller.record))
 	return controller, nil
@@ -152,10 +155,14 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		return
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
-	sequence := controller.reserveSequence()
+	sequence, err := controller.reserveSequence()
+	if err != nil {
+		controller.fail(writer, http.StatusTooManyRequests, err)
+		return
+	}
 	exchange := modelTapeExchange{
 		Sequence: sequence, Method: request.Method, Path: request.URL.RequestURI(),
-		RequestModel: identity.Model, RequestReasoning: identity.Reasoning,
+		RequestModel: identity.Model, RequestReasoning: identity.Reasoning, RequestMaxOutput: identity.MaxOutputTokens,
 		RequestSHA256: digestBytes(controller.normalize(body)),
 	}
 	outgoing := request.Clone(request.Context())
@@ -208,7 +215,7 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 	exchange := controller.tape.Exchanges[controller.next]
 	controller.next++
 	actualDigest := digestBytes(controller.normalize(body))
-	if exchange.Sequence != controller.next || exchange.Method != request.Method || exchange.Path != request.URL.RequestURI() || exchange.RequestModel != identity.Model || exchange.RequestReasoning != identity.Reasoning || exchange.RequestSHA256 != actualDigest {
+	if exchange.Sequence != controller.next || exchange.Method != request.Method || exchange.Path != request.URL.RequestURI() || exchange.RequestModel != identity.Model || exchange.RequestReasoning != identity.Reasoning || exchange.RequestMaxOutput != identity.MaxOutputTokens || exchange.RequestSHA256 != actualDigest {
 		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from its tape", controller.next))
 		controller.mu.Unlock()
 		controller.fail(writer, http.StatusConflict, errors.New("model replay request drift"))
@@ -219,8 +226,9 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 }
 
 type modelRequestIdentity struct {
-	Model     string
-	Reasoning string
+	Model           string
+	Reasoning       string
+	MaxOutputTokens int64
 }
 
 func (controller *modelTapeController) validateRequest(request *http.Request, body []byte) (modelRequestIdentity, error) {
@@ -236,6 +244,9 @@ func (controller *modelTapeController) validateRequest(request *http.Request, bo
 	}
 	if identity.Reasoning != controller.tape.Reasoning {
 		return modelRequestIdentity{}, fmt.Errorf("evaluation model request does not match frozen reasoning effort")
+	}
+	if identity.MaxOutputTokens < 1 || identity.MaxOutputTokens > int64(controller.tape.MaxOutputTokens) {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request exceeds frozen output token limit")
 	}
 	return identity, nil
 }
@@ -276,7 +287,35 @@ func parseModelRequestIdentity(body []byte, protocol string) (modelRequestIdenti
 	if err != nil {
 		return modelRequestIdentity{}, fmt.Errorf("evaluation model request reasoning effort is invalid: %w", err)
 	}
-	return modelRequestIdentity{Model: model, Reasoning: reasoning}, nil
+	maxOutputTokens, err := decodeRequestMaxOutputTokens(fields, protocol)
+	if err != nil {
+		return modelRequestIdentity{}, fmt.Errorf("evaluation model request output token limit is invalid: %w", err)
+	}
+	return modelRequestIdentity{Model: model, Reasoning: reasoning, MaxOutputTokens: maxOutputTokens}, nil
+}
+
+func decodeRequestMaxOutputTokens(fields map[string]json.RawMessage, protocol string) (int64, error) {
+	name := ""
+	switch protocol {
+	case "chat_completions":
+		_, hasTokens := fields["max_tokens"]
+		_, hasCompletionTokens := fields["max_completion_tokens"]
+		if hasTokens == hasCompletionTokens {
+			return 0, fmt.Errorf("exactly one of max_tokens or max_completion_tokens is required")
+		}
+		if hasTokens {
+			name = "max_tokens"
+		} else {
+			name = "max_completion_tokens"
+		}
+	case "messages":
+		name = "max_tokens"
+	case "responses":
+		name = "max_output_tokens"
+	default:
+		return 0, fmt.Errorf("evaluation model protocol is invalid")
+	}
+	return decodeJSONPositiveIntegerField(fields, name)
 }
 
 func decodeJSONObject(raw []byte) (map[string]json.RawMessage, error) {
@@ -330,6 +369,32 @@ func decodeJSONStringField(fields map[string]json.RawMessage, name string, requi
 	return value, nil
 }
 
+func decodeJSONPositiveIntegerField(fields map[string]json.RawMessage, name string) (int64, error) {
+	raw, ok := fields[name]
+	if !ok {
+		return 0, fmt.Errorf("field %q is required", name)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return 0, fmt.Errorf("field %q must be a positive integer", name)
+	}
+	number, ok := decoded.(json.Number)
+	if !ok {
+		return 0, fmt.Errorf("field %q must be a positive integer", name)
+	}
+	value, err := number.Int64()
+	if err != nil || value < 1 {
+		return 0, fmt.Errorf("field %q must be a positive integer", name)
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return 0, fmt.Errorf("field %q has trailing content", name)
+	}
+	return value, nil
+}
+
 func decodeNestedJSONStringField(fields map[string]json.RawMessage, objectName, fieldName string) (string, error) {
 	raw, ok := fields[objectName]
 	if !ok {
@@ -342,11 +407,14 @@ func decodeNestedJSONStringField(fields map[string]json.RawMessage, objectName, 
 	return decodeJSONStringField(nested, fieldName, false)
 }
 
-func (controller *modelTapeController) reserveSequence() int {
+func (controller *modelTapeController) reserveSequence() (int, error) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
+	if controller.next >= controller.tape.MaxModelCalls {
+		return 0, fmt.Errorf("evaluation model request exceeds frozen model call limit")
+	}
 	controller.next++
-	return controller.next
+	return controller.next, nil
 }
 
 func (controller *modelTapeController) addExchange(exchange modelTapeExchange) {
@@ -733,7 +801,7 @@ func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureI
 func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSpec, repetition int) error {
 	suiteSHA256, err := SuiteSHA256(suite)
 	expectedPath, pathErr := modelProtocolEndpointPathFromURL(suite.Model.BaseURL, suite.Model.Protocol)
-	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol {
+	if err != nil || pathErr != nil || tape.Schema != modelTapeSchema || tape.Version != modelTapeVersion || !sha256Text.MatchString(tape.DatasetSHA256) || tape.DatasetSHA256 != suite.DatasetSHA256 || !sha256Text.MatchString(tape.MethodSHA256) || tape.MethodSHA256 != suite.MethodSHA256 || !sha256Text.MatchString(tape.SuiteSHA256) || tape.SuiteSHA256 != suiteSHA256 || tape.CaseID != item.ID || tape.AgentID != agent.ID || tape.Repetition != repetition || tape.Model != suite.Model.Model || tape.ModelFingerprint != suite.Model.Fingerprint || tape.Reasoning != suite.Model.Reasoning || tape.Protocol != suite.Model.Protocol || tape.MaxModelCalls != suite.Budget.MaxSteps || tape.MaxOutputTokens != suite.Model.OutputTokens || len(tape.Exchanges) > tape.MaxModelCalls {
 		return fmt.Errorf("evaluation model tape identity is invalid")
 	}
 	sealed, err := sealModelTape(tape)
@@ -741,7 +809,7 @@ func validateModelTape(tape modelTape, suite Suite, item CaseSpec, agent AgentSp
 		return fmt.Errorf("evaluation model tape evidence is invalid")
 	}
 	for index, exchange := range tape.Exchanges {
-		if exchange.Sequence != index+1 || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
+		if exchange.Sequence != index+1 || exchange.Method != http.MethodPost || exchange.Path != expectedPath || exchange.RequestModel != suite.Model.Model || exchange.RequestReasoning != suite.Model.Reasoning || exchange.RequestMaxOutput < 1 || exchange.RequestMaxOutput > int64(suite.Model.OutputTokens) || exchange.ResponseStatus < 100 || exchange.ResponseStatus > 599 || !sha256Text.MatchString(exchange.RequestSHA256) || digestBytes(exchange.ResponseBody) != exchange.ResponseSHA256 {
 			return fmt.Errorf("evaluation model tape exchange %d is invalid", index+1)
 		}
 	}
