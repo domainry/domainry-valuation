@@ -380,6 +380,9 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(runRoot, "verifier.result.json"), verification, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if err := writeRunEvidence(filepath.Join(runRoot, "observation.evidence.json"), suiteSHA256, *result); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return root
 	}
@@ -388,6 +391,13 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 	report, err := GateRelease(recorded, recordedRoot)
 	if err != nil || !report.Passed || report.ModelMode != ModelModeRecord {
 		t.Fatalf("recorded holdout did not pass release gate: report=%+v err=%v", report, err)
+	}
+	driftedObservation := recorded
+	driftedObservation.Results = append([]CaseObservation(nil), recorded.Results...)
+	driftedObservation.Results[1].DurationMillis++
+	driftedObservation.Results[1], _ = SealObservation(driftedObservation.Results[1])
+	if _, err = GateRelease(driftedObservation, recordedRoot); err == nil || !strings.Contains(err.Error(), "release observation") {
+		t.Fatalf("detached observation drift entered the release gate: %v", err)
 	}
 	earlyFailure := makeObservations(ModelModeRecord, suite)
 	for index := range earlyFailure.Results {

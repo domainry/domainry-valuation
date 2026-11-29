@@ -132,6 +132,11 @@ verifier result is accepted only for an explicit failed or cancelled attempt
 that terminated before verification and carries no claimed verifier evidence;
 that attempt remains in the scoring denominator.
 
+Each completed matrix attempt also owns an `observation.evidence.json` sealed
+to the exact suite, case, Agent, repetition and observation digest. The release
+gate rejects a detached observation whose terminal state, latency or any other
+scored field no longer matches its retained run directory.
+
 `seal` is the package-freezing step, not just a JSON checksum command. It
 calculates every declared binary, repository and prompt digest before sealing
 the dataset and method. If an already-recorded asset hash has drifted, sealing

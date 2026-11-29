@@ -6,7 +6,7 @@
   "frozen": true,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v8",
+  "scorer_version": "domainry-evaluation-scorer-v9",
   "surface": "workspace_command_v1",
   "repetitions": 3,
   "candidate": "domainry-current",

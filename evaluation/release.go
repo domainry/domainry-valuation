@@ -45,6 +45,10 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 			return Report{}, fmt.Errorf("release artifact identity is invalid")
 		}
 		runRoot := filepath.Join(root, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", result.Repetition))
+		var execution runEvidence
+		if executionErr := decodeStrictJSONFile(filepath.Join(runRoot, "observation.evidence.json"), &execution); executionErr != nil || validateRunEvidence(execution, observations.SuiteSHA256, result) != nil {
+			return Report{}, fmt.Errorf("release observation %s/%s evidence is invalid", item.ID, agent.ID)
+		}
 		var verification verifierResult
 		verifierErr := decodeStrictJSONFile(filepath.Join(runRoot, "verifier.result.json"), &verification)
 		if verifierErr != nil && (!errors.Is(verifierErr, os.ErrNotExist) || !preVerifierFailure(result)) {

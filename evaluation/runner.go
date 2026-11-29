@@ -135,6 +135,10 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (Observation
 				if err != nil {
 					return ObservationSuite{}, err
 				}
+				runRoot := filepath.Join(output, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition))
+				if err = writeRunEvidence(filepath.Join(runRoot, "observation.evidence.json"), observations.SuiteSHA256, result); err != nil {
+					return ObservationSuite{}, fmt.Errorf("write evaluation run evidence: %w", err)
+				}
 				observations.Results = append(observations.Results, result)
 			}
 		}

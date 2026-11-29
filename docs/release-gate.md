@@ -36,7 +36,8 @@ The gate sequence is:
    gate reopens every model tape and verifier result instead of trusting the
    detached observation alone. An attempt that terminates before verification
    remains a scored failure and may omit the verifier artifact only when it
-   claims no verifier-owned evidence.
+   claims no verifier-owned evidence. Every observation must still match the
+   sealed `observation.evidence.json` in its own run directory.
 7. Publish the sealed suite, observations, report and artifact hashes together.
 
 The mechanical gate rejects regressions in success or requirements, category
