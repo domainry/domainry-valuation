@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 var (
@@ -439,7 +440,26 @@ func validateModelAndBudget(suite Suite) error {
 	if budget.MaxSteps < 1 || budget.MaxModelCalls < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.MaxCostMicros < 0 || invalidPrice(pricing.InputMicrosPerMillion) || invalidPrice(pricing.CacheReadMicrosPerMillion) || invalidPrice(pricing.CacheWriteMicrosPerMillion) || invalidPrice(pricing.OutputMicrosPerMillion) {
 		return fmt.Errorf("evaluation budget or pricing is invalid")
 	}
+	if !pricingUnconfigured(pricing) && !pricingReady(pricing) {
+		return fmt.Errorf("evaluation pricing provenance is invalid")
+	}
 	return nil
+}
+
+func pricingUnconfigured(pricing Pricing) bool {
+	return pricing.Currency == "" && pricing.SourceURL == "" && pricing.EffectiveDate == "" && pricing.InputMicrosPerMillion == 0 && pricing.CacheReadMicrosPerMillion == 0 && pricing.CacheWriteMicrosPerMillion == 0 && pricing.OutputMicrosPerMillion == 0
+}
+
+func pricingReady(pricing Pricing) bool {
+	if pricing.Currency != "USD" || pricing.InputMicrosPerMillion <= 0 || pricing.CacheReadMicrosPerMillion <= 0 || pricing.CacheWriteMicrosPerMillion <= 0 || pricing.OutputMicrosPerMillion <= 0 {
+		return false
+	}
+	source, err := url.Parse(pricing.SourceURL)
+	if err != nil || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || source.Fragment != "" || strings.HasSuffix(strings.ToLower(source.Hostname()), ".invalid") {
+		return false
+	}
+	parsedDate, err := time.Parse("2006-01-02", pricing.EffectiveDate)
+	return err == nil && parsedDate.Format("2006-01-02") == pricing.EffectiveDate
 }
 
 func validateGates(gates Gates) error {

@@ -17,8 +17,8 @@ func GateRelease(observations ObservationSuite, artifactRoot string) (Report, er
 	if suite.Split != SplitHoldout || !suite.Frozen || !suite.Gates.RequireLiveModel {
 		return Report{}, fmt.Errorf("release gate requires a frozen holdout with live-model enforcement")
 	}
-	if suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.CacheReadMicrosPerMillion <= 0 || suite.Pricing.CacheWriteMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0 {
-		return Report{}, fmt.Errorf("release gate requires positive frozen model pricing")
+	if !pricingReady(suite.Pricing) {
+		return Report{}, fmt.Errorf("release gate requires positive frozen model pricing in USD with an HTTPS source and effective date")
 	}
 	if placeholderModelRouting(suite.Model) {
 		return Report{}, fmt.Errorf("release gate rejects placeholder model routing")

@@ -198,8 +198,8 @@ func validateRunPreflight(suite Suite, modelMode string) error {
 			issues = append(issues, fmt.Errorf("evaluation model credential environment %q is not set", suite.Model.CredentialEnv))
 		}
 	}
-	if suite.Gates.RequireLiveModel && (suite.Pricing.InputMicrosPerMillion <= 0 || suite.Pricing.CacheReadMicrosPerMillion <= 0 || suite.Pricing.CacheWriteMicrosPerMillion <= 0 || suite.Pricing.OutputMicrosPerMillion <= 0) {
-		issues = append(issues, fmt.Errorf("live-model evaluation requires positive frozen model pricing"))
+	if suite.Gates.RequireLiveModel && !pricingReady(suite.Pricing) {
+		issues = append(issues, fmt.Errorf("live-model evaluation requires positive frozen model pricing in USD with an HTTPS source and effective date"))
 	}
 	if suite.Surface == SurfaceWeb {
 		required := map[string]bool{suite.Web.Login.LoginIDEnv: true, suite.Web.Login.PasswordEnv: true}

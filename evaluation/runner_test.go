@@ -695,7 +695,12 @@ func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *test
 	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "positive frozen model pricing") {
 		t.Fatalf("incomplete cache pricing preflight error=%v", err)
 	}
-	suite.Pricing = Pricing{InputMicrosPerMillion: 1, CacheReadMicrosPerMillion: 1, CacheWriteMicrosPerMillion: 1, OutputMicrosPerMillion: 1}
+	suite.Pricing = testPricing()
+	suite.Pricing.SourceURL = ""
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "HTTPS source") {
+		t.Fatalf("unattributed live pricing preflight error=%v", err)
+	}
+	suite.Pricing = Pricing{Currency: "USD", SourceURL: "https://www.verdent.ai/docs/account-billing/model-pricing", EffectiveDate: "2026-07-31", InputMicrosPerMillion: 1, CacheReadMicrosPerMillion: 1, CacheWriteMicrosPerMillion: 1, OutputMicrosPerMillion: 1}
 	suite.Model.Model = "replace-before-seal"
 	suite.Model.Fingerprint = "replace-before-seal"
 	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"

@@ -12,7 +12,10 @@ import (
 )
 
 func testPricing() Pricing {
-	return Pricing{InputMicrosPerMillion: 2_000_000, CacheReadMicrosPerMillion: 500_000, CacheWriteMicrosPerMillion: 3_000_000, OutputMicrosPerMillion: 8_000_000}
+	return Pricing{
+		Currency: "USD", SourceURL: "https://www.verdent.ai/docs/account-billing/model-pricing", EffectiveDate: "2026-07-31",
+		InputMicrosPerMillion: 2_000_000, CacheReadMicrosPerMillion: 500_000, CacheWriteMicrosPerMillion: 3_000_000, OutputMicrosPerMillion: 8_000_000,
+	}
 }
 
 func fixtureSuite(t *testing.T) Suite {
@@ -75,6 +78,29 @@ func TestEvaluateUsesEveryCaseAndAppliesMechanicalGates(t *testing.T) {
 	}
 	if !report.Passed || len(report.Arms) != 2 || report.Arms[1].Successes != 1 || report.Arms[0].Successes != 0 || len(report.Categories) != 1 || report.Categories[0].Category != "repair" || report.Categories[0].Arms[1].Successes != 1 || report.Comparison.StepRatio == nil || *report.Comparison.StepRatio != 1 || report.Comparison.ModelOperationRatio == nil || *report.Comparison.ModelOperationRatio != 1 || report.Comparison.ModelCallRatio == nil || *report.Comparison.ModelCallRatio != 1 || report.Comparison.ToolCallRatio == nil || *report.Comparison.ToolCallRatio != 1 || report.Comparison.InputTokenRatio == nil || *report.Comparison.InputTokenRatio != 0.9 || report.Comparison.TotalTokenRatio == nil || *report.Comparison.TotalTokenRatio != 1_000.0/1_100.0 {
 		t.Fatalf("unexpected report: %+v", report)
+	}
+}
+
+func TestValidateSuiteRequiresCompletePricingProvenance(t *testing.T) {
+	for _, mutate := range []func(*Pricing){
+		func(pricing *Pricing) { pricing.Currency = "" },
+		func(pricing *Pricing) { pricing.Currency = "EUR" },
+		func(pricing *Pricing) { pricing.SourceURL = "http://prices.example.test/model" },
+		func(pricing *Pricing) { pricing.SourceURL = "https://prices.invalid/model" },
+		func(pricing *Pricing) { pricing.EffectiveDate = "2026-7-31" },
+		func(pricing *Pricing) { pricing.CacheWriteMicrosPerMillion = 0 },
+	} {
+		suite := fixtureSuite(t)
+		mutate(&suite.Pricing)
+		if err := ValidateSuite(suite); err == nil || !strings.Contains(err.Error(), "pricing provenance") {
+			t.Fatalf("invalid pricing provenance was accepted: pricing=%+v err=%v", suite.Pricing, err)
+		}
+	}
+	suite := fixtureSuite(t)
+	suite.Pricing = Pricing{}
+	suite, _ = SealSuite(suite)
+	if err := ValidateSuite(suite); err != nil {
+		t.Fatalf("unconfigured seal template pricing was rejected: %v", err)
 	}
 }
 

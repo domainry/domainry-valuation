@@ -233,7 +233,8 @@ A frozen baseline requires all of the following evidence:
 
 1. Complete candidate and baseline product executables are hash-pinned.
 2. Fixture trees, prompts and independent verifier executables are hash-pinned.
-3. Both arms use the same model identity, reasoning level, pricing and budget.
+3. Both arms use the same model identity, reasoning level, budget and four-part
+   USD pricing with a frozen HTTPS source and effective date.
 4. Every case runs the frozen repetition count; failed starts and timeouts stay
    in the denominator.
 5. The full matrix runs in record mode and retains its model tapes.
