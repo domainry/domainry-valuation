@@ -67,3 +67,14 @@ calculates every declared binary, repository and prompt digest before sealing
 the dataset and method. If an already-recorded asset hash has drifted, sealing
 fails; the suite author must explicitly clear that one hash to acknowledge and
 freeze the intentional change.
+
+## V01 live coding corpus
+
+[`benchmarks/v01-development`](benchmarks/v01-development) contains the first
+seven-category live split: local repair, cross-file feature work, repository
+navigation, behavior-preserving refactoring, security boundaries, injected
+failure recovery and long-context navigation. Public fixture tests start
+green, while verifier-owned hidden acceptance tests start red. A run is not a
+published result until real model routing and pricing replace the deliberately
+non-routable values in `suite.unsealed.json` and the sealed candidate/baseline
+matrix has completed.
