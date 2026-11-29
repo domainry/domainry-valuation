@@ -90,6 +90,8 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	if options.ModelMode == ModelModeReplay && credential == "" {
 		credential = "domainry-evaluation-local-replay"
 	}
+	defaultLoginID := os.Getenv(suite.Web.Login.LoginIDEnv)
+	defaultLoginPassword := os.Getenv(suite.Web.Login.PasswordEnv)
 	loginIDEnvironment, loginPasswordEnvironment := suite.Web.Login.LoginIDEnv, suite.Web.Login.PasswordEnv
 	if item.WebPrincipal != nil {
 		loginIDEnvironment, loginPasswordEnvironment = item.WebPrincipal.LoginIDEnv, item.WebPrincipal.PasswordEnv
@@ -134,7 +136,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 
 	started := time.Now()
 	var product *webProductProcess
-	artifactSecrets := []string{credential, loginPassword}
+	artifactSecrets := []string{credential, defaultLoginPassword, loginPassword}
 	defer func() {
 		if product != nil {
 			product.Stop()
@@ -150,15 +152,24 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	}
 	if credential == "" {
 		fail("model_credential_missing")
-	} else if strings.TrimSpace(loginID) == "" || strings.TrimSpace(loginPassword) == "" {
+	} else if strings.TrimSpace(defaultLoginID) == "" || strings.TrimSpace(defaultLoginPassword) == "" || strings.TrimSpace(loginID) == "" || strings.TrimSpace(loginPassword) == "" {
 		fail("web_login_credential_missing")
 	} else {
 		address, addressErr := reserveWebAddress()
 		if addressErr != nil {
 			return CaseObservation{}, addressErr
 		}
+		_, port, splitErr := net.SplitHostPort(address)
+		if splitErr != nil {
+			return CaseObservation{}, splitErr
+		}
+		secretRoot, secretErr := os.MkdirTemp("", "domainry-evaluation-web-secrets-")
+		if secretErr != nil {
+			return CaseObservation{}, secretErr
+		}
+		defer os.RemoveAll(secretRoot)
 		baseURL := "http://" + address
-		environment, environmentErr := webProcessEnvironment(suite, item, agent, repetition, workspace, runRoot, address, baseURL, modelBaseURL, credential, loginID, loginPassword, options)
+		environment, environmentErr := webProcessEnvironment(suite, item, agent, repetition, workspace, runRoot, secretRoot, address, port, baseURL, modelBaseURL, credential, defaultLoginID, defaultLoginPassword, loginID, loginPassword, options)
 		if environmentErr != nil {
 			return CaseObservation{}, environmentErr
 		}
@@ -194,6 +205,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 							"DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD="+loginPassword,
 							"DOMAINRY_EVALUATION_WEB_TRACE="+filepath.Join(runRoot, "web.trace.json"),
 							"DOMAINRY_EVALUATION_WEB_CAPTURES="+capturePath,
+							"DOMAINRY_EVALUATION_WEB_EXPECTATION="+resolvePath(base, item.WebExpectation.Path),
 						)
 						if verifyErr != nil {
 							return CaseObservation{}, verifyErr
@@ -254,18 +266,18 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	return observation, nil
 }
 
-func webProcessEnvironment(suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, address, baseURL, modelBaseURL, credential, loginID, loginPassword string, options RunOptions) ([]string, error) {
+func webProcessEnvironment(suite Suite, item CaseSpec, agent AgentSpec, repetition int, workspace, runRoot, secretRoot, address, port, baseURL, modelBaseURL, credential, defaultLoginID, defaultLoginPassword, loginID, loginPassword string, options RunOptions) ([]string, error) {
 	environment, err := isolatedEnvironment(runRoot, "agent", options.AdditionalSafeEnvNames, "")
 	if err != nil {
 		return nil, err
 	}
 	values := map[string]any{
-		"address": address, "base_url": baseURL, "run_root": runRoot, "workspace": workspace,
+		"address": address, "port": port, "base_url": baseURL, "run_root": runRoot, "secret_root": secretRoot, "workspace": workspace,
 		"database_path":  filepath.Join(workspace, "evaluation.sqlite"),
 		"model_provider": suite.Model.Provider, "model_protocol": suite.Model.Protocol, "model": suite.Model.Model,
 		"model_fingerprint": suite.Model.Fingerprint, "model_base_url": modelBaseURL, "model_credential": credential,
 		"reasoning_effort": suite.Model.Reasoning, "context_tokens": suite.Model.ContextTokens, "output_tokens": suite.Model.OutputTokens,
-		"login_id": loginID, "login_password": loginPassword,
+		"default_login_id": defaultLoginID, "default_login_password": defaultLoginPassword, "login_id": loginID, "login_password": loginPassword,
 	}
 	for name, value := range suite.Web.Environment {
 		expanded, expandErr := expandWebString(value, values)
@@ -616,26 +628,41 @@ func webObservation(suite Suite, item CaseSpec, agent AgentSpec, repetition int,
 }
 
 func webUsage(response any, spec WebObservationSpec) (Usage, bool) {
-	paths := []string{spec.ModelCallsPath, spec.ToolCallsPath, spec.InputTokensPath, spec.OutputTokensPath}
-	values := make([]int64, len(paths))
-	for index, path := range paths {
-		value := jsonPath(response, path)
-		if value == nil {
+	toolCalls, ok := webObservationInteger(response, spec.ToolCallsPath)
+	if !ok {
+		return Usage{}, false
+	}
+	usage := Usage{ToolCalls: int(toolCalls)}
+	optional := []struct {
+		path  string
+		apply func(int64)
+	}{
+		{spec.ModelCallsPath, func(value int64) { usage.ModelCalls = int(value) }},
+		{spec.InputTokensPath, func(value int64) { usage.InputTokens = value }},
+		{spec.OutputTokensPath, func(value int64) { usage.OutputTokens = value }},
+		{spec.CacheReadTokensPath, func(value int64) { usage.CacheReadTokens = value }},
+		{spec.CacheWriteTokensPath, func(value int64) { usage.CacheWriteTokens = value }},
+	}
+	for _, field := range optional {
+		if field.path == "" {
+			continue
+		}
+		value, present := webObservationInteger(response, field.path)
+		if !present {
 			return Usage{}, false
 		}
-		values[index] = integerValue(value)
-		if values[index] < 0 {
-			return Usage{}, false
-		}
+		field.apply(value)
 	}
-	usage := Usage{ModelCalls: int(values[0]), ToolCalls: int(values[1]), InputTokens: values[2], OutputTokens: values[3]}
-	if spec.CacheReadTokensPath != "" {
-		usage.CacheReadTokens = integerValue(jsonPath(response, spec.CacheReadTokensPath))
+	return usage, true
+}
+
+func webObservationInteger(response any, path string) (int64, bool) {
+	value := jsonPath(response, path)
+	if value == nil {
+		return 0, false
 	}
-	if spec.CacheWriteTokensPath != "" {
-		usage.CacheWriteTokens = integerValue(jsonPath(response, spec.CacheWriteTokensPath))
-	}
-	return usage, usage.CacheReadTokens >= 0 && usage.CacheWriteTokens >= 0
+	parsed := integerValue(value)
+	return parsed, parsed >= 0
 }
 
 func expandWebValue(value any, values map[string]any) (any, error) {
@@ -712,12 +739,24 @@ func expandWebString(value string, values map[string]any) (string, error) {
 func jsonPath(value any, path string) any {
 	current := value
 	for _, part := range strings.Split(path, ".") {
-		object, ok := current.(map[string]any)
-		if !ok {
-			return nil
-		}
-		current, ok = object[part]
-		if !ok {
+		switch typed := current.(type) {
+		case map[string]any:
+			var ok bool
+			current, ok = typed[part]
+			if !ok {
+				return nil
+			}
+		case []any:
+			if part == "length" {
+				current = json.Number(strconv.Itoa(len(typed)))
+				continue
+			}
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(typed) {
+				return nil
+			}
+			current = typed[index]
+		default:
 			return nil
 		}
 	}

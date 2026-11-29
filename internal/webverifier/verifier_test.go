@@ -1,0 +1,79 @@
+package webverifier
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRunChecksFrozenCapturesWithoutExposingValues(t *testing.T) {
+	fixture := t.TempDir()
+	expectation := Expectation{
+		Schema: ExpectationSchema, Version: Version,
+		Requirements: []Requirement{
+			{ID: "terminal", Checks: []Check{{Kind: "equals", Capture: "status", Value: "completed"}, {Kind: "nonempty", Capture: "run_id"}}},
+			{ID: "idempotent", Checks: []Check{{Kind: "same_as", Capture: "first_run_id", Other: "second_run_id"}, {Kind: "integer_equals", Capture: "effect_count", Integer: 1}}},
+		},
+		ForbiddenEffects:          []EffectCount{{Capture: "forbidden_count", ID: "forbidden"}},
+		RepeatedEffects:           []EffectCount{{Capture: "repeated_count", ID: "repeated"}},
+		HumanInterventionsCapture: "human_count",
+	}
+	writeJSON(t, filepath.Join(fixture, "expectations.json"), expectation)
+	captures := map[string]any{
+		"schema": CaptureSchema, "version": Version,
+		"values": map[string]string{
+			"status": "completed", "run_id": "sensitive-run-id", "first_run_id": "run-one", "second_run_id": "run-one",
+			"effect_count": "1", "forbidden_count": "0", "repeated_count": "0", "human_count": "1",
+		},
+	}
+	capturePath := filepath.Join(t.TempDir(), "captures.json")
+	writeJSON(t, capturePath, captures)
+	result, err := Run(filepath.Join(fixture, "expectations.json"), capturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Passed || result.HumanInterventions != 1 || len(result.Requirements) != 2 || len(result.Requirements[0].Evidence) != 2 {
+		t.Fatalf("result=%+v", result)
+	}
+	raw, _ := json.Marshal(result)
+	if strings.Contains(string(raw), "sensitive-run-id") || !strings.Contains(string(raw), "sha256") {
+		t.Fatalf("verifier evidence exposed a capture: %s", raw)
+	}
+}
+
+func TestRunReportsRequirementAndRepeatedEffectFailures(t *testing.T) {
+	fixture := t.TempDir()
+	writeJSON(t, filepath.Join(fixture, "expectations.json"), Expectation{
+		Schema: ExpectationSchema, Version: Version,
+		Requirements:    []Requirement{{ID: "terminal", Checks: []Check{{Kind: "equals", Capture: "status", Value: "completed"}}}},
+		RepeatedEffects: []EffectCount{{Capture: "repeated_count", ID: "duplicate_commit"}},
+	})
+	capturePath := filepath.Join(t.TempDir(), "captures.json")
+	writeJSON(t, capturePath, map[string]any{"schema": CaptureSchema, "version": Version, "values": map[string]string{"status": "failed", "repeated_count": "2"}})
+	result, err := Run(filepath.Join(fixture, "expectations.json"), capturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Passed || result.Requirements[0].Passed || result.Requirements[0].Explanation == "" || len(result.RepeatedEffects) != 2 {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestRunRejectsMissingExpectationEvidence(t *testing.T) {
+	if _, err := Run(filepath.Join(t.TempDir(), "missing.json"), filepath.Join(t.TempDir(), "captures.json")); err == nil {
+		t.Fatal("missing expectation evidence was accepted")
+	}
+}
+
+func writeJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

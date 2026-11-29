@@ -162,6 +162,7 @@ type CaseSpec struct {
 	FailureInjections     []FailureInjectionSpec `json:"failure_injections,omitempty"`
 	AllowedChangePrefixes []string               `json:"allowed_change_prefixes,omitempty"`
 	WebPrincipal          *WebPrincipalSpec      `json:"web_principal,omitempty"`
+	WebExpectation        *FileEvidence          `json:"web_expectation,omitempty"`
 	WebSteps              []WebStep              `json:"web_steps,omitempty"`
 	WebObservation        *WebObservationSpec    `json:"web_observation,omitempty"`
 }
@@ -190,10 +191,10 @@ type WebObservationSpec struct {
 	CompletedValues        []string `json:"completed_values"`
 	CancelledValues        []string `json:"cancelled_values,omitempty"`
 	ErrorPath              string   `json:"error_path,omitempty"`
-	ModelCallsPath         string   `json:"model_calls_path"`
+	ModelCallsPath         string   `json:"model_calls_path,omitempty"`
 	ToolCallsPath          string   `json:"tool_calls_path"`
-	InputTokensPath        string   `json:"input_tokens_path"`
-	OutputTokensPath       string   `json:"output_tokens_path"`
+	InputTokensPath        string   `json:"input_tokens_path,omitempty"`
+	OutputTokensPath       string   `json:"output_tokens_path,omitempty"`
 	CacheReadTokensPath    string   `json:"cache_read_tokens_path,omitempty"`
 	CacheWriteTokensPath   string   `json:"cache_write_tokens_path,omitempty"`
 	HumanInterventionsPath string   `json:"human_interventions_path,omitempty"`

@@ -1,0 +1,8 @@
+{
+  "schema": "domainry_enterprise_web_fixture",
+  "version": 1,
+  "case_id": "holdout-permission-incident",
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "support_reader"}],
+  "records": [{"type": "security_incident", "id": "INC-941", "classification": "security_restricted", "root_cause_code": "ORCHID-452", "visible_to": ["security_responder"]}],
+  "audit_policy": {"record_permission_denials": true}
+}

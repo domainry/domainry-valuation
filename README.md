@@ -34,8 +34,8 @@ The runner now supports two explicitly sealed surfaces:
 
 For both surfaces the runner:
 
-- verifies every Agent binary, verifier binary, repository tree and prompt
-  before execution;
+- verifies every Agent binary, verifier binary, repository tree, prompt and
+  evaluator-only Web expectation before execution;
 - copies a new fixture workspace for each case/Agent arm and rejects symlinks
   or special files;
 - scopes the model credential only to the evaluated product/Agent process;
@@ -54,9 +54,9 @@ For both surfaces the runner:
   response scalars for Web tasks, seals each observation and evaluates the
   complete comparison matrix.
 
-All executable, repository and prompt paths in a suite are relative to the
-suite file's directory. A suite is therefore a self-contained, hash-pinned
-package rather than a reference to mutable host tools.
+All executable, repository, prompt and Web expectation paths in a suite are
+relative to the suite file's directory. A suite is therefore a self-contained,
+hash-pinned package rather than a reference to mutable host tools.
 
 Commands:
 
@@ -126,6 +126,14 @@ transient failure recovery, long-context continuity and asynchronous
 cancel/resume/reconcile. See
 [`docs/enterprise-web-evaluation.md`](docs/enterprise-web-evaluation.md) for the
 process, credential and verifier contract.
+
+[`benchmarks/v01-enterprise-web-development`](benchmarks/v01-enterprise-web-development)
+contains the visible seven-category iteration corpus. The distinct
+[`benchmarks/v01-enterprise-web-holdout`](benchmarks/v01-enterprise-web-holdout)
+changes records, prompts, expected values and failure timing, and requires live
+record-mode evidence. Both directories are unsealed templates until complete
+candidate/baseline product executables, a verifier executable, model identity
+and positive release pricing are supplied and hash-pinned.
 
 A Web result is not a baseline until both complete executables, the exact model
 routing/pricing and independent verifiers are frozen and the candidate/baseline

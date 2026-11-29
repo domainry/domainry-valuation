@@ -26,6 +26,18 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 	}
 	address := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_ADDRESS")
 	loginID, password := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_LOGIN_ID"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_PASSWORD")
+	if os.Getenv("DOMAINRY_EVALUATION_WEB_EXPECTATION") != "" {
+		t.Fatal("evaluator-only expectation reached product process")
+	}
+	if os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_DEFAULT_LOGIN_ID") != "admin@example.com" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_DEFAULT_PASSWORD") != "Domainry!123" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_ACTOR_LOGIN_ID") != loginID {
+		t.Fatal("product bootstrap and actor credentials were projected incorrectly")
+	}
+	if port := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_PORT"); port == "" || !strings.HasSuffix(address, ":"+port) {
+		t.Fatal("product port placeholder was projected incorrectly")
+	}
+	if info, err := os.Stat(os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_SECRET_ROOT")); err != nil || !info.IsDir() {
+		t.Fatal("ephemeral product secret root is unavailable")
+	}
 	modelBaseURL, modelCredential := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL")
 	const token = "web-test-token"
 	var mu sync.Mutex
@@ -367,7 +379,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	defer upstream.Close()
 
 	base := t.TempDir()
-	for _, directory := range []string{"fixtures/web", "prompts", "bin"} {
+	for _, directory := range []string{"fixtures/web", "prompts", "expectations", "bin"} {
 		if err := os.MkdirAll(filepath.Join(base, directory), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -376,6 +388,9 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(base, "prompts", "web.txt"), []byte("Perform the governed enterprise task exactly once."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "expectations", "web.json"), []byte(`{"schema":"test-only"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	executable, err := os.Executable()
@@ -394,6 +409,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	executableHash, _ := FileSHA256(executable)
 	repositoryHash, _ := TreeSHA256(filepath.Join(base, "fixtures/web"))
 	promptHash, _ := FileSHA256(filepath.Join(base, "prompts/web.txt"))
+	expectationHash, _ := FileSHA256(filepath.Join(base, "expectations/web.json"))
 	suite := Suite{
 		Schema: SuiteSchema, Version: ContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer,
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
@@ -410,6 +426,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			Requirements:      []RequirementSpec{{ID: "effect_once", Description: "The governed effect occurs exactly once."}},
 			FailureInjections: []FailureInjectionSpec{{ID: "transient-429", Kind: FailureModelHTTP, RequestIndex: 1, StatusCode: 429}},
 			WebPrincipal:      &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_CASE_PASSWORD"},
+			WebExpectation:    &FileEvidence{Path: "expectations/web.json", SHA256: expectationHash},
 			WebSteps: []WebStep{
 				{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
 				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}},
@@ -420,9 +437,14 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		Web: &WebSpec{
 			StartupTimeoutMillis: 3_000, ReadinessPath: "/readyz",
 			Environment: map[string]string{
-				"DOMAINRY_EVALUATION_WEB_TEST_ADDRESS":  "${address}",
-				"DOMAINRY_EVALUATION_WEB_TEST_LOGIN_ID": "${login_id}",
-				"DOMAINRY_EVALUATION_WEB_TEST_PASSWORD": "${login_password}",
+				"DOMAINRY_EVALUATION_WEB_TEST_ADDRESS":          "${address}",
+				"DOMAINRY_EVALUATION_WEB_TEST_PORT":             "${port}",
+				"DOMAINRY_EVALUATION_WEB_TEST_SECRET_ROOT":      "${secret_root}",
+				"DOMAINRY_EVALUATION_WEB_TEST_DEFAULT_LOGIN_ID": "${default_login_id}",
+				"DOMAINRY_EVALUATION_WEB_TEST_DEFAULT_PASSWORD": "${default_login_password}",
+				"DOMAINRY_EVALUATION_WEB_TEST_ACTOR_LOGIN_ID":   "${login_id}",
+				"DOMAINRY_EVALUATION_WEB_TEST_LOGIN_ID":         "${login_id}",
+				"DOMAINRY_EVALUATION_WEB_TEST_PASSWORD":         "${login_password}",
 			},
 			ModelEnvironment: WebModelEnvironment{
 				Provider: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_PROVIDER", Protocol: "DOMAINRY_EVALUATION_WEB_TEST_MODEL_PROTOCOL", Model: "DOMAINRY_EVALUATION_WEB_TEST_MODEL",
@@ -439,8 +461,11 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	}
 	t.Setenv(webHelperEnvironment, "1")
 	t.Setenv("DOMAINRY_AGENT_MODEL_API_KEY", modelCredential)
-	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", "admin@example.com")
-	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_PASSWORD", "Domainry!123")
+	t.Setenv("DOMAINRY_EVALUATION_WEB_LOGIN_ID", "admin@example.com")
+	t.Setenv("DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", "Domainry!123")
+	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", "restricted@example.com")
+	t.Setenv("DOMAINRY_EVALUATION_WEB_CASE_PASSWORD", "Restricted!123")
+	t.Setenv("DOMAINRY_EVALUATION_WEB_EXPECTATION", "/must-not-reach-product")
 	recordRoot := filepath.Join(t.TempDir(), "record")
 	options := RunOptions{BaseDirectory: base, OutputDirectory: recordRoot, ModelMode: ModelModeRecord, AdditionalSafeEnvNames: []string{webHelperEnvironment, "DOMAINRY_AGENT_MODEL_API_KEY"}}
 	recorded, err := RunSuite(t.Context(), suite, options)
@@ -467,7 +492,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		if readErr != nil {
 			return readErr
 		}
-		for _, secret := range []string{modelCredential, "Domainry!123", "web-test-token"} {
+		for _, secret := range []string{modelCredential, "Domainry!123", "Restricted!123", "web-test-token"} {
 			if strings.Contains(string(raw), secret) {
 				return fmt.Errorf("web artifact %s contains secret", path)
 			}
@@ -569,5 +594,19 @@ func TestWebArtifactGuardRejectsSecretsAndBoundsProductLogs(t *testing.T) {
 	}
 	if err = verifyWebArtifactsNoSecrets(root, []string{secret}); err != nil {
 		t.Fatalf("clean bounded artifact rejected: %v", err)
+	}
+}
+
+func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
+	item := CaseSpec{ID: "case", Category: "read", WebObservation: &WebObservationSpec{
+		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsPath: "tool_call_count",
+	}}
+	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "tool_call_count": json.Number("3")}})
+	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.ErrorCode != "" {
+		t.Fatalf("web observation=%+v", result)
+	}
+	array := map[string]any{"items": []any{map[string]any{"id": "first"}, map[string]any{"id": "second"}}}
+	if scalarText(jsonPath(array, "items.length")) != "2" || scalarText(jsonPath(array, "items.1.id")) != "second" {
+		t.Fatal("web JSON path did not support frozen array evidence")
 	}
 }

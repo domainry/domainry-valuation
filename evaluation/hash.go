@@ -116,6 +116,19 @@ func FreezeSuiteAssets(suite Suite, base string) (Suite, error) {
 			return suite, err
 		}
 		item.Verifier.ArtifactSHA256 = verifierDigest
+		if item.WebExpectation != nil {
+			if !safeRelative(item.WebExpectation.Path) {
+				return suite, fmt.Errorf("evaluation case %q Web expectation path is invalid", item.ID)
+			}
+			expectationDigest, expectationErr := FileSHA256(resolvePath(base, item.WebExpectation.Path))
+			if expectationErr != nil {
+				return suite, fmt.Errorf("hash evaluation case %q Web expectation: %w", item.ID, expectationErr)
+			}
+			if err = acceptFrozenDigest(item.WebExpectation.SHA256, expectationDigest, "case "+item.ID+" Web expectation"); err != nil {
+				return suite, err
+			}
+			item.WebExpectation.SHA256 = expectationDigest
+		}
 	}
 	sealed, err := SealSuite(suite)
 	if err != nil {

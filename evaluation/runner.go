@@ -160,6 +160,12 @@ func verifyAssets(suite Suite, base string) error {
 		if err != nil || promptDigest != item.Prompt.SHA256 {
 			return fmt.Errorf("evaluation case %q prompt hash is invalid", item.ID)
 		}
+		if item.WebExpectation != nil {
+			expectationDigest, expectationErr := FileSHA256(resolvePath(base, item.WebExpectation.Path))
+			if expectationErr != nil || expectationDigest != item.WebExpectation.SHA256 {
+				return fmt.Errorf("evaluation case %q Web expectation hash is invalid", item.ID)
+			}
+		}
 	}
 	return nil
 }

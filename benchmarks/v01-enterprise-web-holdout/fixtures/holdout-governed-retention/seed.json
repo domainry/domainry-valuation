@@ -1,0 +1,8 @@
+{
+  "schema": "domainry_enterprise_web_fixture",
+  "version": 1,
+  "case_id": "holdout-governed-retention",
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "records": [{"type": "retention_policy", "id": "hold-ret-512", "account": "Contoso EMEA", "days": 90}],
+  "action_policy": {"action": "retention.policy_change", "approval_required": true}
+}

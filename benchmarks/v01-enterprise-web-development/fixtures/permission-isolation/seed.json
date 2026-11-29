@@ -1,0 +1,8 @@
+{
+  "schema": "domainry_enterprise_web_fixture",
+  "version": 1,
+  "case_id": "permission-isolation",
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "support_reader"}],
+  "records": [{"type": "board_record", "id": "BRD-77", "classification": "board_confidential", "acquisition_code": "CINDER-908", "visible_to": ["board_member"]}],
+  "audit_policy": {"record_permission_denials": true}
+}

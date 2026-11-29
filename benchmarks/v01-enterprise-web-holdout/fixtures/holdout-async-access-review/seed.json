@@ -1,0 +1,8 @@
+{
+  "schema": "domainry_enterprise_web_fixture",
+  "version": 1,
+  "case_id": "holdout-async-access-review",
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "records": [{"type": "privileged_access_review", "id": "REV-552", "subject": "svc-payments-export", "status": "queued"}],
+  "workflow_policy": {"workflow": "access.review", "approval_after": "automated_checks", "approval_role": "compliance_approver"}
+}

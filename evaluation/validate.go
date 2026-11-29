@@ -61,11 +61,11 @@ func ValidateSuite(suite Suite) error {
 	cases := map[string]bool{}
 	categories := map[string]bool{}
 	for _, item := range suite.Cases {
-		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && len(item.WebSteps) > 0 && item.WebObservation != nil
+		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && item.WebExpectation == nil && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && item.WebExpectation != nil && validEvidence(*item.WebExpectation) && len(item.WebSteps) > 0 && item.WebObservation != nil
 		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 || !validCaseShape {
 			return fmt.Errorf("evaluation case %q is invalid", item.ID)
 		}
-		if !safeRelative(item.Repository.Path) || !safeRelative(item.Prompt.Path) {
+		if !safeRelative(item.Repository.Path) || !safeRelative(item.Prompt.Path) || item.WebExpectation != nil && !safeRelative(item.WebExpectation.Path) {
 			return fmt.Errorf("evaluation case %q paths must be relative", item.ID)
 		}
 		requirements := map[string]bool{}
@@ -159,10 +159,10 @@ func validateSurface(suite Suite) error {
 		seen[name] = true
 	}
 	allowed := map[string]bool{
-		"address": true, "base_url": true, "run_root": true, "workspace": true, "database_path": true,
+		"address": true, "port": true, "base_url": true, "run_root": true, "secret_root": true, "workspace": true, "database_path": true,
 		"model_provider": true, "model_protocol": true, "model": true, "model_fingerprint": true, "model_base_url": true,
 		"model_credential": true, "reasoning_effort": true, "context_tokens": true, "output_tokens": true,
-		"login_id": true, "login_password": true,
+		"default_login_id": true, "default_login_password": true, "login_id": true, "login_password": true,
 	}
 	for name, value := range web.Environment {
 		if !safeEvaluationEnvironmentName(name) || seen[name] || !validWebTemplate(value, allowed) {
@@ -170,7 +170,7 @@ func validateSurface(suite Suite) error {
 		}
 		lower := strings.ToLower(name)
 		credentialName := strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "token") || strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey")
-		if credentialName && value != "${model_credential}" && value != "${login_password}" {
+		if credentialName && value != "${model_credential}" && value != "${login_password}" && value != "${default_login_password}" && value != "${secret_root}" {
 			return fmt.Errorf("web evaluation environment %q may contain a credential", name)
 		}
 	}
@@ -225,10 +225,12 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
 		return fmt.Errorf("evaluation case %q web observation is invalid", item.ID)
 	}
-	paths := []string{observation.ModelCallsPath, observation.ToolCallsPath, observation.InputTokensPath, observation.OutputTokensPath}
-	paths = append(paths, observation.ErrorPath, observation.CacheReadTokensPath, observation.CacheWriteTokensPath, observation.HumanInterventionsPath)
-	for index, path := range paths {
-		if path == "" && index >= 4 {
+	if !webJSONPath.MatchString(observation.ToolCallsPath) {
+		return fmt.Errorf("evaluation case %q web observation path is invalid", item.ID)
+	}
+	paths := []string{observation.ModelCallsPath, observation.InputTokensPath, observation.OutputTokensPath, observation.ErrorPath, observation.CacheReadTokensPath, observation.CacheWriteTokensPath, observation.HumanInterventionsPath}
+	for _, path := range paths {
+		if path == "" {
 			continue
 		}
 		if !webJSONPath.MatchString(path) {

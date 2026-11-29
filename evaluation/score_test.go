@@ -371,6 +371,7 @@ func webFixtureSuite(t *testing.T) Suite {
 	}
 	suite.Cases = append([]CaseSpec(nil), suite.Cases...)
 	suite.Cases[0].AllowedChangePrefixes = nil
+	suite.Cases[0].WebExpectation = &FileEvidence{Path: "expectations/case-1.json", SHA256: strings.Repeat("6", 64)}
 	suite.Cases[0].WebSteps = []WebStep{
 		{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
 		{ID: "get", Method: "GET", Path: "/agent/runs/${var.run_id}", ExpectedStatus: []int{200}, Poll: &WebPollSpec{Path: "run.status", Values: []string{"completed", "failed"}, IntervalMillis: 10, TimeoutMillis: 1_000}},

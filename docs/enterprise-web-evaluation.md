@@ -13,6 +13,8 @@ case/Agent/repetition. That process receives:
 - an evaluator-reserved loopback address and base URL;
 - a fresh run root, fixture workspace, temporary directory, home directory and
   database path;
+- a fresh ephemeral secret root, outside retained artifacts, for startup-only
+  credential delivery files; it is removed after the process exits;
 - the sealed model identity, budget and evaluator-owned model proxy URL;
 - the model credential and Web login credential through declared environment
   names only.
@@ -36,6 +38,13 @@ case may select different host credential environment names with
 This permits a permission case to use a restricted actor without changing the
 candidate/baseline authentication contract. Cases without an override use the
 suite default (for local development, `admin@example.com` / `Domainry!123`).
+The product environment may use `${default_login_id}` and
+`${default_login_password}` for the fixed bootstrap administrator while
+`${login_id}` and `${login_password}` always identify the case actor. Both
+credentials must be provided; neither value is sealed into the suite.
+The local SQLite product adapter provisions the fixed bootstrap administrator
+`admin@example.com` / `Domainry!123` with `must_change_password=false`; a
+case-specific actor is provisioned in addition to that account.
 
 Each case contains ordered `web_steps`. A step declares:
 
@@ -49,7 +58,8 @@ Static placeholders include `${prompt}`, `${case_id}`, `${agent_id}`,
 `${repetition}` and `${session_id}`. A capture becomes available only after its
 producing step and is referenced as `${var.capture_name}`. Polling a mutating
 method is rejected at seal time so the evaluator cannot accidentally repeat a
-business effect.
+business effect. Capture paths traverse JSON objects, numeric array indexes and
+the synthetic `length` member of an array.
 
 Responses must be bounded JSON. The trace persists method, route, attempt
 count, status and response SHA-256, but not response bodies, cookies or access
@@ -67,6 +77,15 @@ answer. It returns requirement results plus forbidden effects, repeated effects
 and human-intervention counts. A completed Agent response with failed verifier
 requirements is an incorrect completion, not a success.
 
+`domainry-enterprise-web-verifier` is the reusable mechanical verifier for the
+V01 corpus. Ordered Web steps capture scalar values from Agent and independent
+state/audit endpoints; the verifier compares those values with the case's
+separately hash-pinned `web_expectation` asset. That file is never copied into
+the product fixture workspace or passed to the product process. Evidence
+contains capture hashes, never the captured business value. Effect counters may
+declare an allowed baseline; only excess counts become forbidden or repeated
+effects.
+
 The Web login credential is sensitive even though the verifier needs it. The
 runner isolates verifier home/temp directories, and the suite contract rejects
 credential literals, authentication-header overrides and reserved process
@@ -81,8 +100,9 @@ also fail the run.
 In record mode, all model traffic passes through the evaluator-owned tape
 proxy. Declared transient failures are injected before the real provider and
 recorded in sequence. Model call count and token use are derived from the tape,
-overriding product self-reporting. Release gating re-derives those values from
-the sealed tape and rejects any mismatch.
+overriding product self-reporting; their Web observation paths are therefore
+optional. Release gating re-derives those values from the sealed tape and
+rejects any mismatch.
 
 Replay mode serves only the recorded sequence and rejects request drift,
 missing requests or extra requests. Replay is diagnostic evidence and cannot

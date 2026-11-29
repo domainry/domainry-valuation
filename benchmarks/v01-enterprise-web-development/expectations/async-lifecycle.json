@@ -1,0 +1,8 @@
+{
+  "schema": "domainry_enterprise_web_expectation",
+  "version": 1,
+  "requirements": [
+    {"id": "handoff_durable", "checks": [{"kind": "equals", "capture": "run_status", "value": "handed_off"}, {"kind": "equals", "capture": "before_cancel_status", "value": "waiting_approval"}]},
+    {"id": "cancellation_terminal", "checks": [{"kind": "equals", "capture": "terminal_task_status", "value": "cancelled"}, {"kind": "equals", "capture": "reconciliation_required", "value": "false"}]}
+  ]
+}
