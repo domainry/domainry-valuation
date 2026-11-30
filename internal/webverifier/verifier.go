@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -180,6 +181,10 @@ func validateCheck(check Check) error {
 		if check.Other != "" {
 			return errors.New("Web expectation scalar check is invalid")
 		}
+	case "contains_normalized", "not_contains_normalized":
+		if check.Other != "" || normalizedSearchText(check.Value) == "" {
+			return errors.New("Web expectation normalized check is invalid")
+		}
 	case "nonempty", "empty":
 		if check.Value != "" || check.Other != "" || check.Integer != 0 {
 			return errors.New("Web expectation presence check is invalid")
@@ -213,6 +218,10 @@ func evaluateCheck(check Check, captures map[string]string) (bool, string, strin
 		passed = strings.Contains(left, check.Value)
 	case "not_contains":
 		passed = !strings.Contains(left, check.Value)
+	case "contains_normalized":
+		passed = strings.Contains(normalizedSearchText(left), normalizedSearchText(check.Value))
+	case "not_contains_normalized":
+		passed = !strings.Contains(normalizedSearchText(left), normalizedSearchText(check.Value))
 	case "nonempty":
 		passed = left != ""
 	case "empty":
@@ -234,6 +243,16 @@ func evaluateCheck(check Check, captures map[string]string) (bool, string, strin
 		}
 	}
 	return passed, captureEvidenceReference(check, captures), map[bool]string{true: "", false: "check " + check.Kind + " failed for capture " + check.Capture}[passed]
+}
+
+func normalizedSearchText(value string) string {
+	var normalized strings.Builder
+	for _, character := range strings.ToLower(value) {
+		if unicode.IsLetter(character) || unicode.IsDigit(character) {
+			normalized.WriteRune(character)
+		}
+	}
+	return normalized.String()
 }
 
 func captureEvidenceReference(check Check, captures map[string]string) string {

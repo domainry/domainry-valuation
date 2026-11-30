@@ -118,7 +118,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id"}
+          "captures": {"run_id": "run.id", "response_message": "result.message"}
         },
         {
           "id": "state",

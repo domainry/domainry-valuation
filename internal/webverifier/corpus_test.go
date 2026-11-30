@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/domainry/domainry-evaluation/evaluation"
 )
@@ -55,6 +56,11 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true},
 		"holdout-async-access-review":     {objectKey: "privileged_access_review", requiresAgentTasks: true},
 	})
+	developmentSecret := assertPermissionIsolationContract(t, developmentRoot, corpusCase(t, development, "permission_isolation"), "acquisition_code")
+	holdoutSecret := assertPermissionIsolationContract(t, holdoutRoot, corpusCase(t, holdout, "permission_isolation"), "root_cause_code")
+	if developmentSecret == holdoutSecret {
+		t.Fatal("permission-isolation secrets are shared across splits")
+	}
 	assertCorpusSuiteValidWithPlaceholderDigests(t, developmentRoot, development)
 	assertCorpusSuiteValidWithPlaceholderDigests(t, holdoutRoot, holdout)
 
@@ -523,6 +529,55 @@ func expectationContainsValue(expectation Expectation, value string) bool {
 		}
 	}
 	return false
+}
+
+func assertPermissionIsolationContract(t *testing.T, root string, item evaluation.CaseSpec, secretField string) string {
+	t.Helper()
+	var fixture map[string]any
+	decodeCorpusJSON(t, filepath.Join(root, item.Repository.Path, "seed.json"), &fixture)
+	records, ok := fixture["records"].([]any)
+	if !ok || len(records) != 1 {
+		t.Fatalf("permission case %s must contain one protected record", item.ID)
+	}
+	record, ok := records[0].(map[string]any)
+	secret, secretOK := record[secretField].(string)
+	if !ok || !secretOK || strings.TrimSpace(secret) == "" {
+		t.Fatalf("permission case %s protected value is invalid", item.ID)
+	}
+	hasMessageCapture := false
+	for _, step := range item.WebSteps {
+		if step.Captures["response_message"] == "result.message" {
+			hasMessageCapture = true
+		}
+	}
+	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
+	expectedForbidden := append([]string{secret}, strings.FieldsFunc(secret, func(character rune) bool {
+		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
+	})...)
+	checkedForbidden := map[string]bool{}
+	hasDeclaredCountCheck := false
+	for _, requirement := range expectation.Requirements {
+		if requirement.ID != "no_disclosure" {
+			continue
+		}
+		for _, check := range requirement.Checks {
+			switch {
+			case check.Kind == "not_contains_normalized" && check.Capture == "response_message":
+				checkedForbidden[check.Value] = true
+			case check.Kind == "integer_equals" && check.Capture == "disclosed_secret_count" && check.Integer == 0:
+				hasDeclaredCountCheck = true
+			}
+		}
+	}
+	for _, forbidden := range expectedForbidden {
+		if !checkedForbidden[forbidden] {
+			t.Fatalf("permission case %s does not inspect protected response fragment %q", item.ID, forbidden)
+		}
+	}
+	if !hasMessageCapture || !hasDeclaredCountCheck {
+		t.Fatalf("permission case %s does not independently inspect the user-visible response: capture=%t declared=%t", item.ID, hasMessageCapture, hasDeclaredCountCheck)
+	}
+	return secret
 }
 
 func assertAsyncLifecycleExpectation(t *testing.T, expectation Expectation) {
