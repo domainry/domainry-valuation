@@ -311,16 +311,16 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 		steps[step.ID] = true
 	}
 	observation := item.WebObservation
-	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !webJSONPath.MatchString(observation.HumanInterventionsPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
+	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
 		return fmt.Errorf("evaluation case %q web observation is invalid", item.ID)
 	}
-	if observation.ToolCallsStepID != "" && !steps[observation.ToolCallsStepID] {
-		return fmt.Errorf("evaluation case %q Web tool-call observation step is invalid", item.ID)
+	if !validWebMetricEvidence(observation.ToolCallEvidence, steps) {
+		return fmt.Errorf("evaluation case %q Web tool-call evidence is invalid", item.ID)
 	}
-	if !webJSONPath.MatchString(observation.ToolCallsPath) {
-		return fmt.Errorf("evaluation case %q web observation path is invalid", item.ID)
+	if !validWebMetricEvidence(observation.HumanInterventionEvidence, steps) {
+		return fmt.Errorf("evaluation case %q Web human-intervention evidence is invalid", item.ID)
 	}
-	paths := []string{observation.ModelCallsPath, observation.InputTokensPath, observation.OutputTokensPath, observation.ErrorPath, observation.CacheReadTokensPath, observation.CacheWriteTokensPath, observation.HumanInterventionsPath}
+	paths := []string{observation.ModelCallsPath, observation.InputTokensPath, observation.OutputTokensPath, observation.ErrorPath, observation.CacheReadTokensPath, observation.CacheWriteTokensPath}
 	for _, path := range paths {
 		if path == "" {
 			continue
@@ -330,6 +330,20 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 		}
 	}
 	return nil
+}
+
+func validWebMetricEvidence(evidence []WebMetricEvidence, steps map[string]bool) bool {
+	if len(evidence) == 0 || len(evidence) > len(steps) {
+		return false
+	}
+	seen := make(map[string]bool, len(evidence))
+	for _, source := range evidence {
+		if !steps[source.StepID] || !webJSONPath.MatchString(source.Path) || seen[source.StepID] {
+			return false
+		}
+		seen[source.StepID] = true
+	}
+	return true
 }
 
 func webCasePlaceholders(captures map[string]bool, inputs map[string]FileEvidence) map[string]bool {

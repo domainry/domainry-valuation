@@ -61,8 +61,12 @@ human intervention, logical model operations, provider model-call attempts,
 tool calls, input and total tokens, p95 Harness latency, or cost. Product execution
 steps are retained in the report as a diagnostic counter but are not a release
 ratio gate; the frozen maximum is still enforced and record-mode Web evidence
-is re-derived from the model tape. Human-intervention evidence is mandatory on
-every Web observation and comes from the product's durable interaction audit,
+is re-derived from the model tape. Executed-tool and human-intervention
+evidence is mandatory on every Web observation. Multi-run cases explicitly
+list each unique response step and the evaluator sums those values; duplicate
+step declarations, missing values, malformed values and overflow all fail
+closed. An idempotent replay of the same durable run is listed only once.
+Human-intervention values come from the product's durable interaction audit,
 not an omitted-field default.
 Provider-tape `model_tool_calls` records how many function calls the model
 issued; product `tool_calls` records how many tools the Agent says it executed.

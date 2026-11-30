@@ -728,31 +728,21 @@ func webObservation(suite Suite, item CaseSpec, agent AgentSpec, repetition int,
 	if spec.ErrorPath != "" {
 		result.ErrorCode = scalarText(jsonPath(response, spec.ErrorPath))
 	}
-	toolCallsResponse := response
-	if spec.ToolCallsStepID != "" {
-		toolCallsResponse = responses[spec.ToolCallsStepID]
-	}
-	usage, ok := webUsage(toolCallsResponse, *spec)
-	if !ok {
+	usage, usageOK := webUsage(response, *spec)
+	toolCalls, toolCallsOK := webObservationIntegerSum(responses, spec.ToolCallEvidence)
+	humanInterventions, humanInterventionsOK := webObservationIntegerSum(responses, spec.HumanInterventionEvidence)
+	if !usageOK || !toolCallsOK || !humanInterventionsOK || int64(int(toolCalls)) != toolCalls || int64(int(humanInterventions)) != humanInterventions {
 		result.AgentStatus, result.Accepted, result.ErrorCode = RunFailed, false, "web_observation_invalid"
 	} else {
+		usage.ToolCalls = int(toolCalls)
 		result.Usage = usage
-		humanInterventions, present := webObservationInteger(response, spec.HumanInterventionsPath)
-		if !present || int64(int(humanInterventions)) != humanInterventions {
-			result.AgentStatus, result.Accepted, result.ErrorCode = RunFailed, false, "web_observation_invalid"
-		} else {
-			result.HumanInterventions = int(humanInterventions)
-		}
+		result.HumanInterventions = int(humanInterventions)
 	}
 	return result
 }
 
 func webUsage(response any, spec WebObservationSpec) (Usage, bool) {
-	toolCalls, ok := webObservationInteger(response, spec.ToolCallsPath)
-	if !ok {
-		return Usage{}, false
-	}
-	usage := Usage{ToolCalls: int(toolCalls)}
+	usage := Usage{}
 	optional := []struct {
 		path  string
 		apply func(int64)
@@ -783,6 +773,19 @@ func webObservationInteger(response any, path string) (int64, bool) {
 	}
 	parsed := integerValue(value)
 	return parsed, parsed >= 0
+}
+
+func webObservationIntegerSum(responses map[string]any, evidence []WebMetricEvidence) (int64, bool) {
+	var total int64
+	maxInt64 := int64(^uint64(0) >> 1)
+	for _, source := range evidence {
+		value, present := webObservationInteger(responses[source.StepID], source.Path)
+		if !present || value > maxInt64-total {
+			return 0, false
+		}
+		total += value
+	}
+	return total, len(evidence) > 0
 }
 
 func expandWebValue(value any, values map[string]any) (any, error) {

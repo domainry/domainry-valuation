@@ -75,9 +75,12 @@ The first contract freezes:
   to its recorded trajectory. Model-issued function calls and product-reported
   executed tool calls are retained and gated as distinct metrics: the former
   is sealed from provider traffic, while the latter remains the value used by
-  the frozen tool-execution budget. Every Enterprise Web case must also bind
-  `human_interventions` to a declared durable-run response path; a missing or
-  non-integer value fails the observation instead of silently becoming zero.
+  the frozen tool-execution budget. Every Enterprise Web case must bind both
+  executed `tool_calls` and `human_interventions` to explicit durable-run
+  response evidence. The evaluator sums the declared unique response steps,
+  rejects duplicate step declarations, and fails the observation when any
+  value is missing, malformed or overflows. An idempotent replay of the same
+  durable run is declared once so the gate cannot double count it.
 
 Efficiency gates never compare successful work with an arm that stopped early.
 They aggregate only case/repetition pairs where both candidate and baseline

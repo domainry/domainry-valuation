@@ -548,7 +548,11 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt} ${input.context}"}, ExpectedStatus: []int{200}},
 				{ID: "get", Method: "GET", Path: "/agent/runs/${var.run_id}", ExpectedStatus: []int{200}, Poll: &WebPollSpec{Path: "run.status", Values: []string{"completed", "failed"}, IntervalMillis: 10, TimeoutMillis: 1_000}},
 			},
-			WebObservation: &WebObservationSpec{StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code", ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens", HumanInterventionsPath: "run.usage.human_interventions"},
+			WebObservation: &WebObservationSpec{
+				StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code", ModelCallsPath: "run.usage.model_calls",
+				ToolCallEvidence: []WebMetricEvidence{{StepID: "get", Path: "run.tool_call_count"}}, InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens",
+				HumanInterventionEvidence: []WebMetricEvidence{{StepID: "get", Path: "run.usage.human_interventions"}},
+			},
 		}},
 		Web: &WebSpec{
 			StartupTimeoutMillis: 3_000, ReadinessPath: "/readyz",
@@ -903,19 +907,34 @@ func TestRunProcessBoundsLogsWhileChildIsWriting(t *testing.T) {
 
 func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
 	item := CaseSpec{ID: "case", Category: "read", WebObservation: &WebObservationSpec{
-		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsStepID: "usage", ToolCallsPath: "tool_call_count", HumanInterventionsPath: "usage.human_interventions",
+		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"},
+		ToolCallEvidence:          []WebMetricEvidence{{StepID: "get", Path: "tool_call_count"}, {StepID: "usage", Path: "tool_call_count"}},
+		HumanInterventionEvidence: []WebMetricEvidence{{StepID: "get", Path: "usage.human_interventions"}, {StepID: "usage", Path: "human_interventions"}},
 	}}
-	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "usage": map[string]any{"human_interventions": json.Number("1")}}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
-	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.HumanInterventions != 1 || result.ErrorCode != "" {
+	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{
+		"get":   map[string]any{"status": "completed", "tool_call_count": json.Number("2"), "usage": map[string]any{"human_interventions": json.Number("1")}},
+		"usage": map[string]any{"tool_call_count": json.Number("3"), "human_interventions": json.Number("2")},
+	})
+	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 5 || result.Usage.ModelCalls != 0 || result.HumanInterventions != 3 || result.ErrorCode != "" {
 		t.Fatalf("web observation=%+v", result)
 	}
-	missing := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed"}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
+	missing := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "tool_call_count": json.Number("2"), "usage": map[string]any{"human_interventions": json.Number("1")}}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
 	if missing.AgentStatus != RunFailed || missing.Accepted || missing.ErrorCode != "web_observation_invalid" {
 		t.Fatalf("missing human-intervention evidence was accepted: %+v", missing)
 	}
 	array := map[string]any{"items": []any{map[string]any{"id": "first"}, map[string]any{"id": "second"}}}
 	if scalarText(jsonPath(array, "items.length")) != "2" || scalarText(jsonPath(array, "items.1.id")) != "second" {
 		t.Fatal("web JSON path did not support frozen array evidence")
+	}
+}
+
+func TestWebObservationIntegerSumRejectsOverflow(t *testing.T) {
+	responses := map[string]any{
+		"first":  map[string]any{"count": json.Number("9223372036854775807")},
+		"second": map[string]any{"count": json.Number("1")},
+	}
+	if _, ok := webObservationIntegerSum(responses, []WebMetricEvidence{{StepID: "first", Path: "count"}, {StepID: "second", Path: "count"}}); ok {
+		t.Fatal("overflowing Web metric evidence was accepted")
 	}
 }
 

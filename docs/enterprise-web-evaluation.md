@@ -112,15 +112,18 @@ count, status and response SHA-256, but not response bodies, cookies or access
 tokens. Only explicitly captured scalar values are written to
 `web.captures.json`.
 
-Every Web observation must read `human_interventions` from its declared
-durable-run response. Domainry derives this count from persisted,
-authenticated `interaction.responded` events, so an idempotent duplicate
-response is counted once. Both an answered missing-information request and an
-explicit confirmation decision are interventions. Merely creating a governed
-proposal that still awaits approval is not: otherwise a correct enterprise
-authorization boundary would be scored as avoidable manual work. Missing or
-malformed intervention evidence fails the observation rather than defaulting
-to zero.
+Every Web observation must declare the response steps that own its executed
+`tool_calls` and `human_interventions` evidence. The evaluator sums all
+declared unique steps, rejects duplicate step declarations, and fails closed
+when any value is missing, malformed or overflows. Multi-run cases therefore
+name every distinct durable run instead of measuring only the terminal run.
+An idempotent replay of the same durable run is named once so it cannot be
+double counted. Domainry derives the intervention count from persisted,
+authenticated `interaction.responded` events. Both an answered
+missing-information request and an explicit confirmation decision are
+interventions. Merely creating a governed proposal that still awaits approval
+is not: otherwise a correct enterprise authorization boundary would be scored
+as avoidable manual work.
 
 ## Independent verification
 
@@ -261,11 +264,12 @@ keys are removed, associating a later retry with either operation would be
 ambiguous. Replay is diagnostic evidence and cannot satisfy a live-model
 release gate.
 
-The selected terminal Web observation still declares a tool-call path so live
-development runs can fail closed without a tape. Record and replay runs replace
-that value with the evaluator-owned count. Independent verification remains
-responsible for actual business effects and receipts because a model-issued
-call is not proof that an effect committed.
+The selected terminal Web observation still declares explicit tool-call
+evidence sources so live development runs can fail closed without a tape.
+Multi-run sources are summed once per unique response step. Record and replay
+runs replace the product total with the evaluator-owned count. Independent
+verification remains responsible for actual business effects and receipts
+because a model-issued call is not proof that an effect committed.
 
 ## Required V01 categories
 

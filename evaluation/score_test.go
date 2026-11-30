@@ -1001,16 +1001,23 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 		{
 			name: "unknown tool call observation step",
 			change: func(suite *Suite) {
-				suite.Cases[0].WebObservation.ToolCallsStepID = "missing"
+				suite.Cases[0].WebObservation.ToolCallEvidence[0].StepID = "missing"
 			},
-			want: "tool-call observation step",
+			want: "tool-call evidence",
 		},
 		{
 			name: "missing human intervention evidence",
 			change: func(suite *Suite) {
-				suite.Cases[0].WebObservation.HumanInterventionsPath = ""
+				suite.Cases[0].WebObservation.HumanInterventionEvidence = nil
 			},
-			want: "web observation",
+			want: "human-intervention evidence",
+		},
+		{
+			name: "duplicate tool call evidence step",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebObservation.ToolCallEvidence = append(suite.Cases[0].WebObservation.ToolCallEvidence, WebMetricEvidence{StepID: "get", Path: "run.usage.tool_calls"})
+			},
+			want: "tool-call evidence",
 		},
 	}
 	for _, test := range tests {
@@ -1046,8 +1053,8 @@ func webFixtureSuite(t *testing.T) Suite {
 	}
 	suite.Cases[0].WebObservation = &WebObservationSpec{
 		StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code",
-		ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens",
-		HumanInterventionsPath: "run.usage.human_interventions",
+		ModelCallsPath: "run.usage.model_calls", ToolCallEvidence: []WebMetricEvidence{{StepID: "get", Path: "run.tool_call_count"}}, InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens",
+		HumanInterventionEvidence: []WebMetricEvidence{{StepID: "get", Path: "run.usage.human_interventions"}},
 	}
 	suite.Web = &WebSpec{
 		StartupTimeoutMillis: 10_000, ReadinessPath: "/health",

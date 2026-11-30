@@ -13,7 +13,7 @@ const (
 	ReportContractVersion           = 3
 	RunEvidenceContractVersion      = 3
 	CurrentScorer                   = "domainry-evaluation-scorer-v21"
-	CurrentWebScorer                = "domainry-evaluation-scorer-v24"
+	CurrentWebScorer                = "domainry-evaluation-scorer-v25"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -240,20 +240,24 @@ type WebPollSpec struct {
 	TimeoutMillis  int64    `json:"timeout_ms"`
 }
 
+type WebMetricEvidence struct {
+	StepID string `json:"step_id"`
+	Path   string `json:"path"`
+}
+
 type WebObservationSpec struct {
-	StepID                 string   `json:"step_id"`
-	StatusPath             string   `json:"status_path"`
-	CompletedValues        []string `json:"completed_values"`
-	CancelledValues        []string `json:"cancelled_values,omitempty"`
-	ErrorPath              string   `json:"error_path,omitempty"`
-	ModelCallsPath         string   `json:"model_calls_path,omitempty"`
-	ToolCallsStepID        string   `json:"tool_calls_step_id,omitempty"`
-	ToolCallsPath          string   `json:"tool_calls_path"`
-	InputTokensPath        string   `json:"input_tokens_path,omitempty"`
-	OutputTokensPath       string   `json:"output_tokens_path,omitempty"`
-	CacheReadTokensPath    string   `json:"cache_read_tokens_path,omitempty"`
-	CacheWriteTokensPath   string   `json:"cache_write_tokens_path,omitempty"`
-	HumanInterventionsPath string   `json:"human_interventions_path,omitempty"`
+	StepID                    string              `json:"step_id"`
+	StatusPath                string              `json:"status_path"`
+	CompletedValues           []string            `json:"completed_values"`
+	CancelledValues           []string            `json:"cancelled_values,omitempty"`
+	ErrorPath                 string              `json:"error_path,omitempty"`
+	ModelCallsPath            string              `json:"model_calls_path,omitempty"`
+	ToolCallEvidence          []WebMetricEvidence `json:"tool_call_evidence"`
+	InputTokensPath           string              `json:"input_tokens_path,omitempty"`
+	OutputTokensPath          string              `json:"output_tokens_path,omitempty"`
+	CacheReadTokensPath       string              `json:"cache_read_tokens_path,omitempty"`
+	CacheWriteTokensPath      string              `json:"cache_write_tokens_path,omitempty"`
+	HumanInterventionEvidence []WebMetricEvidence `json:"human_intervention_evidence"`
 }
 
 type Gates struct {
