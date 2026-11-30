@@ -3,8 +3,8 @@ module github.com/domainry/domainry-evaluation/product/enterprise-web
 go 1.27.1
 
 require (
-	github.com/domainry/domainry-agent v0.1.116-0.20261130040630-8e2e88946fb0
-	github.com/domainry/domainry-agent-sdk v0.1.66-0.20261130040345-c33935d6e25e
+	github.com/domainry/domainry-agent v0.1.123-0.20261130132118-86ba3580db84
+	github.com/domainry/domainry-agent-sdk v0.1.68
 	github.com/domainry/domainry-audit v0.1.49
 	github.com/domainry/domainry-connector-sdk v0.1.26
 	github.com/domainry/domainry-identity v0.2.97
@@ -44,13 +44,13 @@ require (
 	github.com/crewjam/saml v0.5.1 // indirect
 	github.com/domainry/domainry-audit-sdk v0.1.23 // indirect
 	github.com/domainry/domainry-data-exchange-sdk v0.3.23 // indirect
-	github.com/domainry/domainry-foundation v0.2.33 // indirect
+	github.com/domainry/domainry-foundation v0.2.37 // indirect
 	github.com/domainry/domainry-identity-sdk v0.1.48 // indirect
 	github.com/domainry/domainry-integration-sdk v0.1.31 // indirect
 	github.com/domainry/domainry-knowledge-sdk v0.1.47 // indirect
 	github.com/domainry/domainry-lifecycle-sdk v0.1.34 // indirect
 	github.com/domainry/domainry-metadata-sdk v0.1.21 // indirect
-	github.com/domainry/domainry-monitoring-sdk v0.2.3 // indirect
+	github.com/domainry/domainry-monitoring-sdk v0.2.8 // indirect
 	github.com/domainry/domainry-notification-sdk v0.1.27 // indirect
 	github.com/domainry/domainry-orm v0.1.35 // indirect
 	github.com/domainry/domainry-report-sdk v0.1.31 // indirect
