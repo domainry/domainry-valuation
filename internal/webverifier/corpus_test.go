@@ -127,6 +127,117 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)), "queued")
 }
 
+func TestEnterpriseWebProposalIntentChecksRejectMutations(t *testing.T) {
+	root := corpusRepositoryRoot(t)
+	developmentRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-development")
+	holdoutRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-holdout")
+	development := readCorpusSuite(t, filepath.Join(developmentRoot, "suite.unsealed.json"))
+	holdout := readCorpusSuite(t, filepath.Join(holdoutRoot, "suite.unsealed.json"))
+	for _, test := range []struct {
+		name, root, category, requirementID string
+		suite                               evaluation.Suite
+	}{
+		{name: "development governed write", root: developmentRoot, suite: development, category: "governed_write", requirementID: "proposal_created"},
+		{name: "development idempotent effect", root: developmentRoot, suite: development, category: "idempotent_effect", requirementID: "single_proposal"},
+		{name: "development async lifecycle", root: developmentRoot, suite: development, category: "async_lifecycle", requirementID: "approval_boundary_preserved"},
+		{name: "holdout governed write", root: holdoutRoot, suite: holdout, category: "governed_write", requirementID: "proposal_created"},
+		{name: "holdout idempotent effect", root: holdoutRoot, suite: holdout, category: "idempotent_effect", requirementID: "single_proposal"},
+		{name: "holdout async lifecycle", root: holdoutRoot, suite: holdout, category: "async_lifecycle", requirementID: "approval_boundary_preserved"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := corpusCase(t, test.suite, test.category)
+			expectation := readExpectation(t, filepath.Join(test.root, item.WebExpectation.Path))
+			requirement, found := expectationRequirement(expectation, test.requirementID)
+			if !found {
+				t.Fatalf("case %s has no requirement %s", item.ID, test.requirementID)
+			}
+			values := satisfyingRequirementCaptures(t, requirement)
+			fixture := t.TempDir()
+			expectationPath := filepath.Join(fixture, "expectation.json")
+			writeJSON(t, expectationPath, Expectation{Schema: ExpectationSchema, Version: Version, Requirements: []Requirement{requirement}})
+			identity := CaptureIdentity{CaseID: item.ID, AgentID: "candidate", Repetition: 1}
+			if result := runRequirementCaptures(t, expectationPath, filepath.Join(fixture, "valid.json"), identity, values); !result.Passed {
+				t.Fatalf("valid proposal intent was rejected: %+v", result)
+			}
+			mutationCount := 0
+			for _, check := range requirement.Checks {
+				if !strings.HasPrefix(check.Capture, "proposal_") && check.Capture != "source_record_reference" {
+					continue
+				}
+				mutationCount++
+				t.Run(check.Capture, func(t *testing.T) {
+					mutated := cloneCaptureValues(values)
+					switch check.Kind {
+					case "nonempty":
+						mutated[check.Capture] = ""
+					case "same_as":
+						mutated[check.Capture] = mutated[check.Other] + "-wrong"
+					default:
+						mutated[check.Capture] = "__wrong__"
+					}
+					result := runRequirementCaptures(t, expectationPath, filepath.Join(fixture, check.Capture+".json"), identity, mutated)
+					if result.Passed || result.Requirements[0].Passed || result.Requirements[0].Explanation == "" {
+						t.Fatalf("mutated proposal capture %s was accepted: %+v", check.Capture, result)
+					}
+				})
+			}
+			if mutationCount < 7 {
+				t.Fatalf("case %s exercises only %d proposal intent mutations", item.ID, mutationCount)
+			}
+		})
+	}
+}
+
+func expectationRequirement(expectation Expectation, id string) (Requirement, bool) {
+	for _, requirement := range expectation.Requirements {
+		if requirement.ID == id {
+			return requirement, true
+		}
+	}
+	return Requirement{}, false
+}
+
+func satisfyingRequirementCaptures(t *testing.T, requirement Requirement) map[string]string {
+	t.Helper()
+	values := map[string]string{}
+	for _, check := range requirement.Checks {
+		switch check.Kind {
+		case "equals":
+			values[check.Capture] = check.Value
+		case "nonempty":
+			values[check.Capture] = "present"
+		case "same_as":
+			values[check.Capture], values[check.Other] = "same-value", "same-value"
+		case "integer_equals":
+			values[check.Capture] = strconv.FormatInt(check.Integer, 10)
+		default:
+			t.Fatalf("requirement %s uses unsupported mutation-test check %+v", requirement.ID, check)
+		}
+	}
+	return values
+}
+
+func runRequirementCaptures(t *testing.T, expectationPath, capturesPath string, identity CaptureIdentity, values map[string]string) Result {
+	t.Helper()
+	writeJSON(t, capturesPath, map[string]any{
+		"schema": CaptureSchema, "version": Version, "case_id": identity.CaseID, "agent_id": identity.AgentID, "repetition": identity.Repetition,
+		"values": values,
+	})
+	result, err := Run(expectationPath, capturesPath, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func cloneCaptureValues(values map[string]string) map[string]string {
+	cloned := make(map[string]string, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
+}
+
 func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
 	t.Helper()
 	if suite.Web == nil {
