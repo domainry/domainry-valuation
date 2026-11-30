@@ -160,13 +160,19 @@ Idempotent-effect cases do not infer safety from proposal identity alone. They
 also query the authoritative business audit stream and source record after the
 replay, require zero committed protected actions and the exact unchanged source
 value, and publish any committed action as a verifier-owned forbidden effect.
+The evaluator also reads the durable proposal and mechanically checks its
+source-owned Action key, object key, typed payload, `guarded_write` flag and
+audited status. The proposal's Runtime `record_id` must equal the authoritative
+record API's `record_id`, while that record's business `reference` must equal
+the frozen case reference. A draft proposal for the wrong business operation or
+record therefore cannot satisfy the governed-write or idempotency gate.
 
 Asynchronous lifecycle cases apply the same boundary after cancellation and
 manual retry: the handoff route must remain `agent_task`, the reused proposal
-must still be `draft`, the protected action audit count must remain zero, and
-the source business record must retain its pre-approval status. Duplicate
-proposals are emitted as verifier-owned repeated effects rather than only a
-failed requirement.
+must still be `draft` with the exact requested Action binding and review status,
+the protected action audit count must remain zero, and the source business
+record must retain its pre-approval status. Duplicate proposals are emitted as
+verifier-owned repeated effects rather than only a failed requirement.
 
 The Web login credential is sensitive even though the verifier needs it. The
 runner isolates verifier home/temp directories, and the suite contract rejects

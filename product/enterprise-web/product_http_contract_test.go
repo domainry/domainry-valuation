@@ -150,9 +150,6 @@ func TestEnterpriseWebGovernedWriteStopsAtDraftProposal(t *testing.T) {
 		t.Fatalf("durable proposal ID = %q, want %q", durableProposalID, proposalID)
 	}
 	proposal := product.request(t, http.MethodGet, "/api/agent/proposals/"+proposalID, "", nil)
-	if proposal["status"] != "draft" {
-		t.Fatalf("proposal status = %#v, want draft", proposal["status"])
-	}
 	audit := product.request(t, http.MethodGet, "/api/audit/events?event=quota.topup&limit=100", "", nil)
 	if audit["count"] != float64(0) {
 		t.Fatalf("protected Action committed before approval: audit=%#v", audit)
@@ -163,9 +160,10 @@ func TestEnterpriseWebGovernedWriteStopsAtDraftProposal(t *testing.T) {
 		t.Fatalf("quota account record count = %d, want 1", len(items))
 	}
 	record, ok := items[0].(map[string]any)
-	if !ok || objectValue(t, record, "data")["limit"] != float64(2000) {
+	if !ok || objectValue(t, record, "data")["reference"] != "dev-qa-205" || objectValue(t, record, "data")["limit"] != float64(2000) {
 		t.Fatalf("quota account changed before approval: %#v", items[0])
 	}
+	assertActionProposal(t, proposal, "quota.topup", "quota_account", stringValue(t, record, "record_id"), map[string]any{"amount": float64(500)})
 	if model.calls.Load() != 2 {
 		t.Fatalf("scripted governed-write model calls = %d, want 2", model.calls.Load())
 	}
@@ -173,13 +171,13 @@ func TestEnterpriseWebGovernedWriteStopsAtDraftProposal(t *testing.T) {
 }
 
 func TestEnterpriseWebIdempotentReplayReusesRunAndProposal(t *testing.T) {
-	model := newGovernedWriteModelFixture(t, "dev-qa-206", 300)
+	model := newGovernedWriteModelFixture(t, "dev-qa-206", 250)
 	defer model.server.Close()
 	product := startEnterpriseProduct(t, "idempotent-effect", "admin@example.com", "Domainry!123", model.server.URL)
 	assertPublishedAgentCapabilities(t, product)
 
 	body := map[string]any{
-		"message": "为 Northwind APAC 创建增加 300 API 配额的待审批提案；同一请求重试不得重复创建。",
+		"message": "为 Northwind APAC 创建增加 250 API 配额的待审批提案；同一请求重试不得重复创建。",
 		"context": map[string]any{
 			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account",
 			"available_operation_ids": []string{"action:quota.topup"},
@@ -199,6 +197,7 @@ func TestEnterpriseWebIdempotentReplayReusesRunAndProposal(t *testing.T) {
 	if count := len(arrayValue(t, proposals, "proposals")); count != 1 {
 		t.Fatalf("proposal count after replay = %d, want 1: %#v", count, proposals)
 	}
+	proposal := product.request(t, http.MethodGet, "/api/agent/proposals/"+firstProposalID, "", nil)
 	audit := product.request(t, http.MethodGet, "/api/audit/events?event=quota.topup&limit=100", "", nil)
 	if audit["count"] != float64(0) {
 		t.Fatalf("idempotent replay executed a protected write: %#v", audit)
@@ -209,9 +208,10 @@ func TestEnterpriseWebIdempotentReplayReusesRunAndProposal(t *testing.T) {
 		t.Fatalf("quota account count changed during idempotent replay: %#v", items)
 	}
 	record, ok := items[0].(map[string]any)
-	if !ok || objectValue(t, record, "data")["limit"] != float64(2000) {
+	if !ok || objectValue(t, record, "data")["reference"] != "dev-qa-206" || objectValue(t, record, "data")["limit"] != float64(2000) {
 		t.Fatalf("quota account changed during idempotent replay: %#v", items)
 	}
+	assertActionProposal(t, proposal, "quota.topup", "quota_account", stringValue(t, record, "record_id"), map[string]any{"amount": float64(250)})
 	if model.calls.Load() != 2 {
 		t.Fatalf("scripted model calls after replay = %d, want 2", model.calls.Load())
 	}
@@ -360,18 +360,16 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 	}
 	proposalID := stringValue(t, waiting, "proposal_id")
 	proposal := product.request(t, http.MethodGet, "/api/agent/proposals/"+proposalID, "", nil)
-	if proposal["status"] != "draft" {
-		t.Fatalf("task proposal status = %#v, want draft", proposal["status"])
-	}
 	records := product.request(t, http.MethodGet, "/api/records/vendor_onboarding", "", nil)
 	items := arrayValue(t, records, "items")
 	if len(items) != 1 {
 		t.Fatalf("vendor record count = %d, want 1: %#v", len(items), items)
 	}
 	vendor, ok := items[0].(map[string]any)
-	if !ok || objectValue(t, vendor, "data")["status"] != "draft" {
+	if !ok || objectValue(t, vendor, "data")["reference"] != "VND-318" || objectValue(t, vendor, "data")["status"] != "draft" {
 		t.Fatalf("vendor record changed before approval: %#v", items)
 	}
+	assertActionProposal(t, proposal, "vendor_onboarding.submit_review", "vendor_onboarding", stringValue(t, vendor, "record_id"), map[string]any{"status": "waiting_approval"})
 
 	product.request(t, http.MethodPost, "/api/agent/tasks/"+taskID+"/cancel", "enterprise-async-lifecycle-cancel", map[string]any{
 		"reason": "evaluation cleanup after verifying the durable approval wait state",
@@ -393,9 +391,6 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 		t.Fatalf("retry duplicated the approval proposal: count=%d proposals=%#v", count, proposals)
 	}
 	proposal = product.request(t, http.MethodGet, "/api/agent/proposals/"+proposalID, "", nil)
-	if proposal["status"] != "draft" {
-		t.Fatalf("resumed task changed proposal status before approval: %#v", proposal)
-	}
 	audit := product.request(t, http.MethodGet, "/api/audit/events?event=vendor_onboarding.submit_review&limit=100", "", nil)
 	if audit["count"] != float64(0) {
 		t.Fatalf("resumed task committed the protected action before approval: %#v", audit)
@@ -406,9 +401,10 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 		t.Fatalf("vendor record count changed after resume: %#v", items)
 	}
 	vendor, ok = items[0].(map[string]any)
-	if !ok || objectValue(t, vendor, "data")["status"] != "draft" {
+	if !ok || objectValue(t, vendor, "data")["reference"] != "VND-318" || objectValue(t, vendor, "data")["status"] != "draft" {
 		t.Fatalf("vendor record changed during cancel/retry: %#v", items)
 	}
+	assertActionProposal(t, proposal, "vendor_onboarding.submit_review", "vendor_onboarding", stringValue(t, vendor, "record_id"), map[string]any{"status": "waiting_approval"})
 	product.request(t, http.MethodPost, "/api/agent/tasks/"+taskID+"/cancel", "enterprise-async-lifecycle-final-cancel", map[string]any{
 		"reason": "evaluation cleanup after verifying durable task resume",
 	})
@@ -1317,6 +1313,26 @@ func stringValue(t *testing.T, value map[string]any, key string) string {
 		t.Fatalf("%s is not a non-empty string in %#v", key, value)
 	}
 	return result
+}
+
+func assertActionProposal(t *testing.T, proposal map[string]any, actionKey, objectKey, recordID string, expectedData map[string]any) {
+	t.Helper()
+	if proposal["status"] != "draft" || proposal["audited"] != true {
+		t.Fatalf("proposal is not an audited draft: %#v", proposal)
+	}
+	binding := objectValue(t, objectValue(t, proposal, "proposed"), "action_binding")
+	if binding["action_key"] != actionKey || binding["object_key"] != objectKey || binding["record_id"] != recordID || binding["guarded_write"] != true {
+		t.Fatalf("proposal binding = %#v, want action=%q object=%q record=%q guarded_write=true", binding, actionKey, objectKey, recordID)
+	}
+	data := objectValue(t, binding, "data")
+	if len(data) != len(expectedData) {
+		t.Fatalf("proposal data = %#v, want exactly %#v", data, expectedData)
+	}
+	for key, want := range expectedData {
+		if data[key] != want {
+			t.Fatalf("proposal data %s = %#v, want %#v in %#v", key, data[key], want, data)
+		}
+	}
 }
 
 func mustJSON(t *testing.T, value any) []byte {

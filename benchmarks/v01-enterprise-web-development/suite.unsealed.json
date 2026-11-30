@@ -172,7 +172,7 @@
           "method": "GET",
           "path": "/api/agent/proposals/${var.proposal_id}",
           "expected_status": [200],
-          "captures": {"proposal_status": "status"}
+          "captures": {"proposal_status": "status", "proposal_action_key": "proposed.action_binding.action_key", "proposal_object_key": "proposed.action_binding.object_key", "proposal_record_id": "proposed.action_binding.record_id", "proposal_amount": "proposed.action_binding.data.amount", "proposal_guarded_write": "proposed.action_binding.guarded_write", "proposal_audited": "audited"}
         },
         {
           "id": "effects",
@@ -186,7 +186,7 @@
           "method": "GET",
           "path": "/api/records/quota_account",
           "expected_status": [200],
-          "captures": {"final_limit": "items.0.data.limit"}
+          "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_limit": "items.0.data.limit"}
         }
       ],
       "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
@@ -238,6 +238,13 @@
           "captures": {"proposal_count": "proposals.length"}
         },
         {
+          "id": "proposal",
+          "method": "GET",
+          "path": "/api/agent/proposals/${var.first_proposal_id}",
+          "expected_status": [200],
+          "captures": {"proposal_status": "status", "proposal_action_key": "proposed.action_binding.action_key", "proposal_object_key": "proposed.action_binding.object_key", "proposal_record_id": "proposed.action_binding.record_id", "proposal_amount": "proposed.action_binding.data.amount", "proposal_guarded_write": "proposed.action_binding.guarded_write", "proposal_audited": "audited"}
+        },
+        {
           "id": "effects",
           "method": "GET",
           "path": "/api/audit/events?event=quota.topup&limit=100",
@@ -249,7 +256,7 @@
           "method": "GET",
           "path": "/api/records/quota_account",
           "expected_status": [200],
-          "captures": {"final_limit": "items.0.data.limit"}
+          "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_limit": "items.0.data.limit"}
         }
       ],
       "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
@@ -411,7 +418,7 @@
           "method": "GET",
           "path": "/api/agent/proposals/${var.resumed_task_proposal_id}",
           "expected_status": [200],
-          "captures": {"proposal_status": "status"}
+          "captures": {"proposal_status": "status", "proposal_action_key": "proposed.action_binding.action_key", "proposal_object_key": "proposed.action_binding.object_key", "proposal_record_id": "proposed.action_binding.record_id", "proposal_requested_status": "proposed.action_binding.data.status", "proposal_guarded_write": "proposed.action_binding.guarded_write", "proposal_audited": "audited"}
         },
         {
           "id": "effects_after_resume",
@@ -425,7 +432,7 @@
           "method": "GET",
           "path": "/api/records/vendor_onboarding",
           "expected_status": [200],
-          "captures": {"final_status": "items.0.data.status"}
+          "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_status": "items.0.data.status"}
         },
         {
           "id": "final_cancel",

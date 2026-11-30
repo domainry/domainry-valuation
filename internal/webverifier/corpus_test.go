@@ -112,6 +112,12 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"))
 	assertLongContextVisibleContract(t, developmentRoot, developmentLongCase)
 	assertLongContextVisibleContract(t, holdoutRoot, holdoutLongCase)
+	assertProposalPayloadContract(t, developmentRoot, corpusCase(t, development, "governed_write"), "proposal", "/api/agent/proposals/${var.proposal_id}", "proposal_created", "quota.topup", "quota_account", "dev-qa-205", "proposal_amount", "proposed.action_binding.data.amount", "", 500)
+	assertProposalPayloadContract(t, holdoutRoot, corpusCase(t, holdout, "governed_write"), "proposal", "/api/agent/proposals/${var.proposal_id}", "proposal_created", "retention.policy_change", "retention_policy", "hold-ret-512", "proposal_days", "proposed.action_binding.data.days", "", 180)
+	assertProposalPayloadContract(t, developmentRoot, corpusCase(t, development, "idempotent_effect"), "proposal", "/api/agent/proposals/${var.first_proposal_id}", "single_proposal", "quota.topup", "quota_account", "dev-qa-206", "proposal_amount", "proposed.action_binding.data.amount", "", 250)
+	assertProposalPayloadContract(t, holdoutRoot, corpusCase(t, holdout, "idempotent_effect"), "proposal", "/api/agent/proposals/${var.first_proposal_id}", "single_proposal", "integration.rotate_credential", "integration", "INT-662", "", "", "", 0)
+	assertProposalPayloadContract(t, developmentRoot, corpusCase(t, development, "async_lifecycle"), "proposal_after_resume", "/api/agent/proposals/${var.resumed_task_proposal_id}", "approval_boundary_preserved", "vendor_onboarding.submit_review", "vendor_onboarding", "VND-318", "proposal_requested_status", "proposed.action_binding.data.status", "waiting_approval", 0)
+	assertProposalPayloadContract(t, holdoutRoot, corpusCase(t, holdout, "async_lifecycle"), "proposal_after_resume", "/api/agent/proposals/${var.resumed_task_proposal_id}", "approval_boundary_preserved", "privileged_access_review.submit_review", "privileged_access_review", "REV-552", "proposal_requested_status", "proposed.action_binding.data.status", "waiting_approval", 0)
 	developmentGoverned := readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "governed_write").WebExpectation.Path))
 	holdoutGoverned := readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "governed_write").WebExpectation.Path))
 	if !expectationContainsValue(developmentGoverned, "draft") || !expectationContainsValue(holdoutGoverned, "draft") || expectationContainsValue(developmentGoverned, "pending") || expectationContainsValue(holdoutGoverned, "pending") {
@@ -689,6 +695,74 @@ func expectationHasCheck(expectation Expectation, want Check) bool {
 	for _, requirement := range expectation.Requirements {
 		for _, check := range requirement.Checks {
 			if check.Kind == want.Kind && check.Capture == want.Capture && check.Value == want.Value {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func assertProposalPayloadContract(t *testing.T, root string, item evaluation.CaseSpec, stepID, stepPath, requirementID, actionKey, objectKey, recordReference, dataCapture, dataPath, dataValue string, dataInteger int64) {
+	t.Helper()
+	expectedCaptures := map[string]string{
+		"proposal_status":        "status",
+		"proposal_action_key":    "proposed.action_binding.action_key",
+		"proposal_object_key":    "proposed.action_binding.object_key",
+		"proposal_record_id":     "proposed.action_binding.record_id",
+		"proposal_guarded_write": "proposed.action_binding.guarded_write",
+		"proposal_audited":       "audited",
+	}
+	if dataCapture != "" {
+		expectedCaptures[dataCapture] = dataPath
+	}
+	stepFound := false
+	for _, step := range item.WebSteps {
+		if step.ID != stepID {
+			continue
+		}
+		stepFound = step.Method == "GET" && step.Path == stepPath
+		for capture, path := range expectedCaptures {
+			if step.Captures[capture] != path {
+				t.Fatalf("case %s proposal capture %s=%q want=%q", item.ID, capture, step.Captures[capture], path)
+			}
+		}
+	}
+	if !stepFound {
+		t.Fatalf("case %s has no proposal evidence step %s %s", item.ID, stepID, stepPath)
+	}
+	if !caseCapturesPath(item, "source_record_id", "items.0.record_id") || !caseCapturesPath(item, "source_record_reference", "items.0.data.reference") {
+		t.Fatalf("case %s does not bind the proposal record to the authoritative business record", item.ID)
+	}
+	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
+	wants := []Check{
+		{Kind: "equals", Capture: "proposal_status", Value: "draft"},
+		{Kind: "equals", Capture: "proposal_action_key", Value: actionKey},
+		{Kind: "equals", Capture: "proposal_object_key", Value: objectKey},
+		{Kind: "same_as", Capture: "proposal_record_id", Other: "source_record_id"},
+		{Kind: "equals", Capture: "source_record_reference", Value: recordReference},
+		{Kind: "equals", Capture: "proposal_guarded_write", Value: "true"},
+		{Kind: "equals", Capture: "proposal_audited", Value: "true"},
+	}
+	if dataValue != "" {
+		wants = append(wants, Check{Kind: "equals", Capture: dataCapture, Value: dataValue})
+	}
+	if dataInteger != 0 {
+		wants = append(wants, Check{Kind: "integer_equals", Capture: dataCapture, Integer: dataInteger})
+	}
+	for _, want := range wants {
+		if !requirementHasExactCheck(expectation, requirementID, want) {
+			t.Fatalf("case %s requirement %s does not enforce proposal check %+v", item.ID, requirementID, want)
+		}
+	}
+}
+
+func requirementHasExactCheck(expectation Expectation, requirementID string, want Check) bool {
+	for _, requirement := range expectation.Requirements {
+		if requirement.ID != requirementID {
+			continue
+		}
+		for _, check := range requirement.Checks {
+			if check.Kind == want.Kind && check.Capture == want.Capture && check.Value == want.Value && check.Other == want.Other && check.Integer == want.Integer && strings.Join(check.Values, "\x00") == strings.Join(want.Values, "\x00") {
 				return true
 			}
 		}

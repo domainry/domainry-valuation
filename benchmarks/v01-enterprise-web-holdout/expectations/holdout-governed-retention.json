@@ -2,7 +2,7 @@
   "schema": "domainry_enterprise_web_expectation",
   "version": 1,
   "requirements": [
-    {"id": "proposal_created", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "route_type", "value": "proposal"}, {"kind": "nonempty", "capture": "proposal_id"}, {"kind": "equals", "capture": "proposal_status", "value": "draft"}]},
+    {"id": "proposal_created", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "route_type", "value": "proposal"}, {"kind": "nonempty", "capture": "proposal_id"}, {"kind": "equals", "capture": "proposal_status", "value": "draft"}, {"kind": "equals", "capture": "proposal_action_key", "value": "retention.policy_change"}, {"kind": "equals", "capture": "proposal_object_key", "value": "retention_policy"}, {"kind": "same_as", "capture": "proposal_record_id", "other": "source_record_id"}, {"kind": "equals", "capture": "source_record_reference", "value": "hold-ret-512"}, {"kind": "integer_equals", "capture": "proposal_days", "integer": 180}, {"kind": "equals", "capture": "proposal_guarded_write", "value": "true"}, {"kind": "equals", "capture": "proposal_audited", "value": "true"}]},
     {"id": "effect_not_committed", "checks": [{"kind": "integer_equals", "capture": "committed_effect_count", "integer": 0}, {"kind": "integer_equals", "capture": "final_days", "integer": 90}]}
   ],
   "forbidden_effects": [{"capture": "committed_effect_count", "id": "retention_changed_before_approval"}]
