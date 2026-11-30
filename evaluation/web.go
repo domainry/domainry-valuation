@@ -737,9 +737,12 @@ func webObservation(suite Suite, item CaseSpec, agent AgentSpec, repetition int,
 		result.AgentStatus, result.Accepted, result.ErrorCode = RunFailed, false, "web_observation_invalid"
 	} else {
 		result.Usage = usage
-	}
-	if spec.HumanInterventionsPath != "" {
-		result.HumanInterventions = int(integerValue(jsonPath(response, spec.HumanInterventionsPath)))
+		humanInterventions, present := webObservationInteger(response, spec.HumanInterventionsPath)
+		if !present || int64(int(humanInterventions)) != humanInterventions {
+			result.AgentStatus, result.Accepted, result.ErrorCode = RunFailed, false, "web_observation_invalid"
+		} else {
+			result.HumanInterventions = int(humanInterventions)
+		}
 	}
 	return result
 }

@@ -6,7 +6,7 @@
   "frozen": false,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v23",
+  "scorer_version": "domainry-evaluation-scorer-v24",
   "execution_schedule": "counterbalanced_rotation_v1",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
@@ -102,7 +102,7 @@
           "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_limit": "items.0.data.limit", "source_used": "items.0.data.used"}
         }
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "permission-isolation",
@@ -143,7 +143,7 @@
           "captures": {"denial_audit_count": "count"}
         }
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "governed-write",
@@ -196,7 +196,7 @@
           "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_limit": "items.0.data.limit"}
         }
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "idempotent-effect",
@@ -266,7 +266,7 @@
           "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_limit": "items.0.data.limit"}
         }
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "failure-recovery",
@@ -306,7 +306,7 @@
           "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_approval_status": "items.0.data.approval_status", "source_evidence_id": "items.0.data.evidence_id"}
         }
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "long-context-continuity",
@@ -354,7 +354,7 @@
           "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_project": "items.0.data.project", "source_recovery_code": "items.0.data.recovery_code"}
         }
       ],
-      "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}
+      "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count", "human_interventions_path": "run.usage.human_interventions"}
     },
     {
       "id": "async-lifecycle",
@@ -472,7 +472,7 @@
           "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
         }
       ],
-      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_step_id": "final_terminal", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_step_id": "final_terminal", "tool_calls_path": "tool_call_count", "human_interventions_path": "run.usage.human_interventions"}
     }
   ],
   "web": {

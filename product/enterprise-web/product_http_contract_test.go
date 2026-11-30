@@ -251,8 +251,8 @@ func TestEnterpriseWebRecoversFromTransientModelFailure(t *testing.T) {
 		t.Fatalf("recovered structured result is invalid: %#v", structured)
 	}
 	usage := objectValue(t, durable, "usage")
-	if usage["model_retries"] != float64(1) {
-		t.Fatalf("recovered model retries = %#v, want 1", usage["model_retries"])
+	if usage["model_retries"] != float64(1) || usage["human_interventions"] != float64(0) {
+		t.Fatalf("recovered run usage = %#v, want one model retry and zero human interventions", usage)
 	}
 	if model.calls.Load() != 3 {
 		t.Fatalf("scripted recovery HTTP calls = %d, want 3", model.calls.Load())
@@ -359,6 +359,9 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 	run := objectValue(t, started, "run")
 	if run["status"] != "handed_off" {
 		t.Fatalf("interactive handoff status = %#v, want handed_off", run["status"])
+	}
+	if usage := objectValue(t, run, "usage"); usage["human_interventions"] != float64(0) {
+		t.Fatalf("handoff human interventions = %#v, want 0", usage["human_interventions"])
 	}
 	taskID := stringValue(t, run, "task_run_id")
 	waiting := waitForTaskStatus(t, product, taskID, 20*time.Second, "waiting_approval", "dead_letter", "failed", "completed")

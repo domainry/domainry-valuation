@@ -311,7 +311,7 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 		steps[step.ID] = true
 	}
 	observation := item.WebObservation
-	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
+	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !webJSONPath.MatchString(observation.HumanInterventionsPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
 		return fmt.Errorf("evaluation case %q web observation is invalid", item.ID)
 	}
 	if observation.ToolCallsStepID != "" && !steps[observation.ToolCallsStepID] {

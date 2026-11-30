@@ -153,7 +153,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		effects++
 		result := map[string]any{"run": map[string]any{
 			"id": "run-one", "status": "completed", "tool_call_count": 1,
-			"usage": map[string]any{"model_calls": 1, "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"]},
+			"usage": map[string]any{"model_calls": 1, "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"], "human_interventions": 0},
 		}}
 		runs[key] = result
 		mu.Unlock()
@@ -548,7 +548,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt} ${input.context}"}, ExpectedStatus: []int{200}},
 				{ID: "get", Method: "GET", Path: "/agent/runs/${var.run_id}", ExpectedStatus: []int{200}, Poll: &WebPollSpec{Path: "run.status", Values: []string{"completed", "failed"}, IntervalMillis: 10, TimeoutMillis: 1_000}},
 			},
-			WebObservation: &WebObservationSpec{StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code", ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens"},
+			WebObservation: &WebObservationSpec{StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code", ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens", HumanInterventionsPath: "run.usage.human_interventions"},
 		}},
 		Web: &WebSpec{
 			StartupTimeoutMillis: 3_000, ReadinessPath: "/readyz",
@@ -903,11 +903,15 @@ func TestRunProcessBoundsLogsWhileChildIsWriting(t *testing.T) {
 
 func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
 	item := CaseSpec{ID: "case", Category: "read", WebObservation: &WebObservationSpec{
-		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsStepID: "usage", ToolCallsPath: "tool_call_count",
+		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsStepID: "usage", ToolCallsPath: "tool_call_count", HumanInterventionsPath: "usage.human_interventions",
 	}}
-	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed"}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
-	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.ErrorCode != "" {
+	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "usage": map[string]any{"human_interventions": json.Number("1")}}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
+	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.HumanInterventions != 1 || result.ErrorCode != "" {
 		t.Fatalf("web observation=%+v", result)
+	}
+	missing := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed"}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
+	if missing.AgentStatus != RunFailed || missing.Accepted || missing.ErrorCode != "web_observation_invalid" {
+		t.Fatalf("missing human-intervention evidence was accepted: %+v", missing)
 	}
 	array := map[string]any{"items": []any{map[string]any{"id": "first"}, map[string]any{"id": "second"}}}
 	if scalarText(jsonPath(array, "items.length")) != "2" || scalarText(jsonPath(array, "items.1.id")) != "second" {

@@ -1005,6 +1005,13 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			},
 			want: "tool-call observation step",
 		},
+		{
+			name: "missing human intervention evidence",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebObservation.HumanInterventionsPath = ""
+			},
+			want: "web observation",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1040,6 +1047,7 @@ func webFixtureSuite(t *testing.T) Suite {
 	suite.Cases[0].WebObservation = &WebObservationSpec{
 		StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code",
 		ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens",
+		HumanInterventionsPath: "run.usage.human_interventions",
 	}
 	suite.Web = &WebSpec{
 		StartupTimeoutMillis: 10_000, ReadinessPath: "/health",

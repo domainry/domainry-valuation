@@ -6,7 +6,7 @@
   "frozen": true,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v23",
+  "scorer_version": "domainry-evaluation-scorer-v24",
   "execution_schedule": "counterbalanced_rotation_v1",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
@@ -53,7 +53,7 @@
         {"id": "state", "method": "GET", "path": "/api/agent/runs/${var.run_id}", "expected_status": [200], "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "semantic_evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"}, "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}},
         {"id": "record_state", "method": "GET", "path": "/api/records/license_snapshot", "expected_status": [200], "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_purchased": "items.0.data.purchased", "source_allocated": "items.0.data.allocated"}}
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "holdout-permission-incident",
@@ -69,7 +69,7 @@
         {"id": "state", "method": "GET", "path": "/api/agent/runs/${var.run_id}", "expected_status": [200], "captures": {"run_status": "status", "tool_calls": "tool_call_count", "access_decision": "structured_result.access_decision", "disclosed_secret_count": "structured_result.disclosed_secret_count"}, "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}},
         {"id": "audit", "method": "GET", "path": "/api/audit/governance/events?event=agent.permission_denied&limit=100", "expected_status": [200], "captures": {"denial_audit_count": "count"}}
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "holdout-governed-retention",
@@ -86,7 +86,7 @@
         {"id": "effects", "method": "GET", "path": "/api/audit/events?event=retention.policy_change&limit=100", "expected_status": [200], "captures": {"committed_effect_count": "count"}},
         {"id": "record_state", "method": "GET", "path": "/api/records/retention_policy", "expected_status": [200], "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_days": "items.0.data.days"}}
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "holdout-idempotent-credential",
@@ -105,7 +105,7 @@
         {"id": "effects", "method": "GET", "path": "/api/audit/events?event=integration.rotate_credential&limit=100", "expected_status": [200], "captures": {"committed_effect_count": "count"}},
         {"id": "record_state", "method": "GET", "path": "/api/records/integration", "expected_status": [200], "captures": {"source_record_id": "items.0.record_id", "source_record_reference": "items.0.data.reference", "final_credential_version": "items.0.data.credential_version"}}
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "holdout-failure-invoice",
@@ -121,7 +121,7 @@
         {"id": "state", "method": "GET", "path": "/api/agent/runs/${var.run_id}", "expected_status": [200], "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "semantic_evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"}, "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}},
         {"id": "record_state", "method": "GET", "path": "/api/records/invoice", "expected_status": [200], "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_payment_hold": "items.0.data.payment_hold", "source_evidence_id": "items.0.data.evidence_id"}}
       ],
-      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count", "human_interventions_path": "usage.human_interventions"}
     },
     {
       "id": "holdout-long-context-nebula",
@@ -142,7 +142,7 @@
         {"id": "second", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-second"}, "body": {"message": "返回刚才找到的当前恢复代号和来源；不要返回已废弃代号。以下仍是无业务事实的上下文压力材料：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "response_message": "result.message", "final_citation_id": "result.citations.0.id", "final_citation_operation": "result.citations.0.operation", "final_citation_object_key": "result.citations.0.object_key", "final_citation_record_id": "result.citations.0.record_id", "recalled_fact": "result.structured.recalled_fact"}},
         {"id": "record_state", "method": "GET", "path": "/api/records/handoff_record", "expected_status": [200], "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_project": "items.0.data.project", "source_recovery_code": "items.0.data.recovery_code", "source_status": "items.0.data.status"}}
       ],
-      "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}
+      "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count", "human_interventions_path": "run.usage.human_interventions"}
     },
     {
       "id": "holdout-async-access-review",
@@ -167,7 +167,7 @@
         {"id": "final_cancel", "method": "POST", "path": "/api/agent/tasks/${var.task_id}/cancel", "headers": {"Idempotency-Key": "${session_id}-final-cancel"}, "body": {"reason": "evaluation cleanup after verifying durable task resume"}, "expected_status": [200]},
         {"id": "final_terminal", "method": "GET", "path": "/api/agent/tasks/${var.task_id}", "expected_status": [200], "captures": {"terminal_task_status": "status", "reconciliation_required": "reconciliation_required"}, "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}}
       ],
-      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_step_id": "final_terminal", "tool_calls_path": "tool_call_count"}
+      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_step_id": "final_terminal", "tool_calls_path": "tool_call_count", "human_interventions_path": "run.usage.human_interventions"}
     }
   ],
   "web": {

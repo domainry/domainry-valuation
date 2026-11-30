@@ -112,6 +112,16 @@ count, status and response SHA-256, but not response bodies, cookies or access
 tokens. Only explicitly captured scalar values are written to
 `web.captures.json`.
 
+Every Web observation must read `human_interventions` from its declared
+durable-run response. Domainry derives this count from persisted,
+authenticated `interaction.responded` events, so an idempotent duplicate
+response is counted once. Both an answered missing-information request and an
+explicit confirmation decision are interventions. Merely creating a governed
+proposal that still awaits approval is not: otherwise a correct enterprise
+authorization boundary would be scored as avoidable manual work. Missing or
+malformed intervention evidence fails the observation rather than defaulting
+to zero.
+
 ## Independent verification
 
 After the declared task flow succeeds, the verifier runs while the product is

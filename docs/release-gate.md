@@ -60,8 +60,10 @@ completion, invalid acceptance, forbidden or repeated effects, failed recovery,
 human intervention, logical model operations, provider model-call attempts,
 tool calls, input and total tokens, p95 Harness latency, or cost. Product execution
 steps are retained in the report as a diagnostic counter but are not a release
-ratio gate because the Enterprise Web surface does not currently expose an
-evaluator-verifiable step count.
+ratio gate; the frozen maximum is still enforced and record-mode Web evidence
+is re-derived from the model tape. Human-intervention evidence is mandatory on
+every Web observation and comes from the product's durable interaction audit,
+not an omitted-field default.
 Provider-tape `model_tool_calls` records how many function calls the model
 issued; product `tool_calls` records how many tools the Agent says it executed.
 They are deliberately separate and have separate ratio limits: the gate must
