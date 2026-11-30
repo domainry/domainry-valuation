@@ -63,12 +63,17 @@ func ValidateSuite(suite Suite) error {
 	cases := map[string]bool{}
 	categories := map[string]bool{}
 	for _, item := range suite.Cases {
-		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && item.WebExpectation == nil && len(item.WebCapabilityChecks) == 0 && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && item.WebExpectation != nil && validEvidence(*item.WebExpectation) && len(item.WebSteps) > 0 && item.WebObservation != nil
+		validCaseShape := suite.Surface == SurfaceWorkspace && len(item.AllowedChangePrefixes) > 0 && len(item.WebInputs) == 0 && item.WebExpectation == nil && len(item.WebCapabilityChecks) == 0 && len(item.WebSteps) == 0 && item.WebObservation == nil || suite.Surface == SurfaceWeb && len(item.AllowedChangePrefixes) == 0 && len(item.WebInputs) <= 8 && item.WebExpectation != nil && validEvidence(*item.WebExpectation) && len(item.WebSteps) > 0 && item.WebObservation != nil
 		if !identifier.MatchString(item.ID) || cases[item.ID] || !identifier.MatchString(item.Category) || !validEvidence(item.Repository) || !validEvidence(item.Prompt) || len(item.Verifier.Argv) == 0 || !safeRelative(item.Verifier.Argv[0]) || !sha256Text.MatchString(item.Verifier.ArtifactSHA256) || item.Verifier.TimeoutMillis < 1 || item.Verifier.TimeoutMillis > 3_600_000 || len(item.Requirements) == 0 || !validCaseShape {
 			return fmt.Errorf("evaluation case %q is invalid", item.ID)
 		}
 		if !safeRelative(item.Repository.Path) || !safeRelative(item.Prompt.Path) || item.WebExpectation != nil && !safeRelative(item.WebExpectation.Path) {
 			return fmt.Errorf("evaluation case %q paths must be relative", item.ID)
+		}
+		for name, input := range item.WebInputs {
+			if !identifier.MatchString(name) || !validEvidence(input) || !safeRelative(input.Path) {
+				return fmt.Errorf("evaluation case %q Web input %q is invalid", item.ID, name)
+			}
 		}
 		requirements := map[string]bool{}
 		for _, requirement := range item.Requirements {
@@ -260,7 +265,8 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 	steps := map[string]bool{}
 	captureNames := map[string]bool{}
 	for _, step := range item.WebSteps {
-		placeholders := webCasePlaceholders(captureNames)
+		placeholders := webCasePlaceholders(captureNames, nil)
+		bodyPlaceholders := webCasePlaceholders(captureNames, item.WebInputs)
 		if !identifier.MatchString(step.ID) || steps[step.ID] || !validWebMethod(step.Method) || !validWebRoute(step.Path) || !validWebTemplate(step.Path, placeholders) || len(step.ExpectedStatus) == 0 {
 			return fmt.Errorf("evaluation case %q web step is invalid", item.ID)
 		}
@@ -277,7 +283,7 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 				return fmt.Errorf("evaluation case %q web step header is invalid", item.ID)
 			}
 		}
-		if raw, err := json.Marshal(step.Body); err != nil || len(raw) > 1<<20 || !validWebTemplateValue(step.Body, placeholders) {
+		if raw, err := json.Marshal(step.Body); err != nil || len(raw) > 1<<20 || !validWebTemplateValue(step.Body, bodyPlaceholders) {
 			return fmt.Errorf("evaluation case %q web step body is invalid", item.ID)
 		}
 		for name, path := range step.Captures {
@@ -313,8 +319,11 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 	return nil
 }
 
-func webCasePlaceholders(captures map[string]bool) map[string]bool {
+func webCasePlaceholders(captures map[string]bool, inputs map[string]FileEvidence) map[string]bool {
 	values := map[string]bool{"prompt": true, "case_id": true, "agent_id": true, "repetition": true, "session_id": true}
+	for name := range inputs {
+		values["input."+name] = true
+	}
 	for name := range captures {
 		values["var."+name] = true
 	}

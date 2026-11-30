@@ -946,6 +946,38 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			want: "web step",
 		},
 		{
+			name: "undeclared web input",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebSteps[0].Body = map[string]any{"message": "${input.missing}"}
+			},
+			want: "web step body",
+		},
+		{
+			name: "web input outside request body",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebInputs = map[string]FileEvidence{"context": {Path: "inputs/context.txt", SHA256: strings.Repeat("7", 64)}}
+				suite.Cases[0].WebSteps[0].Path = "/agent/runs/${input.context}"
+			},
+			want: "web step",
+		},
+		{
+			name: "too many web inputs",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebInputs = map[string]FileEvidence{}
+				for index := 0; index < 9; index++ {
+					suite.Cases[0].WebInputs[fmt.Sprintf("input_%d", index)] = FileEvidence{Path: fmt.Sprintf("inputs/%d.txt", index), SHA256: strings.Repeat("7", 64)}
+				}
+			},
+			want: "evaluation case",
+		},
+		{
+			name: "invalid web input evidence",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebInputs = map[string]FileEvidence{"context": {Path: "../context.txt", SHA256: "not-a-digest"}}
+			},
+			want: "evaluation case",
+		},
+		{
 			name: "workspace credential in authorization header",
 			change: func(suite *Suite) {
 				suite.Web.Login.WorkspaceHeader = "Authorization"

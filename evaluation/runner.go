@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -26,6 +28,26 @@ type RunOptions struct {
 	ModelMode              string
 	ReplayDirectory        string
 	Observer               RunObserver
+}
+
+const maxWebInputBytes = 12 * 1024
+
+func readWebInputFile(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxWebInputBytes {
+		return "", fmt.Errorf("Web input must be a regular non-empty file of at most %d bytes", maxWebInputBytes)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if int64(len(raw)) != info.Size() || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return "", fmt.Errorf("Web input must be non-empty UTF-8 and at most %d bytes", maxWebInputBytes)
+	}
+	return string(raw), nil
 }
 
 // PreflightSuite validates the frozen method, every pinned input asset and all
@@ -279,6 +301,16 @@ func verifyAssets(suite Suite, base string) error {
 			expectationDigest, expectationErr := FileSHA256(resolvePath(base, item.WebExpectation.Path))
 			if expectationErr != nil || expectationDigest != item.WebExpectation.SHA256 {
 				return fmt.Errorf("evaluation case %q Web expectation hash is invalid", item.ID)
+			}
+		}
+		for name, input := range item.WebInputs {
+			path := resolvePath(base, input.Path)
+			if _, inputErr := readWebInputFile(path); inputErr != nil {
+				return fmt.Errorf("evaluation case %q Web input %q is invalid: %w", item.ID, name, inputErr)
+			}
+			inputDigest, inputErr := FileSHA256(path)
+			if inputErr != nil || inputDigest != input.SHA256 {
+				return fmt.Errorf("evaluation case %q Web input %q hash is invalid", item.ID, name)
 			}
 		}
 	}

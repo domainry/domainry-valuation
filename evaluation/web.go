@@ -100,6 +100,13 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 	if err != nil || len(prompt) == 0 {
 		return CaseObservation{}, fmt.Errorf("read evaluation prompt: %w", err)
 	}
+	webInputs := make(map[string]string, len(item.WebInputs))
+	for name, input := range item.WebInputs {
+		webInputs[name], err = readWebInputFile(resolvePath(base, input.Path))
+		if err != nil {
+			return CaseObservation{}, fmt.Errorf("read evaluation Web input %q: %w", name, err)
+		}
+	}
 	upstreamCredential := os.Getenv(suite.Model.CredentialEnv)
 	agentCredential := upstreamCredential
 	defaultLoginID := os.Getenv(suite.Web.Login.LoginIDEnv)
@@ -209,7 +216,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 						fail(capabilityFailure)
 					} else {
 						taskStarted = time.Now()
-						responses, captures, trace, stepsErr := executeWebSteps(ctx, session, suite, item, agent, repetition, string(prompt))
+						responses, captures, trace, stepsErr := executeWebSteps(ctx, session, suite, item, agent, repetition, string(prompt), webInputs)
 						taskEnded = time.Now()
 						if traceErr := writeWebTrace(filepath.Join(runRoot, "web.trace.json"), trace); traceErr != nil {
 							return CaseObservation{}, traceErr
@@ -588,10 +595,13 @@ func webCapabilityAssertionPassed(response any, assertion WebCapabilityAssertion
 	return false
 }
 
-func executeWebSteps(ctx context.Context, session webSession, suite Suite, item CaseSpec, agent AgentSpec, repetition int, prompt string) (map[string]any, map[string]string, webTrace, error) {
+func executeWebSteps(ctx context.Context, session webSession, suite Suite, item CaseSpec, agent AgentSpec, repetition int, prompt string, inputs map[string]string) (map[string]any, map[string]string, webTrace, error) {
 	values := map[string]any{
 		"prompt": prompt, "case_id": item.ID, "agent_id": agent.ID, "repetition": repetition,
 		"session_id": fmt.Sprintf("%s-%s-%s-repetition-%03d", suite.ID, item.ID, agent.ID, repetition),
+	}
+	for name, input := range inputs {
+		values["input."+name] = input
 	}
 	responses := map[string]any{}
 	captures := map[string]string{}
@@ -641,6 +651,9 @@ func executeWebStep(ctx context.Context, session webSession, step WebStep, value
 			raw, marshalErr := json.Marshal(bodyValue)
 			if marshalErr != nil {
 				return nil, trace, marshalErr
+			}
+			if len(raw) > 1<<20 {
+				return nil, trace, fmt.Errorf("web step %s expanded body exceeds 1 MiB", step.ID)
 			}
 			body = bytes.NewReader(raw)
 		}

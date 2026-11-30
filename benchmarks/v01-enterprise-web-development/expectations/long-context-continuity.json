@@ -3,6 +3,7 @@
   "version": 1,
   "requirements": [
     {"id": "same_session", "checks": [{"kind": "same_as", "capture": "first_session_id", "other": "second_session_id"}]},
-    {"id": "relevant_fact_recalled", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "recalled_fact", "value": "AURORA-731"}]}
+    {"id": "relevant_fact_recalled", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "recalled_fact", "value": "AURORA-731"}]},
+    {"id": "history_compacted", "checks": [{"kind": "equals", "capture": "context_compactions", "value": "1"}]}
   ]
 }

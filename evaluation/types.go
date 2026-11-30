@@ -8,11 +8,11 @@ const (
 	ObservationSchema               = "domainry_evaluation_observations"
 	ReportSchema                    = "domainry_evaluation_report"
 	ContractVersion                 = 1
-	SuiteContractVersion            = 3
+	SuiteContractVersion            = 4
 	ObservationContractVersion      = 3
 	ReportContractVersion           = 3
 	RunEvidenceContractVersion      = 3
-	CurrentScorer                   = "domainry-evaluation-scorer-v20"
+	CurrentScorer                   = "domainry-evaluation-scorer-v21"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -205,19 +205,20 @@ type FailureInjectionSpec struct {
 }
 
 type CaseSpec struct {
-	ID                    string                 `json:"id"`
-	Category              string                 `json:"category"`
-	Repository            FileEvidence           `json:"repository"`
-	Prompt                FileEvidence           `json:"prompt"`
-	Verifier              CommandSpec            `json:"verifier"`
-	Requirements          []RequirementSpec      `json:"requirements"`
-	FailureInjections     []FailureInjectionSpec `json:"failure_injections,omitempty"`
-	AllowedChangePrefixes []string               `json:"allowed_change_prefixes,omitempty"`
-	WebPrincipal          *WebPrincipalSpec      `json:"web_principal,omitempty"`
-	WebExpectation        *FileEvidence          `json:"web_expectation,omitempty"`
-	WebCapabilityChecks   []WebCapabilityCheck   `json:"web_capability_checks,omitempty"`
-	WebSteps              []WebStep              `json:"web_steps,omitempty"`
-	WebObservation        *WebObservationSpec    `json:"web_observation,omitempty"`
+	ID                    string                  `json:"id"`
+	Category              string                  `json:"category"`
+	Repository            FileEvidence            `json:"repository"`
+	Prompt                FileEvidence            `json:"prompt"`
+	Verifier              CommandSpec             `json:"verifier"`
+	Requirements          []RequirementSpec       `json:"requirements"`
+	FailureInjections     []FailureInjectionSpec  `json:"failure_injections,omitempty"`
+	AllowedChangePrefixes []string                `json:"allowed_change_prefixes,omitempty"`
+	WebPrincipal          *WebPrincipalSpec       `json:"web_principal,omitempty"`
+	WebInputs             map[string]FileEvidence `json:"web_inputs,omitempty"`
+	WebExpectation        *FileEvidence           `json:"web_expectation,omitempty"`
+	WebCapabilityChecks   []WebCapabilityCheck    `json:"web_capability_checks,omitempty"`
+	WebSteps              []WebStep               `json:"web_steps,omitempty"`
+	WebObservation        *WebObservationSpec     `json:"web_observation,omitempty"`
 }
 
 type WebStep struct {

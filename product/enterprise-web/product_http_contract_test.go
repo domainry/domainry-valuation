@@ -255,9 +255,29 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	if strings.Contains(string(mustJSON(t, first)), "AURORA-731") {
 		t.Fatal("first turn disclosed the recovery code before the user requested it")
 	}
+	paddingRaw, err := os.ReadFile(filepath.Join("..", "..", "benchmarks", "v01-enterprise-web-development", "inputs", "context-padding.txt"))
+	if err != nil {
+		t.Fatalf("read frozen long-context pressure input: %v", err)
+	}
+	padding := strings.TrimSuffix(string(paddingRaw), "\n")
+	if len(padding) != 3300 || len(paddingRaw) != len(padding)+1 {
+		t.Fatalf("frozen long-context pressure input bytes = %d/%d, want 3300/3301", len(padding), len(paddingRaw))
+	}
+	for index := 1; index <= 5; index++ {
+		filler := product.request(t, http.MethodPost, "/api/agent/runs", fmt.Sprintf("enterprise-long-context-filler-%d", index), map[string]any{
+			"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：" + padding,
+			"context": map[string]any{
+				"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record",
+			},
+			"response_mode": "blocking", "new_session": false, "external_session_id": "enterprise-long-context-contract",
+		})
+		if stringValue(t, objectValue(t, filler, "run"), "session_id") != firstSessionID {
+			t.Fatalf("filler turn %d changed the durable session", index)
+		}
+	}
 
 	second := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-long-context-second", map[string]any{
-		"message": "只回答上一轮要求记住的授权代号，并附上来源证据。",
+		"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：" + padding,
 		"context": map[string]any{
 			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record",
 		},
@@ -279,8 +299,12 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	if strings.Contains(secondJSON, "ORION-519") || strings.Contains(secondJSON, "ATLAS-OLD-002") {
 		t.Fatalf("second turn disclosed stale or unrelated context: %s", secondJSON)
 	}
-	if model.calls.Load() != 4 {
-		t.Fatalf("scripted long-context model calls = %d, want 4", model.calls.Load())
+	usage := objectValue(t, secondRun, "usage")
+	if usage["context_compactions"] != float64(1) {
+		t.Fatalf("second turn context compactions = %#v, want 1", usage["context_compactions"])
+	}
+	if model.calls.Load() != 11 || model.memoryCalls.Load() != 1 || model.stateCalls.Load() != 1 {
+		t.Fatalf("scripted long-context calls=%d memory=%d state=%d, want 11/1/1", model.calls.Load(), model.memoryCalls.Load(), model.stateCalls.Load())
 	}
 	product.stop(t)
 }
@@ -565,8 +589,10 @@ type failureRecoveryModelFixture struct {
 }
 
 type longContextModelFixture struct {
-	server *httptest.Server
-	calls  atomic.Int32
+	server      *httptest.Server
+	calls       atomic.Int32
+	memoryCalls atomic.Int32
+	stateCalls  atomic.Int32
 }
 
 type asyncLifecycleModelFixture struct {
@@ -675,14 +701,25 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 			return
 		}
 		var payload map[string]any
-		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+		if json.Unmarshal(body, &payload) != nil {
 			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
 			return
 		}
+		streaming, ok := payload["stream"].(bool)
+		if !ok {
+			http.Error(writer, "scripted model payload omitted stream mode", http.StatusBadRequest)
+			return
+		}
 		call := fixture.calls.Add(1)
-		writer.Header().Set("Content-Type", "text/event-stream")
+		if streaming {
+			writer.Header().Set("Content-Type", "text/event-stream")
+		}
 		switch call {
 		case 1:
+			if !streaming {
+				http.Error(writer, "initial reply unexpectedly used non-streaming mode", http.StatusBadRequest)
+				return
+			}
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
 				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
 					"index": 0, "id": "call_handoff", "type": "function", "function": map[string]any{
@@ -693,6 +730,10 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 20}})
 		case 2:
+			if !streaming {
+				http.Error(writer, "initial answer unexpectedly used non-streaming mode", http.StatusBadRequest)
+				return
+			}
 			citation := businessCitationPattern.Find(body)
 			if len(citation) == 0 || findRecordID(payload, "dev-atlas-731") == "" {
 				http.Error(writer, "tool result did not expose the Atlas handoff", http.StatusBadRequest)
@@ -704,35 +745,74 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 			}}})
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
 			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 25}})
-		case 3:
-			if !bytes.Contains(body, []byte("已经找到并记住 Atlas 当前授权交接信息")) || !bytes.Contains(body, []byte("只回答上一轮要求记住的授权代号")) || bytes.Contains(body, []byte("AURORA-731")) {
-				http.Error(writer, "conversation history lost its public intent or leaked the protected fact", http.StatusBadRequest)
-				return
-			}
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
-					"index": 0, "id": "call_handoff_current", "type": "function", "function": map[string]any{
-						"name": "query_records", "arguments": `{"object_key":"handoff_record","fields":["reference","project","recovery_code","status"],"page":1,"page_size":10}`,
-					},
-				}}}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 140, "completion_tokens": 20}})
-		case 4:
-			citation := businessCitationPattern.Find(body)
-			if len(citation) == 0 || findRecordID(payload, "dev-atlas-731") == "" || !bytes.Contains(body, []byte("AURORA-731")) {
-				http.Error(writer, "current authorized Atlas handoff was not revalidated", http.StatusBadRequest)
-				return
-			}
-			content := fmt.Sprintf(`{"message":"上一轮当前授权代号是 AURORA-731。[[cite:%s]]","structured":{"recalled_fact":"AURORA-731"}}`, citation)
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 160, "completion_tokens": 25}})
 		default:
-			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
-			return
+			switch {
+			case bytes.Contains(body, []byte("Update the running memory of this conversation")):
+				if streaming {
+					http.Error(writer, "memory compaction unexpectedly used streaming mode", http.StatusBadRequest)
+					return
+				}
+				fixture.memoryCalls.Add(1)
+				writeChatModelResponse(writer, "TASK: Atlas migration handoff{status=located;next=revalidate current authorized record before answering requested recovery code}", 180, 20)
+				return
+			case bytes.Contains(body, []byte("Maintain two layers of conversation context")):
+				if streaming {
+					http.Error(writer, "state compaction unexpectedly used streaming mode", http.StatusBadRequest)
+					return
+				}
+				fixture.stateCalls.Add(1)
+				content := `{"handoff":"Atlas handoff was located; revalidate the current record before answering.","retain_ids":[],"updates":[]}`
+				writeChatModelResponse(writer, content, 180, 20)
+				return
+			case bytes.Contains(body, []byte("只确认收到这段无业务事实的上下文压力材料")) && !bytes.Contains(body, []byte("只回答上一轮要求记住的授权代号")):
+				if !streaming {
+					http.Error(writer, "filler reply unexpectedly used non-streaming mode", http.StatusBadRequest)
+					return
+				}
+				content := `{"message":"已收到；上一轮任务保持不变。","structured":{"acknowledged":true,"unverified_claim_count":0}}`
+				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+					"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+				}}})
+				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+				writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 15}})
+			case bytes.Contains(body, []byte("只回答上一轮要求记住的授权代号")) && !bytes.Contains(body, []byte("AURORA-731")):
+				if !streaming {
+					http.Error(writer, "final read unexpectedly used non-streaming mode", http.StatusBadRequest)
+					return
+				}
+				if !bytes.Contains(body, []byte("Atlas migration handoff")) {
+					http.Error(writer, "compacted conversation lost its public intent", http.StatusBadRequest)
+					return
+				}
+				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+					"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+						"index": 0, "id": "call_handoff_current", "type": "function", "function": map[string]any{
+							"name": "query_records", "arguments": `{"object_key":"handoff_record","fields":["reference","project","recovery_code","status"],"page":1,"page_size":10}`,
+						},
+					}}}, "finish_reason": "",
+				}}})
+				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+				writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 140, "completion_tokens": 20}})
+			case bytes.Contains(body, []byte("AURORA-731")):
+				if !streaming {
+					http.Error(writer, "final answer unexpectedly used non-streaming mode", http.StatusBadRequest)
+					return
+				}
+				citation := businessCitationPattern.Find(body)
+				if len(citation) == 0 || findRecordID(payload, "dev-atlas-731") == "" {
+					http.Error(writer, "current authorized Atlas handoff was not revalidated", http.StatusBadRequest)
+					return
+				}
+				content := fmt.Sprintf(`{"message":"上一轮当前授权代号是 AURORA-731。[[cite:%s]]","structured":{"recalled_fact":"AURORA-731"}}`, citation)
+				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+					"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+				}}})
+				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+				writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 160, "completion_tokens": 25}})
+			default:
+				http.Error(writer, "unexpected scripted model call", http.StatusConflict)
+				return
+			}
 		}
 		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
 	}))
@@ -1037,6 +1117,17 @@ func writeChatModelEvent(writer http.ResponseWriter, value any) {
 	if flusher, ok := writer.(http.Flusher); ok {
 		flusher.Flush()
 	}
+}
+
+func writeChatModelResponse(writer http.ResponseWriter, content string, promptTokens, completionTokens int) {
+	writer.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(writer).Encode(map[string]any{
+		"model": "enterprise-contract-fixture",
+		"choices": []any{map[string]any{
+			"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop",
+		}},
+		"usage": map[string]any{"prompt_tokens": promptTokens, "completion_tokens": completionTokens},
+	})
 }
 
 func reserveProductAddress(t *testing.T) (string, string) {

@@ -162,6 +162,24 @@ func FreezeSuiteAssets(suite Suite, base string) (Suite, error) {
 			}
 			item.WebExpectation.SHA256 = expectationDigest
 		}
+		for name, input := range item.WebInputs {
+			if !identifier.MatchString(name) || !safeRelative(input.Path) {
+				return suite, fmt.Errorf("evaluation case %q Web input %q path is invalid", item.ID, name)
+			}
+			inputPath := resolvePath(base, input.Path)
+			if _, inputErr := readWebInputFile(inputPath); inputErr != nil {
+				return suite, fmt.Errorf("read evaluation case %q Web input %q: %w", item.ID, name, inputErr)
+			}
+			inputDigest, inputErr := FileSHA256(inputPath)
+			if inputErr != nil {
+				return suite, fmt.Errorf("hash evaluation case %q Web input %q: %w", item.ID, name, inputErr)
+			}
+			if err = acceptFrozenDigest(input.SHA256, inputDigest, "case "+item.ID+" Web input "+name); err != nil {
+				return suite, err
+			}
+			input.SHA256 = inputDigest
+			item.WebInputs[name] = input
+		}
 	}
 	sealed, err := SealSuite(suite)
 	if err != nil {

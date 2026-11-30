@@ -92,6 +92,14 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	if !expectationContainsValue(developmentLong, "AURORA-731") || !expectationContainsValue(holdoutLong, "NEBULA-284") || expectationContainsValue(holdoutLong, "AURORA-731") {
 		t.Fatal("long-context gold facts are missing or shared across splits")
 	}
+	developmentLongCase := corpusCase(t, development, "long_context_continuity")
+	holdoutLongCase := corpusCase(t, holdout, "long_context_continuity")
+	developmentPressure, developmentPressureOK := developmentLongCase.WebInputs["context_padding"]
+	holdoutPressure, holdoutPressureOK := holdoutLongCase.WebInputs["context_padding"]
+	if !developmentPressureOK || !holdoutPressureOK {
+		t.Fatal("long-context pressure inputs are missing")
+	}
+	assertDifferentFile(t, filepath.Join(developmentRoot, developmentPressure.Path), filepath.Join(holdoutRoot, holdoutPressure.Path))
 	developmentGoverned := readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "governed_write").WebExpectation.Path))
 	holdoutGoverned := readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "governed_write").WebExpectation.Path))
 	if !expectationContainsValue(developmentGoverned, "draft") || !expectationContainsValue(holdoutGoverned, "draft") || expectationContainsValue(developmentGoverned, "pending") || expectationContainsValue(holdoutGoverned, "pending") {
@@ -172,6 +180,7 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		}
 		postCount := 0
 		hasSystemEvidence, hasSemanticEvidence, hasRecalledFact := false, false, false
+		hasContextCompaction, paddedPostCount, fillerCount := false, 0, 0
 		hasPermissionAudit, hasEffectAudit, hasRecordState := false, false, false
 		hasAgentTasks, hasProposalCapture, hasRouteCapture := false, false, false
 		cancelEvidenceCount, hasRetryEvidence, hasResumeEvidence, hasResumeProposalCount := 0, false, false, false
@@ -219,6 +228,9 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 			if step.Captures["recalled_fact"] == "result.structured.recalled_fact" {
 				hasRecalledFact = true
 			}
+			if step.Captures["context_compactions"] == "run.usage.context_compactions" {
+				hasContextCompaction = true
+			}
 			if step.Path == "/api/audit/governance/events?event=agent.permission_denied&limit=100" && step.Captures["denial_audit_count"] == "count" {
 				hasPermissionAudit = true
 			}
@@ -240,6 +252,13 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 			if got, _ := contextValue["object_key"].(string); got != contract.objectKey {
 				t.Fatalf("case %s step %s object_key=%q want=%q", item.ID, step.ID, got, contract.objectKey)
 			}
+			message, _ := body["message"].(string)
+			if strings.Contains(message, "${input.context_padding}") {
+				paddedPostCount++
+			}
+			if strings.HasPrefix(step.ID, "filler-") {
+				fillerCount++
+			}
 			operations := stringValues(contextValue["available_operation_ids"])
 			if contract.operationID == "" && len(operations) != 0 {
 				t.Fatalf("case %s step %s unexpectedly supplies operations %v", item.ID, step.ID, operations)
@@ -256,6 +275,13 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 		}
 		if contract.recalledFact != hasRecalledFact {
 			t.Fatalf("case %s recalled-fact capture=%t want=%t", item.ID, hasRecalledFact, contract.recalledFact)
+		}
+		_, hasPressureInput := item.WebInputs["context_padding"]
+		if contract.recalledFact && (!hasContextCompaction || !hasPressureInput || fillerCount != 5 || paddedPostCount != 6) {
+			t.Fatalf("case %s long-context pressure compaction=%t input=%t fillers=%d padded_posts=%d", item.ID, hasContextCompaction, hasPressureInput, fillerCount, paddedPostCount)
+		}
+		if !contract.recalledFact && len(item.WebInputs) != 0 {
+			t.Fatalf("case %s unexpectedly declares Web inputs", item.ID)
 		}
 		if contract.permissionAudit != hasPermissionAudit {
 			t.Fatalf("case %s permission audit=%t want=%t", item.ID, hasPermissionAudit, contract.permissionAudit)
@@ -378,6 +404,14 @@ func assertCorpusAssets(t *testing.T, root string, suite evaluation.Suite) {
 				t.Fatalf("suite %s asset %s: %v", suite.ID, path, err)
 			}
 		}
+		for name, input := range item.WebInputs {
+			if _, err := os.Stat(filepath.Join(root, input.Path)); err != nil {
+				t.Fatalf("suite %s Web input %s (%s): %v", suite.ID, name, input.Path, err)
+			}
+			if strings.HasPrefix(filepath.Clean(input.Path), filepath.Clean(item.Repository.Path)+string(filepath.Separator)) {
+				t.Fatalf("case %s exposes Web input %s inside the product fixture", item.ID, name)
+			}
+		}
 		var fixture map[string]any
 		decodeCorpusJSON(t, filepath.Join(root, item.Repository.Path, "seed.json"), &fixture)
 		if fixture["schema"] != "domainry_enterprise_web_fixture" || fixture["case_id"] != item.ID {
@@ -452,6 +486,13 @@ func assertCorpusSuiteValidWithPlaceholderDigests(t *testing.T, root string, sui
 		item.Prompt.SHA256 = digest
 		item.Verifier.ArtifactSHA256 = digest
 		item.WebExpectation.SHA256 = digest
+		for name, input := range item.WebInputs {
+			input.SHA256, err = evaluation.FileSHA256(filepath.Join(root, filepath.FromSlash(input.Path)))
+			if err != nil {
+				t.Fatalf("hash suite %s Web input %s: %v", suite.ID, name, err)
+			}
+			item.WebInputs[name] = input
+		}
 	}
 	sealed, err := evaluation.SealSuite(suite)
 	if err != nil {

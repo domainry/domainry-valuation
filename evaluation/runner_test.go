@@ -125,7 +125,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		}
 		mu.Unlock()
 		var input map[string]any
-		if json.NewDecoder(request.Body).Decode(&input) != nil || strings.TrimSpace(fmt.Sprint(input["message"])) == "" {
+		if json.NewDecoder(request.Body).Decode(&input) != nil || !strings.Contains(fmt.Sprint(input["message"]), "frozen-web-input") {
 			writeTestJSON(writer, 400, map[string]any{"error": "invalid"})
 			return
 		}
@@ -486,7 +486,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	defer upstream.Close()
 
 	base := t.TempDir()
-	for _, directory := range []string{"fixtures/web", "prompts", "expectations", "bin"} {
+	for _, directory := range []string{"fixtures/web", "prompts", "inputs", "expectations", "bin"} {
 		if err := os.MkdirAll(filepath.Join(base, directory), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -495,6 +495,9 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(base, "prompts", "web.txt"), []byte("Perform the governed enterprise task exactly once."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "inputs", "context.txt"), []byte("frozen-web-input"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(base, "expectations", "web.json"), []byte(`{"schema":"test-only"}`), 0o600); err != nil {
@@ -516,6 +519,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	executableHash, _ := FileSHA256(executable)
 	repositoryHash, _ := TreeSHA256(filepath.Join(base, "fixtures/web"))
 	promptHash, _ := FileSHA256(filepath.Join(base, "prompts/web.txt"))
+	inputHash, _ := FileSHA256(filepath.Join(base, "inputs/context.txt"))
 	expectationHash, _ := FileSHA256(filepath.Join(base, "expectations/web.json"))
 	suite := Suite{
 		Schema: SuiteSchema, Version: SuiteContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
@@ -533,14 +537,15 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			Requirements:      []RequirementSpec{{ID: "effect_once", Description: "The governed effect occurs exactly once."}},
 			FailureInjections: []FailureInjectionSpec{{ID: "transient-429", Kind: FailureModelHTTP, RequestIndex: 1, StatusCode: 429}},
 			WebPrincipal:      &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_CASE_PASSWORD"},
+			WebInputs:         map[string]FileEvidence{"context": {Path: "inputs/context.txt", SHA256: inputHash}},
 			WebExpectation:    &FileEvidence{Path: "expectations/web.json", SHA256: expectationHash},
 			WebCapabilityChecks: []WebCapabilityCheck{{
 				ID: "agent-tasks", Path: "/capabilities", ExpectedStatus: []int{200},
 				Assertions: []WebCapabilityAssertion{{Path: "agent_tasks", Operator: WebCapabilityNonempty}},
 			}},
 			WebSteps: []WebStep{
-				{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
-				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt}"}, ExpectedStatus: []int{200}},
+				{ID: "start", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt} ${input.context}"}, ExpectedStatus: []int{200}, Captures: map[string]string{"run_id": "run.id"}},
+				{ID: "replay", Method: "POST", Path: "/agent/runs", Headers: map[string]string{"Idempotency-Key": "${session_id}"}, Body: map[string]any{"message": "${prompt} ${input.context}"}, ExpectedStatus: []int{200}},
 				{ID: "get", Method: "GET", Path: "/agent/runs/${var.run_id}", ExpectedStatus: []int{200}, Poll: &WebPollSpec{Path: "run.status", Values: []string{"completed", "failed"}, IntervalMillis: 10, TimeoutMillis: 1_000}},
 			},
 			WebObservation: &WebObservationSpec{StepID: "get", StatusPath: "run.status", CompletedValues: []string{"completed"}, ErrorPath: "run.error_code", ModelCallsPath: "run.usage.model_calls", ToolCallsPath: "run.tool_call_count", InputTokensPath: "run.usage.input_tokens", OutputTokensPath: "run.usage.output_tokens"},
@@ -733,6 +738,57 @@ func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *test
 	suite.Model.BaseURL = "https://replace-before-seal.invalid/v1"
 	if err := validateRunPreflight(suite, ModelModeLive); err == nil || !strings.Contains(err.Error(), "placeholder model routing") {
 		t.Fatalf("placeholder live run preflight error=%v", err)
+	}
+}
+
+func TestReadWebInputFileRejectsUnsafeOrUnboundedContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input.txt")
+	tests := []struct {
+		name  string
+		value []byte
+		valid bool
+	}{
+		{name: "valid", value: []byte("frozen context"), valid: true},
+		{name: "empty"},
+		{name: "oversized", value: bytes.Repeat([]byte("x"), maxWebInputBytes+1)},
+		{name: "nul", value: []byte{'x', 0, 'y'}},
+		{name: "invalid utf8", value: []byte{0xff}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.WriteFile(path, test.value, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			value, err := readWebInputFile(path)
+			if test.valid && (err != nil || value != string(test.value)) {
+				t.Fatalf("valid Web input read=%q err=%v", value, err)
+			}
+			if !test.valid && err == nil {
+				t.Fatal("invalid Web input was accepted")
+			}
+		})
+	}
+	if _, err := readWebInputFile(t.TempDir()); err == nil {
+		t.Fatal("directory was accepted as a Web input")
+	}
+	link := filepath.Join(t.TempDir(), "input-link.txt")
+	if err := os.Symlink(path, link); err == nil {
+		if _, err = readWebInputFile(link); err == nil {
+			t.Fatal("symlink was accepted as a Web input")
+		}
+	}
+}
+
+func TestExecuteWebStepBoundsExpandedBody(t *testing.T) {
+	step := WebStep{
+		ID: "expanded", Method: http.MethodPost, Path: "/agent/runs",
+		Body: map[string]any{"message": strings.Repeat("${input.context}", 100)}, ExpectedStatus: []int{200},
+	}
+	_, _, err := executeWebStep(t.Context(), webSession{client: &http.Client{}, baseURL: "http://127.0.0.1:1"}, step, map[string]any{
+		"input.context": strings.Repeat("x", maxWebInputBytes),
+	})
+	if err == nil || !strings.Contains(err.Error(), "expanded body exceeds 1 MiB") {
+		t.Fatalf("expanded Web body bound error=%v", err)
 	}
 }
 

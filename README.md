@@ -174,6 +174,13 @@ All executable, repository, prompt and Web expectation paths in a suite are
 relative to the suite file's directory. A suite is therefore a self-contained,
 hash-pinned package rather than a reference to mutable host tools.
 
+Enterprise Web cases may additionally declare evaluator-owned `web_inputs`.
+`seal` validates and hash-pins each non-empty UTF-8 file (at most 12 KiB), and
+the runner exposes it only to request-body templates as `${input.<name>}`. The
+file is not copied into the product fixture or process environment. Expanded
+request bodies remain capped at 1 MiB, so a repeated placeholder cannot turn a
+small frozen input into an unbounded request.
+
 Commands:
 
 ```bash

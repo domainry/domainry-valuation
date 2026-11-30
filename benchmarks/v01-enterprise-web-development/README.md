@@ -28,6 +28,15 @@ The product adapter receives a public fixture directory through
 `expectations/` are evaluator-only gold data and are never copied into that
 directory or passed to the product process.
 
+The long-context case also owns a hash-pinned, evaluator-only pressure file
+under `inputs/`. Five legal same-session turns establish history below the
+frozen boundary; the final turn injects the same 3,300-byte no-fact payload and
+must report exactly one `context_compactions` event. After compaction the Agent
+must retain the public task intent, re-read the currently authorized business
+record, and return only its current fact with source evidence. The product
+contract test reads this exact file, so changing its byte pressure requires an
+explicit suite reseal and revalidation of the threshold behavior.
+
 For the local SQLite adapter, the suite host credential must bootstrap
 `admin@example.com` with `Domainry!123` and persist
 `must_change_password=false`. Case-specific actor credentials are additional

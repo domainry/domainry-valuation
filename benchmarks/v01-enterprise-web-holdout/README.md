@@ -11,6 +11,12 @@ verifier binary have been sealed. Until then it is a corpus template, not
 evidence of Domainry Agent quality. A release result must use record mode with
 the live-model gate enabled.
 
+The long-context category uses a distinct hash-pinned 3,300-byte no-fact input
+over five same-session setup turns and the final recall turn. Its verifier
+requires the final run to report exactly one history compaction and still
+revalidate the current authorized fact. The input remains evaluator-owned and
+is never mounted into the product fixture.
+
 Before any holdout execution, the method freezes the same joint-success
 efficiency policy as development: 5% aggregate call/token/cost headroom, 10%
 aggregate p95 headroom, and per-category ceilings of 15% (20% for

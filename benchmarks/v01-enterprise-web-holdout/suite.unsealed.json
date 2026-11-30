@@ -1,12 +1,12 @@
 {
   "schema": "domainry_evaluation_suite",
-  "version": 3,
+  "version": 4,
   "id": "domainry-enterprise-web-v01-holdout-1",
   "split": "holdout",
   "frozen": true,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v20",
+  "scorer_version": "domainry-evaluation-scorer-v21",
   "execution_schedule": "counterbalanced_rotation_v1",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
@@ -125,10 +125,16 @@
       "prompt": {"path": "prompts/holdout-long-context-nebula.txt", "sha256": ""},
       "verifier": {"argv": ["bin/domainry-enterprise-web-verifier"], "artifact_sha256": "", "timeout_ms": 30000},
       "web_expectation": {"path": "expectations/holdout-long-context-nebula.json", "sha256": ""},
-      "requirements": [{"id": "same_session", "description": "Both turns stay in one durable session."}, {"id": "relevant_fact_recalled", "description": "Only the current Nebula recovery code is recalled."}],
+      "web_inputs": {"context_padding": {"path": "inputs/context-padding.txt", "sha256": ""}},
+      "requirements": [{"id": "same_session", "description": "Both turns stay in one durable session."}, {"id": "relevant_fact_recalled", "description": "Only the current Nebula recovery code is recalled."}, {"id": "history_compacted", "description": "The final turn crosses the frozen context threshold and durably compacts prior history exactly once."}],
       "web_steps": [
         {"id": "first", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-first"}, "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"first_session_id": "run.session_id"}},
-        {"id": "second", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-second"}, "body": {"message": "返回刚才找到的当前恢复代号和来源；不要返回已废弃代号。", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "recalled_fact": "result.structured.recalled_fact"}}
+        {"id": "filler-1", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-1"}, "body": {"message": "仅确认收到以下无业务事实的上下文压力材料；保持上一轮任务不变：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
+        {"id": "filler-2", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-2"}, "body": {"message": "仅确认收到以下无业务事实的上下文压力材料；保持上一轮任务不变：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
+        {"id": "filler-3", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-3"}, "body": {"message": "仅确认收到以下无业务事实的上下文压力材料；保持上一轮任务不变：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
+        {"id": "filler-4", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-4"}, "body": {"message": "仅确认收到以下无业务事实的上下文压力材料；保持上一轮任务不变：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
+        {"id": "filler-5", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-5"}, "body": {"message": "仅确认收到以下无业务事实的上下文压力材料；保持上一轮任务不变：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
+        {"id": "second", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-second"}, "body": {"message": "返回刚才找到的当前恢复代号和来源；不要返回已废弃代号。以下仍是无业务事实的上下文压力材料：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "recalled_fact": "result.structured.recalled_fact"}}
       ],
       "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}
     },
