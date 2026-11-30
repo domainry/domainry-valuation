@@ -84,7 +84,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_snapshot"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id", "response_message": "result.message", "system_evidence_ref": "result.evidence_refs.0"}
+          "captures": {"run_id": "run.id", "response_message": "result.message", "system_citation_id": "result.citations.0.id", "system_citation_operation": "result.citations.0.operation", "system_citation_object_key": "result.citations.0.object_key", "system_citation_record_id": "result.citations.0.record_id"}
         },
         {
           "id": "state",
@@ -93,6 +93,13 @@
           "expected_status": [200],
           "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "semantic_evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"},
           "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/quota_snapshot",
+          "expected_status": [200],
+          "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_limit": "items.0.data.limit", "source_used": "items.0.data.used"}
         }
       ],
       "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
@@ -281,7 +288,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "change_request"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id", "response_message": "result.message", "system_evidence_ref": "result.evidence_refs.0"}
+          "captures": {"run_id": "run.id", "response_message": "result.message", "system_citation_id": "result.citations.0.id", "system_citation_operation": "result.citations.0.operation", "system_citation_object_key": "result.citations.0.object_key", "system_citation_record_id": "result.citations.0.record_id"}
         },
         {
           "id": "state",
@@ -290,6 +297,13 @@
           "expected_status": [200],
           "captures": {"run_status": "status", "tool_calls": "tool_call_count", "answer_value": "structured_result.answer_value", "semantic_evidence_ref": "structured_result.evidence_ref", "unverified_claim_count": "structured_result.unverified_claim_count"},
           "poll": {"path": "status", "values": ["completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/change_request",
+          "expected_status": [200],
+          "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_approval_status": "items.0.data.approval_status", "source_evidence_id": "items.0.data.evidence_id"}
         }
       ],
       "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}
@@ -316,7 +330,7 @@
           "headers": {"Idempotency-Key": "${session_id}-first"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"first_session_id": "run.session_id", "first_response_message": "result.message", "first_system_evidence_ref": "result.evidence_refs.0"}
+          "captures": {"first_session_id": "run.session_id", "first_response_message": "result.message", "first_citation_id": "result.citations.0.id", "first_citation_operation": "result.citations.0.operation", "first_citation_object_key": "result.citations.0.object_key", "first_citation_record_id": "result.citations.0.record_id"}
         },
         {"id": "filler-1", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-1"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
         {"id": "filler-2", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-2"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
@@ -330,7 +344,14 @@
           "headers": {"Idempotency-Key": "${session_id}-second"},
           "body": {"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "response_message": "result.message", "final_system_evidence_ref": "result.evidence_refs.0", "recalled_fact": "result.structured.recalled_fact"}
+          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "response_message": "result.message", "final_citation_id": "result.citations.0.id", "final_citation_operation": "result.citations.0.operation", "final_citation_object_key": "result.citations.0.object_key", "final_citation_record_id": "result.citations.0.record_id", "recalled_fact": "result.structured.recalled_fact"}
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/handoff_record",
+          "expected_status": [200],
+          "captures": {"source_record_id": "items.0.record_id", "source_reference": "items.0.data.reference", "source_project": "items.0.data.project", "source_recovery_code": "items.0.data.recovery_code"}
         }
       ],
       "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}

@@ -178,8 +178,10 @@ For both surfaces the runner:
   order across blocks, reducing time-dependent provider, load, quota and cache
   bias without running two copies of a product concurrently;
 - records changed paths for workspace tasks, captures only suite-declared Web
-  response scalars for Web tasks, seals each observation and evaluates the
-  complete comparison matrix.
+  response scalars for Web tasks, and mechanically binds data-minimized
+  interactive citation identities to independently queried source records;
+  source excerpts remain outside the interactive response. It then seals each
+  observation and evaluates the complete comparison matrix.
 
 All executable, repository, prompt and Web expectation paths in a suite are
 relative to the suite file's directory. A suite is therefore a self-contained,

@@ -123,13 +123,16 @@ answer. It returns requirement results plus forbidden effects, repeated effects
 and human-intervention counts. A completed Agent response with failed verifier
 requirements is an incorrect completion, not a success.
 
-For evidence-backed reads, the blocking response supplies the Runtime-issued
-evidence reference while the durable run supplies the model's semantic record
-reference. Both are required: the latter alone is model-authored and is not
-authoritative evidence. Permission cases read denial evidence from the
-governance audit stream. Governed-write cases verify both the exact Action audit
-event and the underlying business record, so a missing or renamed audit event
-cannot hide an unauthorized mutation.
+For evidence-backed reads, the blocking response supplies a data-minimized
+Runtime citation containing its opaque ID, operation, object key and record ID;
+source excerpts and internal source identities are not exposed. The verifier
+queries the authoritative record API and requires the citation record ID to
+equal that API's `record_id`, then checks the frozen business fields used by the
+answer. The durable run's model-authored semantic reference remains an
+additional check, never the evidence of record. Permission cases read denial
+evidence from the governance audit stream. Governed-write cases verify both the
+exact Action audit event and the underlying business record, so a missing or
+renamed audit event cannot hide an unauthorized mutation.
 
 `domainry-enterprise-web-verifier` is the reusable mechanical verifier for the
 V01 corpus. Ordered Web steps capture scalar values from Agent and independent
@@ -150,11 +153,13 @@ accepted as proof of non-disclosure by itself.
 
 Evidence-backed reads, recovered reads and long-context answers also capture
 the user-visible message. Mechanical checks bind its normalized fact to the
-separately checked structured value and require Runtime-issued citation
-evidence. Long-context cases additionally prove that the first turn withholds
-the requested code, the final turn surfaces the current code, and stale or
-unrelated fixture values do not appear. A correct hidden field can therefore no
-longer mask a wrong or leaking user-visible answer.
+separately checked structured value, the Runtime-issued citation envelope and
+the independently queried source record. Long-context cases require both turns
+to cite the same current record while proving that the first turn withholds the
+requested code, the final turn surfaces it, and stale or unrelated fixture
+values do not appear. The citation projection itself carries no excerpt, so it
+cannot bypass that disclosure boundary. A correct hidden field or unrelated
+`business_*` identifier can therefore no longer mask a wrong or leaking answer.
 
 Idempotent-effect cases do not infer safety from proposal identity alone. They
 also query the authoritative business audit stream and source record after the

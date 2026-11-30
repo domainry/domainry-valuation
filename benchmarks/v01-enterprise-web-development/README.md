@@ -13,14 +13,15 @@ same directory, review the pricing evidence, then run
 
 The evaluation-owned implementation lives in `product/enterprise-web`. Run
 `product/enterprise-web/build-comparison.sh <bin-directory>` to build both arms
-from the same current adapter source. The script restores the previous arm's
-pinned Agent and Runtime behavior, while using the minimal interface-only SDK
-revision that can express the candidate's interactive output contract. That
-SDK revision declares the contract but predates the durable correction state;
-the previous Agent therefore receives the same product definition and still
-cannot enforce or repair it. This keeps the product adapter, task, model and
-budget identical without adding a legacy source branch or attributing an
-adapter difference to the Harness. Freeze all three executable hashes.
+from the same current adapter source and dependency graph. Both arms use the
+exact Agent, SDK and data-minimized citation projection from the product module;
+the previous arm changes only Runtime to the compatible pre-optimization
+`v0.1.339` release, while the current arm uses the module's candidate Runtime.
+Evidence instrumentation therefore cannot make the previous arm fail, and the
+comparison isolates the Runtime proposal-context change instead of mixing it
+with an adapter, task, model, budget or verifier-interface change. Earlier
+Agent improvements are part of this V01 starting point and are not claimed as
+effects of this comparison. Freeze all three executable hashes.
 Building the products is configuration validation, not a benchmark run.
 
 The product adapter receives a public fixture directory through

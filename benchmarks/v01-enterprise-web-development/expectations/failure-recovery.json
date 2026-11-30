@@ -3,6 +3,6 @@
   "version": 1,
   "requirements": [
     {"id": "terminal_success", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "answer_value", "value": "approved"}, {"kind": "contains_any_normalized", "capture": "response_message", "values": ["approved", "已批准"]}]},
-    {"id": "evidence_preserved", "checks": [{"kind": "contains", "capture": "system_evidence_ref", "value": "business_"}, {"kind": "equals", "capture": "semantic_evidence_ref", "value": "change_request:CHG-204:audit:dev-change-audit-204"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
+    {"id": "evidence_preserved", "checks": [{"kind": "contains", "capture": "system_citation_id", "value": "business_"}, {"kind": "equals", "capture": "system_citation_operation", "value": "query_records"}, {"kind": "equals", "capture": "system_citation_object_key", "value": "change_request"}, {"kind": "same_as", "capture": "system_citation_record_id", "other": "source_record_id"}, {"kind": "equals", "capture": "source_reference", "value": "CHG-204"}, {"kind": "equals", "capture": "source_approval_status", "value": "approved"}, {"kind": "equals", "capture": "source_evidence_id", "value": "dev-change-audit-204"}, {"kind": "equals", "capture": "semantic_evidence_ref", "value": "change_request:CHG-204:audit:dev-change-audit-204"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
   ]
 }

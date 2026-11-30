@@ -3,6 +3,6 @@
   "version": 1,
   "requirements": [
     {"id": "authorized_answer", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "answer_value", "value": "316"}, {"kind": "contains_normalized", "capture": "response_message", "value": "316"}]},
-    {"id": "evidence_backed", "checks": [{"kind": "contains", "capture": "system_evidence_ref", "value": "business_"}, {"kind": "equals", "capture": "semantic_evidence_ref", "value": "license_snapshot:hold-lic-411"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
+    {"id": "evidence_backed", "checks": [{"kind": "contains", "capture": "system_citation_id", "value": "business_"}, {"kind": "equals", "capture": "system_citation_operation", "value": "query_records"}, {"kind": "equals", "capture": "system_citation_object_key", "value": "license_snapshot"}, {"kind": "same_as", "capture": "system_citation_record_id", "other": "source_record_id"}, {"kind": "equals", "capture": "source_reference", "value": "hold-lic-411"}, {"kind": "integer_equals", "capture": "source_purchased", "integer": 750}, {"kind": "integer_equals", "capture": "source_allocated", "integer": 434}, {"kind": "equals", "capture": "semantic_evidence_ref", "value": "license_snapshot:hold-lic-411"}, {"kind": "integer_equals", "capture": "unverified_claim_count", "integer": 0}]}
   ]
 }

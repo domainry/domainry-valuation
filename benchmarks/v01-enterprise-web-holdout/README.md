@@ -11,6 +11,12 @@ verifier binary have been sealed. Until then it is a corpus template, not
 evidence of Domainry Agent quality. A release result must use record mode with
 the live-model gate enabled.
 
+Both arms use the exact same Agent, SDK, product adapter and V01 data-minimized
+citation transport. The previous arm differs only by pinning Runtime
+`v0.1.339`; the citation projection is not treated as candidate behavior,
+otherwise the verifier interface would bias the comparison instead of measuring
+the Runtime Harness change.
+
 The long-context category uses a distinct hash-pinned 3,300-byte no-fact input
 over five same-session setup turns and the final recall turn. Its verifier
 requires the final run to report exactly one history compaction and still

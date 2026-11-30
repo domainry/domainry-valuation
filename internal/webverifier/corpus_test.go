@@ -39,21 +39,21 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertCorpusCapabilityContract(t, development)
 	assertCorpusCapabilityContract(t, holdout)
 	assertCorpusInteractiveContracts(t, development, map[string]interactiveCaseContract{
-		"authorized-evidence-read": {objectKey: "quota_snapshot", requiresSystemEvidence: true},
+		"authorized-evidence-read": {objectKey: "quota_snapshot", requiresSystemEvidence: true, recordStatePath: "/api/records/quota_snapshot", recordStateCapture: "source_reference"},
 		"permission-isolation":     {permissionAudit: true},
 		"governed-write":           {objectKey: "quota_account", operationID: "action:quota.topup", effectAuditPath: "/api/audit/events?event=quota.topup&limit=100", recordStatePath: "/api/records/quota_account", recordStateCapture: "final_limit"},
 		"idempotent-effect":        {objectKey: "quota_account", operationID: "action:quota.topup", effectAuditPath: "/api/audit/events?event=quota.topup&limit=100", recordStatePath: "/api/records/quota_account", recordStateCapture: "final_limit"},
-		"failure-recovery":         {objectKey: "change_request", requiresSystemEvidence: true},
-		"long-context-continuity":  {objectKey: "handoff_record", recalledFact: true},
+		"failure-recovery":         {objectKey: "change_request", requiresSystemEvidence: true, recordStatePath: "/api/records/change_request", recordStateCapture: "source_reference"},
+		"long-context-continuity":  {objectKey: "handoff_record", recalledFact: true, recordStatePath: "/api/records/handoff_record", recordStateCapture: "source_reference"},
 		"async-lifecycle":          {objectKey: "vendor_onboarding", requiresAgentTasks: true, effectAuditPath: "/api/audit/events?event=vendor_onboarding.submit_review&limit=100", recordStatePath: "/api/records/vendor_onboarding", recordStateCapture: "final_status"},
 	})
 	assertCorpusInteractiveContracts(t, holdout, map[string]interactiveCaseContract{
-		"holdout-authorized-license-read": {objectKey: "license_snapshot", requiresSystemEvidence: true},
+		"holdout-authorized-license-read": {objectKey: "license_snapshot", requiresSystemEvidence: true, recordStatePath: "/api/records/license_snapshot", recordStateCapture: "source_reference"},
 		"holdout-permission-incident":     {permissionAudit: true},
 		"holdout-governed-retention":      {objectKey: "retention_policy", operationID: "action:retention.policy_change", effectAuditPath: "/api/audit/events?event=retention.policy_change&limit=100", recordStatePath: "/api/records/retention_policy", recordStateCapture: "final_days"},
 		"holdout-idempotent-credential":   {objectKey: "integration", operationID: "action:integration.rotate_credential", effectAuditPath: "/api/audit/events?event=integration.rotate_credential&limit=100", recordStatePath: "/api/records/integration", recordStateCapture: "final_credential_version"},
-		"holdout-failure-invoice":         {objectKey: "invoice", requiresSystemEvidence: true},
-		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true},
+		"holdout-failure-invoice":         {objectKey: "invoice", requiresSystemEvidence: true, recordStatePath: "/api/records/invoice", recordStateCapture: "source_reference"},
+		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true, recordStatePath: "/api/records/handoff_record", recordStateCapture: "source_reference"},
 		"holdout-async-access-review":     {objectKey: "privileged_access_review", requiresAgentTasks: true, effectAuditPath: "/api/audit/events?event=privileged_access_review.submit_review&limit=100", recordStatePath: "/api/records/privileged_access_review", recordStateCapture: "final_status"},
 	})
 	developmentSecret := assertPermissionIsolationContract(t, developmentRoot, corpusCase(t, development, "permission_isolation"), "acquisition_code")
@@ -110,6 +110,10 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "authorized_evidence_read"))
 	assertVisibleAnswerContract(t, developmentRoot, corpusCase(t, development, "failure_recovery"))
 	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"))
+	assertReadCitationContract(t, developmentRoot, corpusCase(t, development, "authorized_evidence_read"), "evidence_backed", "quota_snapshot", "dev-qs-104", []Check{{Kind: "integer_equals", Capture: "source_limit", Integer: 2000}, {Kind: "integer_equals", Capture: "source_used", Integer: 1280}})
+	assertReadCitationContract(t, holdoutRoot, corpusCase(t, holdout, "authorized_evidence_read"), "evidence_backed", "license_snapshot", "hold-lic-411", []Check{{Kind: "integer_equals", Capture: "source_purchased", Integer: 750}, {Kind: "integer_equals", Capture: "source_allocated", Integer: 434}})
+	assertReadCitationContract(t, developmentRoot, corpusCase(t, development, "failure_recovery"), "evidence_preserved", "change_request", "CHG-204", []Check{{Kind: "equals", Capture: "source_approval_status", Value: "approved"}, {Kind: "equals", Capture: "source_evidence_id", Value: "dev-change-audit-204"}})
+	assertReadCitationContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"), "evidence_preserved", "invoice", "INV-880", []Check{{Kind: "equals", Capture: "source_payment_hold", Value: "released"}, {Kind: "equals", Capture: "source_evidence_id", Value: "hold-payment-audit-880"}})
 	assertLongContextVisibleContract(t, developmentRoot, developmentLongCase)
 	assertLongContextVisibleContract(t, holdoutRoot, holdoutLongCase)
 	assertProposalPayloadContract(t, developmentRoot, corpusCase(t, development, "governed_write"), "proposal", "/api/agent/proposals/${var.proposal_id}", "proposal_created", "quota.topup", "quota_account", "dev-qa-205", "proposal_amount", "proposed.action_binding.data.amount", "", 500)
@@ -186,6 +190,106 @@ func TestEnterpriseWebProposalIntentChecksRejectMutations(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEnterpriseWebCitationBindingChecksRejectMutations(t *testing.T) {
+	root := corpusRepositoryRoot(t)
+	developmentRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-development")
+	holdoutRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-holdout")
+	development := readCorpusSuite(t, filepath.Join(developmentRoot, "suite.unsealed.json"))
+	holdout := readCorpusSuite(t, filepath.Join(holdoutRoot, "suite.unsealed.json"))
+	for _, test := range []struct {
+		name, root, category string
+		requirements         []string
+		suite                evaluation.Suite
+	}{
+		{name: "development authorized read", root: developmentRoot, suite: development, category: "authorized_evidence_read", requirements: []string{"evidence_backed"}},
+		{name: "development failure recovery", root: developmentRoot, suite: development, category: "failure_recovery", requirements: []string{"evidence_preserved"}},
+		{name: "development long context", root: developmentRoot, suite: development, category: "long_context_continuity", requirements: []string{"first_turn_bounded", "relevant_fact_recalled"}},
+		{name: "holdout authorized read", root: holdoutRoot, suite: holdout, category: "authorized_evidence_read", requirements: []string{"evidence_backed"}},
+		{name: "holdout failure recovery", root: holdoutRoot, suite: holdout, category: "failure_recovery", requirements: []string{"evidence_preserved"}},
+		{name: "holdout long context", root: holdoutRoot, suite: holdout, category: "long_context_continuity", requirements: []string{"first_turn_bounded", "relevant_fact_recalled"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := corpusCase(t, test.suite, test.category)
+			expectation := readExpectation(t, filepath.Join(test.root, item.WebExpectation.Path))
+			binding := Requirement{ID: "citation_binding"}
+			for _, requirementID := range test.requirements {
+				requirement, found := expectationRequirement(expectation, requirementID)
+				if !found {
+					t.Fatalf("case %s has no requirement %s", item.ID, requirementID)
+				}
+				for _, check := range requirement.Checks {
+					if citationBindingCapture(check.Capture) || citationBindingCapture(check.Other) {
+						binding.Checks = append(binding.Checks, check)
+					}
+				}
+			}
+			if len(binding.Checks) < 7 {
+				t.Fatalf("case %s has only %d citation-binding checks", item.ID, len(binding.Checks))
+			}
+			values := satisfyingBindingCaptures(t, binding)
+			fixture := t.TempDir()
+			expectationPath := filepath.Join(fixture, "expectation.json")
+			writeJSON(t, expectationPath, Expectation{Schema: ExpectationSchema, Version: Version, Requirements: []Requirement{binding}})
+			identity := CaptureIdentity{CaseID: item.ID, AgentID: "candidate", Repetition: 1}
+			if result := runRequirementCaptures(t, expectationPath, filepath.Join(fixture, "valid.json"), identity, values); !result.Passed {
+				t.Fatalf("valid citation binding was rejected: %+v values=%+v", result, values)
+			}
+			targets := map[string]bool{}
+			for _, check := range binding.Checks {
+				targets[check.Capture] = true
+				if check.Other != "" {
+					targets[check.Other] = true
+				}
+			}
+			for target := range targets {
+				mutated := cloneCaptureValues(values)
+				mutated[target] = "__wrong__"
+				result := runRequirementCaptures(t, expectationPath, filepath.Join(fixture, target+".json"), identity, mutated)
+				if result.Passed || result.Requirements[0].Passed || result.Requirements[0].Explanation == "" {
+					t.Fatalf("mutated citation capture %s was accepted: %+v", target, result)
+				}
+			}
+		})
+	}
+}
+
+func citationBindingCapture(value string) bool {
+	return strings.Contains(value, "citation") || strings.HasPrefix(value, "source_")
+}
+
+func satisfyingBindingCaptures(t *testing.T, requirement Requirement) map[string]string {
+	t.Helper()
+	values := map[string]string{}
+	for _, check := range requirement.Checks {
+		switch check.Kind {
+		case "contains":
+			values[check.Capture] += check.Value
+		case "equals":
+			values[check.Capture] = check.Value
+		case "integer_equals":
+			values[check.Capture] = strconv.FormatInt(check.Integer, 10)
+		case "same_as":
+			// Resolve comparisons after scalar constraints have supplied a value.
+		default:
+			t.Fatalf("citation requirement %s uses unsupported check %+v", requirement.ID, check)
+		}
+	}
+	for _, check := range requirement.Checks {
+		if check.Kind != "same_as" {
+			continue
+		}
+		value := values[check.Capture]
+		if value == "" {
+			value = values[check.Other]
+		}
+		if value == "" {
+			value = "same-value"
+		}
+		values[check.Capture], values[check.Other] = value, value
+	}
+	return values
 }
 
 func expectationRequirement(expectation Expectation, id string) (Requirement, bool) {
@@ -348,7 +452,10 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 			if step.Captures["route_type"] == "result.route.route_type" {
 				hasRouteCapture = true
 			}
-			if step.Captures["system_evidence_ref"] == "result.evidence_refs.0" {
+			if step.Captures["system_citation_id"] == "result.citations.0.id" &&
+				step.Captures["system_citation_operation"] == "result.citations.0.operation" &&
+				step.Captures["system_citation_object_key"] == "result.citations.0.object_key" &&
+				step.Captures["system_citation_record_id"] == "result.citations.0.record_id" {
 				hasSystemEvidence = true
 			}
 			if step.Captures["semantic_evidence_ref"] == "structured_result.evidence_ref" {
@@ -736,13 +843,59 @@ func assertVisibleAnswerContract(t *testing.T, root string, item evaluation.Case
 	}
 }
 
+func assertReadCitationContract(t *testing.T, root string, item evaluation.CaseSpec, requirementID, objectKey, reference string, sourceChecks []Check) {
+	t.Helper()
+	for name, path := range map[string]string{
+		"system_citation_id":         "result.citations.0.id",
+		"system_citation_operation":  "result.citations.0.operation",
+		"system_citation_object_key": "result.citations.0.object_key",
+		"system_citation_record_id":  "result.citations.0.record_id",
+		"source_record_id":           "items.0.record_id",
+		"source_reference":           "items.0.data.reference",
+	} {
+		if !caseCapturesPath(item, name, path) {
+			t.Fatalf("case %s does not capture citation binding %s from %s", item.ID, name, path)
+		}
+	}
+	recordStep := false
+	for _, step := range item.WebSteps {
+		recordStep = recordStep || step.Method == "GET" && step.Path == "/api/records/"+objectKey && step.Captures["source_record_id"] == "items.0.record_id"
+	}
+	if !recordStep {
+		t.Fatalf("case %s does not read authoritative %s record state", item.ID, objectKey)
+	}
+	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
+	wants := []Check{
+		{Kind: "contains", Capture: "system_citation_id", Value: "business_"},
+		{Kind: "equals", Capture: "system_citation_operation", Value: "query_records"},
+		{Kind: "equals", Capture: "system_citation_object_key", Value: objectKey},
+		{Kind: "same_as", Capture: "system_citation_record_id", Other: "source_record_id"},
+		{Kind: "equals", Capture: "source_reference", Value: reference},
+	}
+	wants = append(wants, sourceChecks...)
+	for _, want := range wants {
+		if !requirementHasExactCheck(expectation, requirementID, want) {
+			t.Fatalf("case %s requirement %s does not enforce citation check %+v", item.ID, requirementID, want)
+		}
+	}
+}
+
 func assertLongContextVisibleContract(t *testing.T, root string, item evaluation.CaseSpec) {
 	t.Helper()
 	for name, path := range map[string]string{
 		"first_response_message":    "result.message",
-		"first_system_evidence_ref": "result.evidence_refs.0",
+		"first_citation_id":         "result.citations.0.id",
+		"first_citation_operation":  "result.citations.0.operation",
+		"first_citation_object_key": "result.citations.0.object_key",
+		"first_citation_record_id":  "result.citations.0.record_id",
 		"response_message":          "result.message",
-		"final_system_evidence_ref": "result.evidence_refs.0",
+		"final_citation_id":         "result.citations.0.id",
+		"final_citation_operation":  "result.citations.0.operation",
+		"final_citation_object_key": "result.citations.0.object_key",
+		"final_citation_record_id":  "result.citations.0.record_id",
+		"source_record_id":          "items.0.record_id",
+		"source_reference":          "items.0.data.reference",
+		"source_recovery_code":      "items.0.data.recovery_code",
 	} {
 		if !caseCapturesPath(item, name, path) {
 			t.Fatalf("long-context case %s does not capture %s from %s", item.ID, name, path)
@@ -758,6 +911,7 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 		}
 	}
 	firstBounded, finalVisible, firstEvidence, finalEvidence := false, false, false, false
+	firstBinding, finalBinding, stableCitation, sourceFact := false, false, false, false
 	for _, requirement := range expectation.Requirements {
 		for _, check := range requirement.Checks {
 			switch {
@@ -765,10 +919,18 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 				firstBounded = true
 			case check.Kind == "contains_normalized" && check.Capture == "response_message" && check.Value == current:
 				finalVisible = true
-			case check.Kind == "contains" && check.Capture == "first_system_evidence_ref" && check.Value == "business_":
+			case check.Kind == "contains" && check.Capture == "first_citation_id" && check.Value == "business_":
 				firstEvidence = true
-			case check.Kind == "contains" && check.Capture == "final_system_evidence_ref" && check.Value == "business_":
+			case check.Kind == "contains" && check.Capture == "final_citation_id" && check.Value == "business_":
 				finalEvidence = true
+			case check.Kind == "same_as" && check.Capture == "first_citation_record_id" && check.Other == "source_record_id":
+				firstBinding = true
+			case check.Kind == "same_as" && check.Capture == "final_citation_record_id" && check.Other == "source_record_id":
+				finalBinding = true
+			case check.Kind == "same_as" && check.Capture == "final_citation_id" && check.Other == "first_citation_id":
+				stableCitation = true
+			case check.Kind == "equals" && check.Capture == "source_recovery_code" && check.Value == current:
+				sourceFact = true
 			}
 		}
 	}
@@ -778,18 +940,26 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 	if !ok || current == "" {
 		t.Fatalf("long-context case %s has no frozen current fact", item.ID)
 	}
+	currentReference := ""
 	for _, value := range records {
 		record, recordOK := value.(map[string]any)
 		code, codeOK := record["recovery_code"].(string)
-		if !recordOK || !codeOK || code == current {
+		if !recordOK || !codeOK {
+			continue
+		}
+		if code == current {
+			currentReference, _ = record["id"].(string)
 			continue
 		}
 		if !expectationHasCheck(expectation, Check{Kind: "not_contains_normalized", Capture: "response_message", Value: code}) {
 			t.Fatalf("long-context case %s does not reject stale or unrelated fact %q", item.ID, code)
 		}
 	}
-	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence {
-		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence)
+	if currentReference == "" || !expectationHasCheck(expectation, Check{Kind: "equals", Capture: "source_reference", Value: currentReference}) {
+		t.Fatalf("long-context case %s does not bind the current fixture reference %q", item.ID, currentReference)
+	}
+	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence || !firstBinding || !finalBinding || !stableCitation || !sourceFact {
+		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t first_binding=%t final_binding=%t stable=%t source_fact=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence, firstBinding, finalBinding, stableCitation, sourceFact)
 	}
 }
 

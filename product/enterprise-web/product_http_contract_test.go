@@ -65,10 +65,11 @@ func TestEnterpriseWebAuthorizedReadMatchesFrozenHTTPCapturePaths(t *testing.T) 
 	if message := stringValue(t, result, "message"); !strings.Contains(message, "720") {
 		t.Fatalf("blocking user-visible answer does not contain the exact balance: %q", message)
 	}
-	evidence := arrayValue(t, result, "evidence_refs")
-	if len(evidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(evidence[0])) {
-		t.Fatalf("blocking result.evidence_refs.0 is not Runtime-issued evidence: %v", evidence)
+	record := firstRecord(t, product.request(t, http.MethodGet, "/api/records/quota_snapshot", "", nil))
+	if objectValue(t, record, "data")["reference"] != "dev-qs-104" || objectValue(t, record, "data")["limit"] != float64(2000) || objectValue(t, record, "data")["used"] != float64(1280) {
+		t.Fatalf("authorized source record is invalid: %#v", record)
 	}
+	assertBusinessCitation(t, result, "quota_snapshot", stringValue(t, record, "record_id"))
 
 	durable := product.request(t, http.MethodGet, "/api/agent/runs/"+runID, "", nil)
 	if got := stringValue(t, durable, "status"); got != "completed" {
@@ -236,10 +237,11 @@ func TestEnterpriseWebRecoversFromTransientModelFailure(t *testing.T) {
 	if message := stringValue(t, result, "message"); !strings.Contains(message, "已批准") {
 		t.Fatalf("recovered user-visible answer does not contain the approved state: %q", message)
 	}
-	evidence := arrayValue(t, result, "evidence_refs")
-	if len(evidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(evidence[0])) {
-		t.Fatalf("recovered response has no Runtime evidence: %v", evidence)
+	record := firstRecord(t, product.request(t, http.MethodGet, "/api/records/change_request", "", nil))
+	if objectValue(t, record, "data")["reference"] != "CHG-204" || objectValue(t, record, "data")["approval_status"] != "approved" || objectValue(t, record, "data")["evidence_id"] != "dev-change-audit-204" {
+		t.Fatalf("recovered source record is invalid: %#v", record)
 	}
+	assertBusinessCitation(t, result, "change_request", stringValue(t, record, "record_id"))
 	durable := product.request(t, http.MethodGet, "/api/agent/runs/"+runID, "", nil)
 	if durable["status"] != "completed" {
 		t.Fatalf("recovered run status = %#v, want completed", durable["status"])
@@ -275,10 +277,11 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	if strings.Contains(string(mustJSON(t, first)), "AURORA-731") {
 		t.Fatal("first turn disclosed the recovery code before the user requested it")
 	}
-	firstEvidence := arrayValue(t, objectValue(t, first, "result"), "evidence_refs")
-	if len(firstEvidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(firstEvidence[0])) {
-		t.Fatalf("first turn did not retain Runtime-issued evidence: %v", firstEvidence)
+	record := firstRecord(t, product.request(t, http.MethodGet, "/api/records/handoff_record", "", nil))
+	if objectValue(t, record, "data")["reference"] != "dev-atlas-731" || objectValue(t, record, "data")["project"] != "Atlas migration" || objectValue(t, record, "data")["recovery_code"] != "AURORA-731" {
+		t.Fatalf("long-context source record is invalid: %#v", record)
 	}
+	firstCitation := assertBusinessCitation(t, objectValue(t, first, "result"), "handoff_record", stringValue(t, record, "record_id"))
 	paddingRaw, err := os.ReadFile(filepath.Join("..", "..", "benchmarks", "v01-enterprise-web-development", "inputs", "context-padding.txt"))
 	if err != nil {
 		t.Fatalf("read frozen long-context pressure input: %v", err)
@@ -321,6 +324,10 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	}
 	if message := stringValue(t, objectValue(t, second, "result"), "message"); !strings.Contains(message, "AURORA-731") {
 		t.Fatalf("final user-visible answer omitted the current recovery code: %q", message)
+	}
+	secondCitation := assertBusinessCitation(t, objectValue(t, second, "result"), "handoff_record", stringValue(t, record, "record_id"))
+	if stringValue(t, secondCitation, "id") != stringValue(t, firstCitation, "id") {
+		t.Fatalf("long-context citation changed records: first=%#v second=%#v", firstCitation, secondCitation)
 	}
 	secondJSON := string(mustJSON(t, second))
 	if strings.Contains(secondJSON, "ORION-519") || strings.Contains(secondJSON, "ATLAS-OLD-002") {
@@ -1313,6 +1320,36 @@ func stringValue(t *testing.T, value map[string]any, key string) string {
 		t.Fatalf("%s is not a non-empty string in %#v", key, value)
 	}
 	return result
+}
+
+func firstRecord(t *testing.T, page map[string]any) map[string]any {
+	t.Helper()
+	items := arrayValue(t, page, "items")
+	if len(items) == 0 {
+		t.Fatalf("record page is empty: %#v", page)
+	}
+	record, ok := items[0].(map[string]any)
+	if !ok {
+		t.Fatalf("first record is not an object: %#v", items[0])
+	}
+	return record
+}
+
+func assertBusinessCitation(t *testing.T, result map[string]any, objectKey, recordID string) map[string]any {
+	t.Helper()
+	citations := arrayValue(t, result, "citations")
+	if len(citations) != 1 {
+		t.Fatalf("result citations = %#v, want exactly one", citations)
+	}
+	citation, ok := citations[0].(map[string]any)
+	if !ok {
+		t.Fatalf("result citation is not an object: %#v", citations[0])
+	}
+	id := stringValue(t, citation, "id")
+	if businessCitationPattern.FindString(id) != id || stringValue(t, citation, "operation") != "query_records" || stringValue(t, citation, "object_key") != objectKey || stringValue(t, citation, "record_id") != recordID {
+		t.Fatalf("citation is not bound to %s/%s: %#v", objectKey, recordID, citation)
+	}
+	return citation
 }
 
 func assertActionProposal(t *testing.T, proposal map[string]any, actionKey, objectKey, recordID string, expectedData map[string]any) {
