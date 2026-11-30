@@ -168,7 +168,14 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	outerSandbox := flags.Bool("outer-sandbox-attested", false, "attest that this process already runs inside the task sandbox")
 	modelMode := flags.String("model-mode", evaluation.ModelModeRecord, "model traffic mode: live, record, or replay")
 	replayRoot := flags.String("replay-root", "", "prior evaluation artifact root for replay mode")
+	monitoringAddress := flags.String("monitoring-address", "", "optional single-listener Monitoring address")
+	monitoringToken := flags.String("monitoring-token", "", "service credential for the Monitoring target")
+	monitoringRetain := flags.Duration("monitoring-retain", 0, "retain completed run details for this duration")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *suitePath == "" || *outputRoot == "" || *observationsPath == "" || *reportPath == "" {
+		return 2
+	}
+	if (*monitoringAddress == "") != (*monitoringToken == "") || *monitoringRetain < 0 || *monitoringAddress == "" && *monitoringRetain != 0 {
+		fmt.Fprintln(stderr, "run monitoring configuration is invalid")
 		return 2
 	}
 	var suite evaluation.Suite
@@ -181,9 +188,20 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "resolve suite:", err)
 		return 2
 	}
+	var runMonitor *evaluationRunMonitor
+	var observer evaluation.RunObserver
+	if *monitoringAddress != "" {
+		runMonitor, err = openEvaluationRunMonitor(*monitoringAddress, *monitoringToken, strings.TrimSpace(os.Getenv("DOMAINRY_EVALUATION_SERVICE_VERSION")))
+		if err != nil {
+			fmt.Fprintln(stderr, "start evaluation monitoring:", err)
+			return 2
+		}
+		defer func() { _ = runMonitor.Close(context.Background()) }()
+		observer = runMonitor.State()
+	}
 	observations, err := evaluation.RunSuite(ctx, suite, evaluation.RunOptions{
 		BaseDirectory: filepath.Dir(absSuite), OutputDirectory: *outputRoot, OuterSandboxAttested: *outerSandbox,
-		ModelMode: *modelMode, ReplayDirectory: *replayRoot,
+		ModelMode: *modelMode, ReplayDirectory: *replayRoot, Observer: observer,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "run suite:", err)
@@ -202,10 +220,17 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "write report:", err)
 		return 2
 	}
+	code := 0
 	if !report.Passed {
-		return 1
+		code = 1
 	}
-	return 0
+	if runMonitor != nil {
+		if err = runMonitor.Retain(ctx, *monitoringRetain); err != nil {
+			fmt.Fprintln(stderr, "retain evaluation monitoring:", err)
+			return 2
+		}
+	}
+	return code
 }
 
 func scoreCommand(args []string, stdout, stderr io.Writer, release bool) int {
