@@ -837,6 +837,24 @@ func TestModelResponseUsageNormalizesMessagesCacheTokens(t *testing.T) {
 	}
 }
 
+func TestModelResponseUsageNormalizesDeepSeekCacheTokens(t *testing.T) {
+	usage, err := modelResponseUsage([]byte(`{"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":20}}`), "chat_completions")
+	if err != nil || usage.InputTokens != 50 || usage.OutputTokens != 4 || usage.CacheReadTokens != 30 || usage.CacheWriteTokens != 0 {
+		t.Fatalf("DeepSeek usage was not normalized: usage=%+v err=%v", usage, err)
+	}
+	for _, raw := range []string{
+		`{"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_cache_hit_tokens":30}}`,
+		`{"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":19}}`,
+		`{"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_cache_hit_tokens":"30","prompt_cache_miss_tokens":20}}`,
+		`{"usage":{"prompt_tokens":50,"completion_tokens":4,"cache_read_tokens":0,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":20}}`,
+		`{"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":20,"prompt_tokens_details":{"cached_tokens":29}}}`,
+	} {
+		if _, err = modelResponseUsage([]byte(raw), "chat_completions"); err == nil {
+			t.Fatalf("inconsistent DeepSeek cache usage was accepted: %s", raw)
+		}
+	}
+}
+
 func TestModelResponseUsageDerivesStreamingUsageAndToolCalls(t *testing.T) {
 	tests := []struct {
 		name, protocol, body string

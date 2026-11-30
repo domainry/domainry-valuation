@@ -59,3 +59,11 @@ The seven cases describe the Enterprise contract exercised by the
 evaluation-owned product adapter. Only a sealed record-mode matrix is a
 measured product result; source inspection, adapter builds and unit tests are
 not benchmark evidence.
+
+`model.deepseek-flash.json` is an optional, independently frozen model profile.
+Pass it to `seal -model-profile` to produce a standalone DeepSeek suite with
+the same tasks, agents, budgets and gates. It uses the official
+`deepseek-flash` Chat Completions route, requires `DEEPSEEK_API_KEY` only at
+record preflight/run time, and freezes peak prices as a deterministic cost
+upper bound. The key must remain in the process environment and never belongs
+in a suite, artifact or command argument.

@@ -34,3 +34,9 @@ all-attempt totals stay visible but cannot reward an arm for failing early. A
 category without a joint-success pair has no meaningful efficiency denominator
 and reports those gates as `N/A`; its candidate quality, safety and
 zero-regression gates still apply.
+
+`model.deepseek-flash.json` retargets this already frozen task split through
+`seal -model-profile` without changing tasks, agents, budgets or gates. It
+requires `DEEPSEEK_API_KEY` only for record preflight/run and freezes the
+official peak tariff as a deterministic cost upper bound. Creating the sealed
+variant does not authorize a Holdout run; execute it only at the release gate.

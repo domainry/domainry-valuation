@@ -483,11 +483,29 @@ func validateModelAndBudget(suite Suite) error {
 }
 
 func pricingUnconfigured(pricing Pricing) bool {
-	return pricing.Currency == "" && len(pricing.SourceURLs) == 0 && pricing.EffectiveDate == "" && pricing.Derivation == "" && pricing.Evidence == (FileEvidence{}) && pricing.InputMicrosPerMillion == 0 && pricing.CacheReadMicrosPerMillion == 0 && pricing.CacheWriteMicrosPerMillion == 0 && pricing.OutputMicrosPerMillion == 0
+	return pricing.Currency == "" && len(pricing.SourceURLs) == 0 && pricing.EffectiveDate == "" && pricing.RateBasis == "" && pricing.Derivation == "" && pricing.Evidence == (FileEvidence{}) && len(pricing.ZeroPriceDimensions) == 0 && pricing.InputMicrosPerMillion == 0 && pricing.CacheReadMicrosPerMillion == 0 && pricing.CacheWriteMicrosPerMillion == 0 && pricing.OutputMicrosPerMillion == 0
 }
 
 func pricingReady(pricing Pricing) bool {
-	if pricing.Currency != "USD" || pricing.InputMicrosPerMillion <= 0 || pricing.CacheReadMicrosPerMillion <= 0 || pricing.CacheWriteMicrosPerMillion <= 0 || pricing.OutputMicrosPerMillion <= 0 {
+	prices := map[string]int64{
+		pricingDimensionInput: pricing.InputMicrosPerMillion, pricingDimensionRead: pricing.CacheReadMicrosPerMillion,
+		pricingDimensionWrite: pricing.CacheWriteMicrosPerMillion, pricingDimensionOutput: pricing.OutputMicrosPerMillion,
+	}
+	zeroPrices := map[string]bool{}
+	previous := ""
+	for _, dimension := range pricing.ZeroPriceDimensions {
+		if _, known := prices[dimension]; !known || zeroPrices[dimension] || previous != "" && dimension <= previous {
+			return false
+		}
+		zeroPrices[dimension] = true
+		previous = dimension
+	}
+	for dimension, price := range prices {
+		if price < 0 || price == 0 != zeroPrices[dimension] {
+			return false
+		}
+	}
+	if pricing.Currency != "USD" || pricing.RateBasis != pricingRatePublished && pricing.RateBasis != pricingRateMaximum {
 		return false
 	}
 	if len(pricing.SourceURLs) == 0 || len(pricing.SourceURLs) > 8 || pricing.Derivation != strings.TrimSpace(pricing.Derivation) || pricing.Derivation == "" || len(pricing.Derivation) > 1024 || strings.ContainsAny(pricing.Derivation, "\x00\r\n") || !validEvidence(pricing.Evidence) {

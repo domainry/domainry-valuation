@@ -215,6 +215,11 @@ Commands:
 go run ./cmd/domainry-evaluation seal \
   -input suite.unsealed.json -output suite.json
 
+go run ./cmd/domainry-evaluation seal \
+  -input suite.unsealed.json \
+  -model-profile model.deepseek-flash.json \
+  -output suite.deepseek-flash.json
+
 go run ./cmd/domainry-evaluation preflight \
   -suite suite.json -model-mode record
 
@@ -253,6 +258,11 @@ observation file, report or artifact root. `run` requires an explicit outer
 sandbox attestation only for Domainry's headless workspace Agent; the Web
 surface does not publish coding tools.
 
+An optional model profile changes only the unsealed suite ID, model identity
+and pricing. The resulting sealed suite is standalone and binds the full task,
+Agent, budget, gate, model and price basis in its hashes; a profile cannot be
+applied to an already sealed suite.
+
 `preflight` is read-only. It validates the sealed method and every pinned input
 asset, rejects placeholder live/record routing, and reports all missing model,
 pricing and Web login environment configuration before any run directory,
@@ -268,9 +278,14 @@ workspace during replay. A suite whose `require_live_model` gate is enabled
 cannot pass its release gate from replay results.
 
 `gate` is stricter than detached `score`: it accepts only a frozen holdout with
-`require_live_model`, positive frozen fresh-input, cache-read, cache-write and
+`require_live_model`, complete frozen fresh-input, cache-read, cache-write and
 output pricing in USD with HTTPS sources, an effective date, a documented
-derivation and hash-pinned pricing evidence, non-placeholder model routing,
+derivation and hash-pinned pricing evidence. A dimension may be zero only when
+the suite and evidence explicitly declare it in `zero_price_dimensions`; an
+omitted or accidental zero still fails closed. `rate_basis` is also frozen as
+either the directly published static rate or the maximum published rate for a
+time-variable tariff, so the same tape never changes cost with the wall clock.
+The gate also requires non-placeholder model routing,
 and record-mode tapes. Cached
 tokens are removed from the fresh-input tier before their own rates are
 applied. Invalid release provenance exits 2; valid evidence that misses a

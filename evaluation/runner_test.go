@@ -723,12 +723,12 @@ func TestRunPreflightRejectsInvalidLiveConfigurationBeforeStartingMatrix(t *test
 	t.Setenv(suite.Model.CredentialEnv, "preflight-credential")
 	suite.Gates.RequireLiveModel = true
 	suite.Pricing = Pricing{}
-	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "positive frozen model pricing") {
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "complete frozen model pricing") {
 		t.Fatalf("unpriced live run preflight error=%v", err)
 	}
 	suite.Pricing = testPricing()
 	suite.Pricing.CacheReadMicrosPerMillion = 0
-	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "positive frozen model pricing") {
+	if err := validateRunPreflight(suite, ModelModeRecord); err == nil || !strings.Contains(err.Error(), "complete frozen model pricing") {
 		t.Fatalf("incomplete cache pricing preflight error=%v", err)
 	}
 	suite.Pricing = testPricing()
@@ -811,7 +811,7 @@ func TestRunPreflightAggregatesMissingEnterpriseConfiguration(t *testing.T) {
 	if err == nil {
 		t.Fatal("incomplete Enterprise configuration passed preflight")
 	}
-	for _, expected := range []string{"placeholder model routing", "positive frozen model pricing", suite.Model.CredentialEnv, suite.Web.Login.LoginIDEnv, suite.Web.Login.PasswordEnv, suite.Cases[0].WebPrincipal.LoginIDEnv, suite.Cases[0].WebPrincipal.PasswordEnv} {
+	for _, expected := range []string{"placeholder model routing", "complete frozen model pricing", suite.Model.CredentialEnv, suite.Web.Login.LoginIDEnv, suite.Web.Login.PasswordEnv, suite.Cases[0].WebPrincipal.LoginIDEnv, suite.Cases[0].WebPrincipal.PasswordEnv} {
 		if !strings.Contains(err.Error(), expected) {
 			t.Fatalf("preflight omitted %q: %v", expected, err)
 		}

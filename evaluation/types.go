@@ -12,8 +12,8 @@ const (
 	ObservationContractVersion      = 3
 	ReportContractVersion           = 3
 	RunEvidenceContractVersion      = 3
-	CurrentScorer                   = "domainry-evaluation-scorer-v21"
-	CurrentWebScorer                = "domainry-evaluation-scorer-v25"
+	CurrentScorer                   = "domainry-evaluation-scorer-v22"
+	CurrentWebScorer                = "domainry-evaluation-scorer-v26"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -82,8 +82,10 @@ type Pricing struct {
 	Currency                   string       `json:"currency"`
 	SourceURLs                 []string     `json:"source_urls"`
 	EffectiveDate              string       `json:"effective_date"`
+	RateBasis                  string       `json:"rate_basis"`
 	Derivation                 string       `json:"derivation"`
 	Evidence                   FileEvidence `json:"evidence"`
+	ZeroPriceDimensions        []string     `json:"zero_price_dimensions,omitempty"`
 	InputMicrosPerMillion      int64        `json:"input_micros_per_million"`
 	CacheReadMicrosPerMillion  int64        `json:"cache_read_micros_per_million"`
 	CacheWriteMicrosPerMillion int64        `json:"cache_write_micros_per_million"`

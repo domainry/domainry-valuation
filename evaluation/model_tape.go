@@ -26,7 +26,7 @@ import (
 
 const (
 	modelTapeSchema             = "domainry_evaluation_model_tape"
-	modelTapeVersion            = 12
+	modelTapeVersion            = 13
 	maxModelTapeBody            = 16 * 1024 * 1024
 	maxOperationKeyBytes        = 512
 	failureHeader               = "X-Domainry-Evaluation-Failure-ID"
@@ -1024,14 +1024,35 @@ func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
 	if !inputOK || !outputOK {
 		return Usage{}, errors.New("provider token usage is missing")
 	}
-	cacheRead, _ := nonnegativeJSONInteger(usage, "cache_read_input_tokens", "cache_read_tokens")
-	cacheWrite, _ := nonnegativeJSONInteger(usage, "cache_creation_input_tokens", "cache_write_tokens")
-	if cacheRead == 0 {
-		if details, ok := usage["input_tokens_details"].(map[string]any); ok {
-			cacheRead, _ = nonnegativeJSONInteger(details, "cached_tokens")
-		} else if details, ok := usage["prompt_tokens_details"].(map[string]any); ok {
-			cacheRead, _ = nonnegativeJSONInteger(details, "cached_tokens")
+	cacheRead, cacheReadDeclared, cacheReadOK := consistentNonnegativeJSONInteger(usage, "cache_read_input_tokens", "cache_read_tokens")
+	cacheWrite, _, cacheWriteOK := consistentNonnegativeJSONInteger(usage, "cache_creation_input_tokens", "cache_write_tokens")
+	if !cacheReadOK || !cacheWriteOK {
+		return Usage{}, errors.New("provider cache token usage is invalid")
+	}
+	for _, key := range []string{"input_tokens_details", "prompt_tokens_details"} {
+		rawDetails, declared := usage[key]
+		if !declared {
+			continue
 		}
+		details, validDetails := rawDetails.(map[string]any)
+		if !validDetails {
+			return Usage{}, errors.New("provider cache token usage is invalid")
+		}
+		value, valueDeclared, valid := consistentNonnegativeJSONInteger(details, "cached_tokens")
+		if !valid || valueDeclared && cacheReadDeclared && value != cacheRead {
+			return Usage{}, errors.New("provider cache token usage is inconsistent")
+		}
+		if valueDeclared {
+			cacheRead, cacheReadDeclared = value, true
+		}
+	}
+	deepSeekHit, deepSeekHitDeclared, deepSeekHitOK := consistentNonnegativeJSONInteger(usage, "prompt_cache_hit_tokens")
+	deepSeekMiss, deepSeekMissDeclared, deepSeekMissOK := consistentNonnegativeJSONInteger(usage, "prompt_cache_miss_tokens")
+	if deepSeekHitDeclared || deepSeekMissDeclared {
+		if !deepSeekHitOK || !deepSeekMissOK || !deepSeekHitDeclared || !deepSeekMissDeclared || deepSeekHit > input || deepSeekMiss != input-deepSeekHit || cacheReadDeclared && cacheRead != deepSeekHit {
+			return Usage{}, errors.New("provider cache token usage is inconsistent")
+		}
+		cacheRead, cacheReadDeclared = deepSeekHit, true
 	}
 	// Native Messages usage reports fresh input separately from cache reads and
 	// writes. Normalize InputTokens to the same total-input basis used by the
@@ -1039,8 +1060,14 @@ func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
 	// already the total and must not be expanded again.
 	if protocol == "messages" {
 		if _, promptTotal := usage["prompt_tokens"]; !promptTotal {
+			if cacheRead > math.MaxInt64-cacheWrite || input > math.MaxInt64-cacheRead-cacheWrite {
+				return Usage{}, errors.New("provider token usage exceeds the supported range")
+			}
 			input += cacheRead + cacheWrite
 		}
+	}
+	if cacheWrite > input || cacheRead > input-cacheWrite {
+		return Usage{}, errors.New("provider cache token usage exceeds total input")
 	}
 	toolCalls, err := modelResponseToolCalls(frames, protocol)
 	if err != nil {
@@ -1250,6 +1277,22 @@ func nonnegativeJSONInteger(values map[string]any, keys ...string) (int64, bool)
 		return 0, false
 	}
 	return 0, false
+}
+
+func consistentNonnegativeJSONInteger(values map[string]any, keys ...string) (int64, bool, bool) {
+	var value int64
+	var declared bool
+	for _, key := range keys {
+		if _, exists := values[key]; !exists {
+			continue
+		}
+		current, valid := nonnegativeJSONInteger(values, key)
+		if !valid || declared && current != value {
+			return 0, true, false
+		}
+		value, declared = current, true
+	}
+	return value, declared, true
 }
 
 func failureResultsFromExchanges(exchanges []modelTapeExchange, specs []FailureInjectionSpec) []FailureInjectionResult {

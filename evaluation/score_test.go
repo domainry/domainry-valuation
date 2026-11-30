@@ -14,7 +14,7 @@ import (
 
 func testPricing() Pricing {
 	return Pricing{
-		Currency: "USD", SourceURLs: []string{"https://www.verdent.ai/changelog", "https://www.verdent.ai/docs/account-billing/model-pricing"}, EffectiveDate: "2026-09-23",
+		Currency: "USD", SourceURLs: []string{"https://www.verdent.ai/changelog", "https://www.verdent.ai/docs/account-billing/model-pricing"}, EffectiveDate: "2026-09-23", RateBasis: pricingRatePublished,
 		Derivation: "published GPT-5.6 Sol prices multiplied by the published GPT-6 Sol factor 0.5", Evidence: FileEvidence{Path: "pricing/evidence.json", SHA256: strings.Repeat("9", 64)},
 		InputMicrosPerMillion: 2_000_000, CacheReadMicrosPerMillion: 500_000, CacheWriteMicrosPerMillion: 3_000_000, OutputMicrosPerMillion: 8_000_000,
 	}
@@ -29,13 +29,14 @@ func writeTestPricingEvidence(t *testing.T, base, model, fingerprint string) Pri
 	}
 	evidence := pricingEvidenceDocument{
 		Schema: pricingEvidenceSchema, Version: pricingEvidenceVersion, Model: model, ModelFingerprint: fingerprint,
-		Currency: pricing.Currency, Unit: "per_1m_tokens", EffectiveDate: pricing.EffectiveDate, RetrievedDate: "2026-11-30",
+		Currency: pricing.Currency, Unit: "per_1m_tokens", EffectiveDate: pricing.EffectiveDate, RetrievedDate: "2026-11-30", RateBasis: pricing.RateBasis,
 		Sources: []pricingEvidenceSource{
 			{URL: pricing.SourceURLs[0], Claim: map[string]string{"basis": "test"}},
 			{URL: pricing.SourceURLs[1], Claim: map[string]string{"factor": "test"}},
 		},
 		Derivation: pricingDerivation{
 			Formula: pricing.Derivation, Input: "2", CacheRead: "0.5", CacheWrite: "3", Output: "8",
+			ZeroPriceDimensions:   append([]string{}, pricing.ZeroPriceDimensions...),
 			InputMicrosPerMillion: pricing.InputMicrosPerMillion, CacheReadMicrosPerMillion: pricing.CacheReadMicrosPerMillion,
 			CacheWriteMicrosPerMillion: pricing.CacheWriteMicrosPerMillion, OutputMicrosPerMillion: pricing.OutputMicrosPerMillion,
 		},
@@ -210,13 +211,25 @@ func TestValidateSuiteRequiresCompletePricingProvenance(t *testing.T) {
 		func(pricing *Pricing) { pricing.Derivation = "" },
 		func(pricing *Pricing) { pricing.Evidence.SHA256 = "" },
 		func(pricing *Pricing) { pricing.EffectiveDate = "2026-7-31" },
+		func(pricing *Pricing) { pricing.RateBasis = "runtime_clock" },
 		func(pricing *Pricing) { pricing.CacheWriteMicrosPerMillion = 0 },
+		func(pricing *Pricing) { pricing.ZeroPriceDimensions = []string{pricingDimensionWrite} },
+		func(pricing *Pricing) {
+			pricing.ZeroPriceDimensions = []string{pricingDimensionWrite, pricingDimensionRead}
+		},
 	} {
 		suite := fixtureSuite(t)
 		mutate(&suite.Pricing)
 		if err := ValidateSuite(suite); err == nil || !strings.Contains(err.Error(), "pricing provenance") {
 			t.Fatalf("invalid pricing provenance was accepted: pricing=%+v err=%v", suite.Pricing, err)
 		}
+	}
+	zeroPriced := fixtureSuite(t)
+	zeroPriced.Pricing.CacheWriteMicrosPerMillion = 0
+	zeroPriced.Pricing.ZeroPriceDimensions = []string{pricingDimensionWrite}
+	zeroPriced, _ = SealSuite(zeroPriced)
+	if err := ValidateSuite(zeroPriced); err != nil {
+		t.Fatalf("explicit official zero price was rejected: %v", err)
 	}
 	suite := fixtureSuite(t)
 	suite.Pricing = Pricing{}

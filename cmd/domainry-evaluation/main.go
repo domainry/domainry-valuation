@@ -133,6 +133,7 @@ func sealCommand(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	input := flags.String("input", "", "unsealed suite JSON")
 	output := flags.String("output", "", "exclusive output path or -")
+	modelProfile := flags.String("model-profile", "", "optional model and pricing profile JSON")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *input == "" || *output == "" {
 		return 2
 	}
@@ -140,6 +141,19 @@ func sealCommand(args []string, stdout, stderr io.Writer) int {
 	if err := decodeFile(*input, &suite); err != nil {
 		fmt.Fprintln(stderr, "decode suite:", err)
 		return 2
+	}
+	if *modelProfile != "" {
+		var profile evaluation.ModelProfile
+		if err := decodeFile(*modelProfile, &profile); err != nil {
+			fmt.Fprintln(stderr, "decode model profile:", err)
+			return 2
+		}
+		profiled, profileErr := evaluation.ApplyModelProfile(suite, profile)
+		if profileErr != nil {
+			fmt.Fprintln(stderr, "apply model profile:", profileErr)
+			return 2
+		}
+		suite = profiled
 	}
 	absInput, err := filepath.Abs(*input)
 	if err != nil {

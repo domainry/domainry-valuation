@@ -1,0 +1,53 @@
+{
+  "schema": "domainry_evaluation_pricing_evidence",
+  "version": 2,
+  "model": "deepseek-flash",
+  "model_fingerprint": "api.deepseek.com/chat/completions:deepseek-flash:DeepSeek-V4.1-Flash-1017:2026-12-01",
+  "currency": "USD",
+  "unit": "per_1m_tokens",
+  "effective_date": "2026-12-01",
+  "retrieved_date": "2026-12-01",
+  "rate_basis": "published_maximum",
+  "sources": [
+    {
+      "url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "claim": {
+        "model": "deepseek-flash",
+        "model_version": "DeepSeek-V4.1-Flash-1017",
+        "context_length": "1M",
+        "cache_hit_peak_usd_per_1m": "0.006",
+        "cache_miss_peak_usd_per_1m": "0.30",
+        "cache_write_rate": "not listed as a separate price",
+        "output_peak_usd_per_1m": "1.20"
+      }
+    },
+    {
+      "url": "https://api-docs.deepseek.com/api/create-chat-completion/",
+      "claim": {
+        "protocol": "chat_completions",
+        "stream_usage": "last SSE chunk carries complete request usage",
+        "max_tokens": "supported"
+      }
+    },
+    {
+      "url": "https://api-docs.deepseek.com/guides/kv_cache/",
+      "claim": {
+        "cache_hit_field": "prompt_cache_hit_tokens",
+        "cache_miss_field": "prompt_cache_miss_tokens",
+        "automatic_cache": "enabled by default"
+      }
+    }
+  ],
+  "derivation": {
+    "formula": "DeepSeek published peak cache-hit, cache-miss, and output rates frozen as a deterministic upper bound; cache write has no separately billed dimension",
+    "input": "0.30 USD peak cache-miss",
+    "cache_read": "0.006 USD peak cache-hit",
+    "cache_write": "0.00 USD; no separately billed cache-write dimension",
+    "output": "1.20 USD peak",
+    "zero_price_dimensions": ["cache_write"],
+    "input_micros_per_million": 300000,
+    "cache_read_micros_per_million": 6000,
+    "cache_write_micros_per_million": 0,
+    "output_micros_per_million": 1200000
+  }
+}

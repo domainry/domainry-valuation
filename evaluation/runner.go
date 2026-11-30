@@ -248,7 +248,7 @@ func validateRunPreflight(suite Suite, modelMode string) error {
 		}
 	}
 	if suite.Gates.RequireLiveModel && !pricingReady(suite.Pricing) {
-		issues = append(issues, fmt.Errorf("live-model evaluation requires positive frozen model pricing in USD with HTTPS sources, derivation evidence and an effective date"))
+		issues = append(issues, fmt.Errorf("live-model evaluation requires complete frozen model pricing in USD with explicit official zero-price dimensions, HTTPS sources, derivation evidence and an effective date"))
 	}
 	if suite.Surface == SurfaceWeb {
 		required := map[string]bool{suite.Web.Login.LoginIDEnv: true, suite.Web.Login.PasswordEnv: true}
