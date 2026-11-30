@@ -822,6 +822,10 @@ func newGovernedWriteModelFixture(t *testing.T, reference string, amount int) *g
 		writer.Header().Set("Content-Type", "text/event-stream")
 		switch call {
 		case 1:
+			if !containsAuthorizedProposalSchemaHints(payload) {
+				http.Error(writer, "interactive proposal candidate omitted authorized schema hints", http.StatusBadRequest)
+				return
+			}
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
 				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
 					"index": 0, "id": "call_quota_account", "type": "function", "function": map[string]any{
@@ -901,6 +905,61 @@ func findRecordID(value any, reference string) string {
 		}
 	}
 	return ""
+}
+
+func containsAuthorizedProposalSchemaHints(value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		if typed["route_type"] == "proposal" && typed["target_key"] == "quota.topup" && typed["object_key"] == "quota_account" {
+			fields, fieldsOK := typed["readable_fields"].([]any)
+			schema, schemaOK := typed["input_schema"].(map[string]any)
+			fieldSet := make(map[string]struct{}, len(fields))
+			for _, field := range fields {
+				key, ok := field.(string)
+				if !ok {
+					fieldsOK = false
+					break
+				}
+				fieldSet[key] = struct{}{}
+			}
+			properties, propertiesOK := schema["properties"].(map[string]any)
+			amount, amountOK := properties["amount"].(map[string]any)
+			_, accountOK := fieldSet["account"]
+			_, limitOK := fieldSet["limit"]
+			_, referenceOK := fieldSet["reference"]
+			if fieldsOK && len(fields) == 3 && len(fieldSet) == 3 &&
+				accountOK && limitOK && referenceOK &&
+				schemaOK && propertiesOK && amountOK && schema["type"] == "object" &&
+				schema["additionalProperties"] == false && amount["type"] == "integer" {
+				return true
+			}
+		}
+		for _, child := range typed {
+			if containsAuthorizedProposalSchemaHints(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if containsAuthorizedProposalSchemaHints(child) {
+				return true
+			}
+		}
+	case string:
+		for offset := 0; offset < len(typed); {
+			position := strings.IndexByte(typed[offset:], '{')
+			if position < 0 {
+				break
+			}
+			position += offset
+			var embedded any
+			if json.NewDecoder(strings.NewReader(typed[position:])).Decode(&embedded) == nil && containsAuthorizedProposalSchemaHints(embedded) {
+				return true
+			}
+			offset = position + 1
+		}
+	}
+	return false
 }
 
 func newPermissionDenialModelFixture(t *testing.T) *permissionDenialModelFixture {

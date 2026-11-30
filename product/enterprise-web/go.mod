@@ -3,15 +3,15 @@ module github.com/domainry/domainry-evaluation/product/enterprise-web
 go 1.27.1
 
 require (
-	github.com/domainry/domainry-agent v0.1.116-0.20261130001637-c759ae4b45f2
-	github.com/domainry/domainry-agent-sdk v0.1.66-0.20261130001411-8d85c3f4f6b6
-	github.com/domainry/domainry-audit v0.1.47
-	github.com/domainry/domainry-connector-sdk v0.1.25
+	github.com/domainry/domainry-agent v0.1.116-0.20261130004345-dcf673d4d8b2
+	github.com/domainry/domainry-agent-sdk v0.1.66-0.20261130003657-1eeb4e194208
+	github.com/domainry/domainry-audit v0.1.49
+	github.com/domainry/domainry-connector-sdk v0.1.26
 	github.com/domainry/domainry-identity v0.2.97
-	github.com/domainry/domainry-lifecycle v0.1.46
-	github.com/domainry/domainry-metadata v0.1.41
-	github.com/domainry/domainry-runtime v0.1.319
-	github.com/domainry/domainry-tools v0.1.36-0.20261129120455-cccff43bcd85
+	github.com/domainry/domainry-lifecycle v0.1.48
+	github.com/domainry/domainry-metadata v0.1.43
+	github.com/domainry/domainry-runtime v0.1.341-0.20261130004317-01c57f092919
+	github.com/domainry/domainry-tools v0.1.36
 )
 
 require (
@@ -44,7 +44,7 @@ require (
 	github.com/crewjam/saml v0.5.1 // indirect
 	github.com/domainry/domainry-audit-sdk v0.1.23 // indirect
 	github.com/domainry/domainry-data-exchange-sdk v0.3.23 // indirect
-	github.com/domainry/domainry-foundation v0.2.32 // indirect
+	github.com/domainry/domainry-foundation v0.2.33 // indirect
 	github.com/domainry/domainry-identity-sdk v0.1.48 // indirect
 	github.com/domainry/domainry-integration-sdk v0.1.31 // indirect
 	github.com/domainry/domainry-knowledge-sdk v0.1.47 // indirect
@@ -52,7 +52,7 @@ require (
 	github.com/domainry/domainry-metadata-sdk v0.1.21 // indirect
 	github.com/domainry/domainry-monitoring-sdk v0.2.3 // indirect
 	github.com/domainry/domainry-notification-sdk v0.1.27 // indirect
-	github.com/domainry/domainry-orm v0.1.34 // indirect
+	github.com/domainry/domainry-orm v0.1.35 // indirect
 	github.com/domainry/domainry-report-sdk v0.1.31 // indirect
 	github.com/domainry/domainry-scheduler-sdk v0.1.29 // indirect
 	github.com/domainry/domainry-tools-sdk v0.1.30 // indirect
