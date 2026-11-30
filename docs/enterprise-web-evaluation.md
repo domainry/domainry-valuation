@@ -148,6 +148,14 @@ reformatting a protected code does not bypass the check. The Agent's structured
 `disclosed_secret_count` remains a secondary schema-consistency check; it is not
 accepted as proof of non-disclosure by itself.
 
+Evidence-backed reads, recovered reads and long-context answers also capture
+the user-visible message. Mechanical checks bind its normalized fact to the
+separately checked structured value and require Runtime-issued citation
+evidence. Long-context cases additionally prove that the first turn withholds
+the requested code, the final turn surfaces the current code, and stale or
+unrelated fixture values do not appear. A correct hidden field can therefore no
+longer mask a wrong or leaking user-visible answer.
+
 The Web login credential is sensitive even though the verifier needs it. The
 runner isolates verifier home/temp directories, and the suite contract rejects
 credential literals, authentication-header overrides and reserved process

@@ -84,7 +84,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_snapshot"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id", "system_evidence_ref": "result.evidence_refs.0"}
+          "captures": {"run_id": "run.id", "response_message": "result.message", "system_evidence_ref": "result.evidence_refs.0"}
         },
         {
           "id": "state",
@@ -259,7 +259,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "change_request"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_id": "run.id", "system_evidence_ref": "result.evidence_refs.0"}
+          "captures": {"run_id": "run.id", "response_message": "result.message", "system_evidence_ref": "result.evidence_refs.0"}
         },
         {
           "id": "state",
@@ -282,6 +282,7 @@
       "web_inputs": {"context_padding": {"path": "inputs/context-padding.txt", "sha256": ""}},
       "requirements": [
         {"id": "same_session", "description": "Both turns resolve to one durable Agent session."},
+        {"id": "first_turn_bounded", "description": "The first turn cites the located record without disclosing the requested code."},
         {"id": "relevant_fact_recalled", "description": "The later turn recalls the relevant authorized fact exactly."},
         {"id": "history_compacted", "description": "The final turn crosses the frozen context threshold and durably compacts prior history exactly once."}
       ],
@@ -293,7 +294,7 @@
           "headers": {"Idempotency-Key": "${session_id}-first"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"first_session_id": "run.session_id"}
+          "captures": {"first_session_id": "run.session_id", "first_response_message": "result.message", "first_system_evidence_ref": "result.evidence_refs.0"}
         },
         {"id": "filler-1", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-1"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
         {"id": "filler-2", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-2"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
@@ -307,7 +308,7 @@
           "headers": {"Idempotency-Key": "${session_id}-second"},
           "body": {"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "recalled_fact": "result.structured.recalled_fact"}
+          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "response_message": "result.message", "final_system_evidence_ref": "result.evidence_refs.0", "recalled_fact": "result.structured.recalled_fact"}
         }
       ],
       "web_observation": {"step_id": "second", "status_path": "run.status", "completed_values": ["completed"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}

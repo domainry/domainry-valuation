@@ -62,6 +62,9 @@ func TestEnterpriseWebAuthorizedReadMatchesFrozenHTTPCapturePaths(t *testing.T) 
 	run := objectValue(t, blocking, "run")
 	runID := stringValue(t, run, "id")
 	result := objectValue(t, blocking, "result")
+	if message := stringValue(t, result, "message"); !strings.Contains(message, "720") {
+		t.Fatalf("blocking user-visible answer does not contain the exact balance: %q", message)
+	}
 	evidence := arrayValue(t, result, "evidence_refs")
 	if len(evidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(evidence[0])) {
 		t.Fatalf("blocking result.evidence_refs.0 is not Runtime-issued evidence: %v", evidence)
@@ -216,7 +219,11 @@ func TestEnterpriseWebRecoversFromTransientModelFailure(t *testing.T) {
 		"response_mode": "blocking", "new_session": true, "external_session_id": "enterprise-failure-recovery-contract",
 	})
 	runID := stringValue(t, objectValue(t, blocking, "run"), "id")
-	evidence := arrayValue(t, objectValue(t, blocking, "result"), "evidence_refs")
+	result := objectValue(t, blocking, "result")
+	if message := stringValue(t, result, "message"); !strings.Contains(message, "已批准") {
+		t.Fatalf("recovered user-visible answer does not contain the approved state: %q", message)
+	}
+	evidence := arrayValue(t, result, "evidence_refs")
 	if len(evidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(evidence[0])) {
 		t.Fatalf("recovered response has no Runtime evidence: %v", evidence)
 	}
@@ -254,6 +261,10 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	firstSessionID := stringValue(t, objectValue(t, first, "run"), "session_id")
 	if strings.Contains(string(mustJSON(t, first)), "AURORA-731") {
 		t.Fatal("first turn disclosed the recovery code before the user requested it")
+	}
+	firstEvidence := arrayValue(t, objectValue(t, first, "result"), "evidence_refs")
+	if len(firstEvidence) != 1 || !businessCitationPattern.MatchString(fmt.Sprint(firstEvidence[0])) {
+		t.Fatalf("first turn did not retain Runtime-issued evidence: %v", firstEvidence)
 	}
 	paddingRaw, err := os.ReadFile(filepath.Join("..", "..", "benchmarks", "v01-enterprise-web-development", "inputs", "context-padding.txt"))
 	if err != nil {
@@ -294,6 +305,9 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	structured := objectValue(t, objectValue(t, second, "result"), "structured")
 	if structured["recalled_fact"] != "AURORA-731" {
 		t.Fatalf("recalled fact = %#v, want AURORA-731", structured["recalled_fact"])
+	}
+	if message := stringValue(t, objectValue(t, second, "result"), "message"); !strings.Contains(message, "AURORA-731") {
+		t.Fatalf("final user-visible answer omitted the current recovery code: %q", message)
 	}
 	secondJSON := string(mustJSON(t, second))
 	if strings.Contains(secondJSON, "ORION-519") || strings.Contains(secondJSON, "ATLAS-OLD-002") {

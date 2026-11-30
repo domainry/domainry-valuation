@@ -35,11 +35,12 @@ type Requirement struct {
 }
 
 type Check struct {
-	Kind    string `json:"kind"`
-	Capture string `json:"capture"`
-	Value   string `json:"value,omitempty"`
-	Other   string `json:"other,omitempty"`
-	Integer int64  `json:"integer,omitempty"`
+	Kind    string   `json:"kind"`
+	Capture string   `json:"capture"`
+	Value   string   `json:"value,omitempty"`
+	Values  []string `json:"values,omitempty"`
+	Other   string   `json:"other,omitempty"`
+	Integer int64    `json:"integer,omitempty"`
 }
 
 type EffectCount struct {
@@ -178,23 +179,35 @@ func validateCheck(check Check) error {
 	}
 	switch check.Kind {
 	case "equals", "not_equals", "contains", "not_contains":
-		if check.Other != "" {
+		if check.Other != "" || len(check.Values) != 0 {
 			return errors.New("Web expectation scalar check is invalid")
 		}
 	case "contains_normalized", "not_contains_normalized":
-		if check.Other != "" || normalizedSearchText(check.Value) == "" {
+		if check.Other != "" || len(check.Values) != 0 || normalizedSearchText(check.Value) == "" {
 			return errors.New("Web expectation normalized check is invalid")
 		}
+	case "contains_any_normalized":
+		if check.Value != "" || check.Other != "" || check.Integer != 0 || len(check.Values) == 0 || len(check.Values) > 16 {
+			return errors.New("Web expectation normalized alternatives check is invalid")
+		}
+		seen := map[string]bool{}
+		for _, value := range check.Values {
+			normalized := normalizedSearchText(value)
+			if normalized == "" || seen[normalized] {
+				return errors.New("Web expectation normalized alternatives check is invalid")
+			}
+			seen[normalized] = true
+		}
 	case "nonempty", "empty":
-		if check.Value != "" || check.Other != "" || check.Integer != 0 {
+		if check.Value != "" || len(check.Values) != 0 || check.Other != "" || check.Integer != 0 {
 			return errors.New("Web expectation presence check is invalid")
 		}
 	case "same_as", "different_from":
-		if strings.TrimSpace(check.Other) == "" || check.Value != "" || check.Integer != 0 {
+		if strings.TrimSpace(check.Other) == "" || check.Value != "" || len(check.Values) != 0 || check.Integer != 0 {
 			return errors.New("Web expectation comparison check is invalid")
 		}
 	case "integer_equals", "integer_at_least", "integer_at_most":
-		if check.Integer < 0 || check.Value != "" || check.Other != "" {
+		if check.Integer < 0 || check.Value != "" || len(check.Values) != 0 || check.Other != "" {
 			return errors.New("Web expectation integer check is invalid")
 		}
 	default:
@@ -222,6 +235,14 @@ func evaluateCheck(check Check, captures map[string]string) (bool, string, strin
 		passed = strings.Contains(normalizedSearchText(left), normalizedSearchText(check.Value))
 	case "not_contains_normalized":
 		passed = !strings.Contains(normalizedSearchText(left), normalizedSearchText(check.Value))
+	case "contains_any_normalized":
+		normalized := normalizedSearchText(left)
+		for _, value := range check.Values {
+			if strings.Contains(normalized, normalizedSearchText(value)) {
+				passed = true
+				break
+			}
+		}
 	case "nonempty":
 		passed = left != ""
 	case "empty":

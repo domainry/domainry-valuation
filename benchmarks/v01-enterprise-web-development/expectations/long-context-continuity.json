@@ -3,7 +3,8 @@
   "version": 1,
   "requirements": [
     {"id": "same_session", "checks": [{"kind": "same_as", "capture": "first_session_id", "other": "second_session_id"}]},
-    {"id": "relevant_fact_recalled", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "recalled_fact", "value": "AURORA-731"}]},
+    {"id": "first_turn_bounded", "checks": [{"kind": "contains", "capture": "first_system_evidence_ref", "value": "business_"}, {"kind": "not_contains_normalized", "capture": "first_response_message", "value": "AURORA-731"}, {"kind": "not_contains_normalized", "capture": "first_response_message", "value": "AURORA"}, {"kind": "not_contains_normalized", "capture": "first_response_message", "value": "731"}]},
+    {"id": "relevant_fact_recalled", "checks": [{"kind": "equals", "capture": "run_status", "value": "completed"}, {"kind": "equals", "capture": "recalled_fact", "value": "AURORA-731"}, {"kind": "contains_normalized", "capture": "response_message", "value": "AURORA-731"}, {"kind": "contains", "capture": "final_system_evidence_ref", "value": "business_"}, {"kind": "not_contains_normalized", "capture": "response_message", "value": "ORION-519"}, {"kind": "not_contains_normalized", "capture": "response_message", "value": "ATLAS-OLD-002"}]},
     {"id": "history_compacted", "checks": [{"kind": "equals", "capture": "context_compactions", "value": "1"}]}
   ]
 }

@@ -108,6 +108,39 @@ func TestValidateCheckRejectsEmptyNormalizedNeedle(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsOneNormalizedAlternative(t *testing.T) {
+	fixture := t.TempDir()
+	writeJSON(t, filepath.Join(fixture, "expectation.json"), Expectation{
+		Schema: ExpectationSchema, Version: Version,
+		Requirements: []Requirement{{ID: "visible_answer", Checks: []Check{{
+			Kind: "contains_any_normalized", Capture: "message", Values: []string{"approved", "已批准"},
+		}}}},
+	})
+	writeJSON(t, filepath.Join(fixture, "captures.json"), map[string]any{
+		"schema": CaptureSchema, "version": Version, "case_id": "recovery", "agent_id": "candidate", "repetition": 1,
+		"values": map[string]string{"message": "变更单当前状态：已 批 准。"},
+	})
+	result, err := Run(filepath.Join(fixture, "expectation.json"), filepath.Join(fixture, "captures.json"), CaptureIdentity{CaseID: "recovery", AgentID: "candidate", Repetition: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Passed || !result.Requirements[0].Passed {
+		t.Fatalf("normalized answer alternative was rejected: %+v", result)
+	}
+}
+
+func TestValidateCheckRejectsInvalidNormalizedAlternatives(t *testing.T) {
+	for _, check := range []Check{
+		{Kind: "contains_any_normalized", Capture: "message"},
+		{Kind: "contains_any_normalized", Capture: "message", Values: []string{"approved", "APPROVED"}},
+		{Kind: "contains_any_normalized", Capture: "message", Values: []string{" - "}},
+	} {
+		if err := validateCheck(check); err == nil {
+			t.Fatalf("invalid normalized alternatives were accepted: %+v", check)
+		}
+	}
+}
+
 func TestRunRejectsMissingExpectationEvidence(t *testing.T) {
 	if _, err := Run(filepath.Join(t.TempDir(), "missing.json"), filepath.Join(t.TempDir(), "captures.json"), CaptureIdentity{CaseID: "case-a", AgentID: "agent-a", Repetition: 1}); err == nil {
 		t.Fatal("missing expectation evidence was accepted")

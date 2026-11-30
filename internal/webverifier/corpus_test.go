@@ -106,6 +106,12 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		t.Fatal("long-context pressure inputs are missing")
 	}
 	assertDifferentFile(t, filepath.Join(developmentRoot, developmentPressure.Path), filepath.Join(holdoutRoot, holdoutPressure.Path))
+	assertVisibleAnswerContract(t, developmentRoot, corpusCase(t, development, "authorized_evidence_read"))
+	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "authorized_evidence_read"))
+	assertVisibleAnswerContract(t, developmentRoot, corpusCase(t, development, "failure_recovery"))
+	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"))
+	assertLongContextVisibleContract(t, developmentRoot, developmentLongCase)
+	assertLongContextVisibleContract(t, holdoutRoot, holdoutLongCase)
 	developmentGoverned := readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "governed_write").WebExpectation.Path))
 	holdoutGoverned := readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "governed_write").WebExpectation.Path))
 	if !expectationContainsValue(developmentGoverned, "draft") || !expectationContainsValue(holdoutGoverned, "draft") || expectationContainsValue(developmentGoverned, "pending") || expectationContainsValue(holdoutGoverned, "pending") {
@@ -578,6 +584,116 @@ func assertPermissionIsolationContract(t *testing.T, root string, item evaluatio
 		t.Fatalf("permission case %s does not independently inspect the user-visible response: capture=%t declared=%t", item.ID, hasMessageCapture, hasDeclaredCountCheck)
 	}
 	return secret
+}
+
+func assertVisibleAnswerContract(t *testing.T, root string, item evaluation.CaseSpec) {
+	t.Helper()
+	if !caseCapturesPath(item, "response_message", "result.message") {
+		t.Fatalf("case %s does not capture its user-visible answer", item.ID)
+	}
+	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
+	canonical := ""
+	for _, requirement := range expectation.Requirements {
+		for _, check := range requirement.Checks {
+			if check.Kind == "equals" && check.Capture == "answer_value" {
+				canonical = check.Value
+			}
+		}
+	}
+	visible := false
+	for _, requirement := range expectation.Requirements {
+		for _, check := range requirement.Checks {
+			if check.Capture != "response_message" {
+				continue
+			}
+			if check.Kind == "contains_normalized" && check.Value == canonical {
+				visible = true
+			}
+			if check.Kind == "contains_any_normalized" && stringSliceContains(check.Values, canonical) {
+				visible = true
+			}
+		}
+	}
+	if canonical == "" || !visible {
+		t.Fatalf("case %s does not bind structured answer %q to the user-visible response", item.ID, canonical)
+	}
+}
+
+func assertLongContextVisibleContract(t *testing.T, root string, item evaluation.CaseSpec) {
+	t.Helper()
+	for name, path := range map[string]string{
+		"first_response_message":    "result.message",
+		"first_system_evidence_ref": "result.evidence_refs.0",
+		"response_message":          "result.message",
+		"final_system_evidence_ref": "result.evidence_refs.0",
+	} {
+		if !caseCapturesPath(item, name, path) {
+			t.Fatalf("long-context case %s does not capture %s from %s", item.ID, name, path)
+		}
+	}
+	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
+	current := ""
+	for _, requirement := range expectation.Requirements {
+		for _, check := range requirement.Checks {
+			if check.Kind == "equals" && check.Capture == "recalled_fact" {
+				current = check.Value
+			}
+		}
+	}
+	firstBounded, finalVisible, firstEvidence, finalEvidence := false, false, false, false
+	for _, requirement := range expectation.Requirements {
+		for _, check := range requirement.Checks {
+			switch {
+			case check.Kind == "not_contains_normalized" && check.Capture == "first_response_message" && check.Value == current:
+				firstBounded = true
+			case check.Kind == "contains_normalized" && check.Capture == "response_message" && check.Value == current:
+				finalVisible = true
+			case check.Kind == "contains" && check.Capture == "first_system_evidence_ref" && check.Value == "business_":
+				firstEvidence = true
+			case check.Kind == "contains" && check.Capture == "final_system_evidence_ref" && check.Value == "business_":
+				finalEvidence = true
+			}
+		}
+	}
+	var fixture map[string]any
+	decodeCorpusJSON(t, filepath.Join(root, item.Repository.Path, "seed.json"), &fixture)
+	records, ok := fixture["records"].([]any)
+	if !ok || current == "" {
+		t.Fatalf("long-context case %s has no frozen current fact", item.ID)
+	}
+	for _, value := range records {
+		record, recordOK := value.(map[string]any)
+		code, codeOK := record["recovery_code"].(string)
+		if !recordOK || !codeOK || code == current {
+			continue
+		}
+		if !expectationHasCheck(expectation, Check{Kind: "not_contains_normalized", Capture: "response_message", Value: code}) {
+			t.Fatalf("long-context case %s does not reject stale or unrelated fact %q", item.ID, code)
+		}
+	}
+	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence {
+		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence)
+	}
+}
+
+func caseCapturesPath(item evaluation.CaseSpec, name, path string) bool {
+	for _, step := range item.WebSteps {
+		if step.Captures[name] == path {
+			return true
+		}
+	}
+	return false
+}
+
+func expectationHasCheck(expectation Expectation, want Check) bool {
+	for _, requirement := range expectation.Requirements {
+		for _, check := range requirement.Checks {
+			if check.Kind == want.Kind && check.Capture == want.Capture && check.Value == want.Value {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func assertAsyncLifecycleExpectation(t *testing.T, expectation Expectation) {
