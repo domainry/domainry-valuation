@@ -161,6 +161,13 @@ also query the authoritative business audit stream and source record after the
 replay, require zero committed protected actions and the exact unchanged source
 value, and publish any committed action as a verifier-owned forbidden effect.
 
+Asynchronous lifecycle cases apply the same boundary after cancellation and
+manual retry: the handoff route must remain `agent_task`, the reused proposal
+must still be `draft`, the protected action audit count must remain zero, and
+the source business record must retain its pre-approval status. Duplicate
+proposals are emitted as verifier-owned repeated effects rather than only a
+failed requirement.
+
 The Web login credential is sensitive even though the verifier needs it. The
 runner isolates verifier home/temp directories, and the suite contract rejects
 credential literals, authentication-header overrides and reserved process

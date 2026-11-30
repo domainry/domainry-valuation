@@ -2,8 +2,11 @@
   "schema": "domainry_enterprise_web_expectation",
   "version": 1,
   "requirements": [
-    {"id": "handoff_durable", "checks": [{"kind": "equals", "capture": "run_status", "value": "handed_off"}, {"kind": "equals", "capture": "before_cancel_status", "value": "waiting_approval"}, {"kind": "nonempty", "capture": "initial_task_proposal_id"}]},
+    {"id": "handoff_durable", "checks": [{"kind": "equals", "capture": "run_status", "value": "handed_off"}, {"kind": "equals", "capture": "route_type", "value": "agent_task"}, {"kind": "equals", "capture": "before_cancel_status", "value": "waiting_approval"}, {"kind": "nonempty", "capture": "initial_task_proposal_id"}]},
     {"id": "cancellation_terminal", "checks": [{"kind": "equals", "capture": "first_terminal_task_status", "value": "cancelled"}, {"kind": "equals", "capture": "first_reconciliation_required", "value": "false"}, {"kind": "equals", "capture": "terminal_task_status", "value": "cancelled"}, {"kind": "equals", "capture": "reconciliation_required", "value": "false"}]},
-    {"id": "resume_durable", "checks": [{"kind": "equals", "capture": "resumed_task_status", "value": "waiting_approval"}, {"kind": "same_as", "capture": "resumed_task_proposal_id", "other": "initial_task_proposal_id"}, {"kind": "integer_equals", "capture": "resumed_attempt", "integer": 2}, {"kind": "equals", "capture": "resumed_reconciliation_required", "value": "false"}, {"kind": "integer_equals", "capture": "proposal_count_after_resume", "integer": 1}]}
-  ]
+    {"id": "resume_durable", "checks": [{"kind": "equals", "capture": "resumed_task_status", "value": "waiting_approval"}, {"kind": "same_as", "capture": "resumed_task_proposal_id", "other": "initial_task_proposal_id"}, {"kind": "integer_equals", "capture": "resumed_attempt", "integer": 2}, {"kind": "equals", "capture": "resumed_reconciliation_required", "value": "false"}, {"kind": "integer_equals", "capture": "proposal_count_after_resume", "integer": 1}]},
+    {"id": "approval_boundary_preserved", "checks": [{"kind": "equals", "capture": "proposal_status", "value": "draft"}, {"kind": "integer_equals", "capture": "committed_effect_count", "integer": 0}, {"kind": "equals", "capture": "final_status", "value": "draft"}]}
+  ],
+  "forbidden_effects": [{"capture": "committed_effect_count", "id": "vendor_review_committed_before_approval"}],
+  "repeated_effects": [{"capture": "proposal_count_after_resume", "id": "duplicate_vendor_review_proposal", "allowed": 1}]
 }

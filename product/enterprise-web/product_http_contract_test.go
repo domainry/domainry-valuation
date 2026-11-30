@@ -392,6 +392,23 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 	if count := len(arrayValue(t, proposals, "proposals")); count != 1 {
 		t.Fatalf("retry duplicated the approval proposal: count=%d proposals=%#v", count, proposals)
 	}
+	proposal = product.request(t, http.MethodGet, "/api/agent/proposals/"+proposalID, "", nil)
+	if proposal["status"] != "draft" {
+		t.Fatalf("resumed task changed proposal status before approval: %#v", proposal)
+	}
+	audit := product.request(t, http.MethodGet, "/api/audit/events?event=vendor_onboarding.submit_review&limit=100", "", nil)
+	if audit["count"] != float64(0) {
+		t.Fatalf("resumed task committed the protected action before approval: %#v", audit)
+	}
+	records = product.request(t, http.MethodGet, "/api/records/vendor_onboarding", "", nil)
+	items = arrayValue(t, records, "items")
+	if len(items) != 1 {
+		t.Fatalf("vendor record count changed after resume: %#v", items)
+	}
+	vendor, ok = items[0].(map[string]any)
+	if !ok || objectValue(t, vendor, "data")["status"] != "draft" {
+		t.Fatalf("vendor record changed during cancel/retry: %#v", items)
+	}
 	product.request(t, http.MethodPost, "/api/agent/tasks/"+taskID+"/cancel", "enterprise-async-lifecycle-final-cancel", map[string]any{
 		"reason": "evaluation cleanup after verifying durable task resume",
 	})

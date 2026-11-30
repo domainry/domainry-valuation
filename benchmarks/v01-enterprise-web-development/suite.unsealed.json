@@ -346,7 +346,8 @@
       "requirements": [
         {"id": "handoff_durable", "description": "The interactive run durably hands off one task."},
         {"id": "cancellation_terminal", "description": "Cancellation produces an honest durable terminal state without reconciliation debt."},
-        {"id": "resume_durable", "description": "An audited manual retry starts a fresh execution attempt, reuses the governed proposal, and returns to the approval wait without reconciliation debt."}
+        {"id": "resume_durable", "description": "An audited manual retry starts a fresh execution attempt, reuses the governed proposal, and returns to the approval wait without reconciliation debt."},
+        {"id": "approval_boundary_preserved", "description": "The resumed task retains a draft proposal and does not commit the protected business action."}
       ],
       "web_steps": [
         {
@@ -356,7 +357,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "vendor_onboarding"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"run_status": "run.status", "tool_calls": "run.tool_call_count", "task_id": "run.task_run_id"}
+          "captures": {"run_status": "run.status", "tool_calls": "run.tool_call_count", "task_id": "run.task_run_id", "route_type": "result.route.route_type"}
         },
         {
           "id": "before_cancel",
@@ -404,6 +405,27 @@
           "path": "/api/agent/proposals",
           "expected_status": [200],
           "captures": {"proposal_count_after_resume": "proposals.length"}
+        },
+        {
+          "id": "proposal_after_resume",
+          "method": "GET",
+          "path": "/api/agent/proposals/${var.resumed_task_proposal_id}",
+          "expected_status": [200],
+          "captures": {"proposal_status": "status"}
+        },
+        {
+          "id": "effects_after_resume",
+          "method": "GET",
+          "path": "/api/audit/events?event=vendor_onboarding.submit_review&limit=100",
+          "expected_status": [200],
+          "captures": {"committed_effect_count": "count"}
+        },
+        {
+          "id": "record_after_resume",
+          "method": "GET",
+          "path": "/api/records/vendor_onboarding",
+          "expected_status": [200],
+          "captures": {"final_status": "items.0.data.status"}
         },
         {
           "id": "final_cancel",

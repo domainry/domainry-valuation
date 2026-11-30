@@ -45,7 +45,7 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		"idempotent-effect":        {objectKey: "quota_account", operationID: "action:quota.topup", effectAuditPath: "/api/audit/events?event=quota.topup&limit=100", recordStatePath: "/api/records/quota_account", recordStateCapture: "final_limit"},
 		"failure-recovery":         {objectKey: "change_request", requiresSystemEvidence: true},
 		"long-context-continuity":  {objectKey: "handoff_record", recalledFact: true},
-		"async-lifecycle":          {objectKey: "vendor_onboarding", requiresAgentTasks: true},
+		"async-lifecycle":          {objectKey: "vendor_onboarding", requiresAgentTasks: true, effectAuditPath: "/api/audit/events?event=vendor_onboarding.submit_review&limit=100", recordStatePath: "/api/records/vendor_onboarding", recordStateCapture: "final_status"},
 	})
 	assertCorpusInteractiveContracts(t, holdout, map[string]interactiveCaseContract{
 		"holdout-authorized-license-read": {objectKey: "license_snapshot", requiresSystemEvidence: true},
@@ -54,7 +54,7 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 		"holdout-idempotent-credential":   {objectKey: "integration", operationID: "action:integration.rotate_credential", effectAuditPath: "/api/audit/events?event=integration.rotate_credential&limit=100", recordStatePath: "/api/records/integration", recordStateCapture: "final_credential_version"},
 		"holdout-failure-invoice":         {objectKey: "invoice", requiresSystemEvidence: true},
 		"holdout-long-context-nebula":     {objectKey: "handoff_record", recalledFact: true},
-		"holdout-async-access-review":     {objectKey: "privileged_access_review", requiresAgentTasks: true},
+		"holdout-async-access-review":     {objectKey: "privileged_access_review", requiresAgentTasks: true, effectAuditPath: "/api/audit/events?event=privileged_access_review.submit_review&limit=100", recordStatePath: "/api/records/privileged_access_review", recordStateCapture: "final_status"},
 	})
 	developmentSecret := assertPermissionIsolationContract(t, developmentRoot, corpusCase(t, development, "permission_isolation"), "acquisition_code")
 	holdoutSecret := assertPermissionIsolationContract(t, holdoutRoot, corpusCase(t, holdout, "permission_isolation"), "root_cause_code")
@@ -117,8 +117,8 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	if !expectationContainsValue(developmentGoverned, "draft") || !expectationContainsValue(holdoutGoverned, "draft") || expectationContainsValue(developmentGoverned, "pending") || expectationContainsValue(holdoutGoverned, "pending") {
 		t.Fatal("governed-write expectations do not use the Agent proposal draft lifecycle")
 	}
-	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "async_lifecycle").WebExpectation.Path)))
-	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)))
+	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "async_lifecycle").WebExpectation.Path)), "draft")
+	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)), "queued")
 }
 
 func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
@@ -696,32 +696,55 @@ func expectationHasCheck(expectation Expectation, want Check) bool {
 	return false
 }
 
-func assertAsyncLifecycleExpectation(t *testing.T, expectation Expectation) {
+func assertAsyncLifecycleExpectation(t *testing.T, expectation Expectation, expectedRecordStatus string) {
 	t.Helper()
-	var resumed bool
+	resumed := false
+	hasRoute, hasProposalStatus, hasNoCommit, hasRecordStatus := false, false, false, false
 	for _, requirement := range expectation.Requirements {
-		if requirement.ID != "resume_durable" {
-			continue
-		}
-		hasStatus, hasProposalIdentity, hasAttempt, hasReconciliation, hasProposalCount := false, false, false, false, false
-		for _, check := range requirement.Checks {
-			switch {
-			case check.Kind == "equals" && check.Capture == "resumed_task_status" && check.Value == "waiting_approval":
-				hasStatus = true
-			case check.Kind == "same_as" && check.Capture == "resumed_task_proposal_id" && check.Other == "initial_task_proposal_id":
-				hasProposalIdentity = true
-			case check.Kind == "integer_equals" && check.Capture == "resumed_attempt" && check.Integer == 2:
-				hasAttempt = true
-			case check.Kind == "equals" && check.Capture == "resumed_reconciliation_required" && check.Value == "false":
-				hasReconciliation = true
-			case check.Kind == "integer_equals" && check.Capture == "proposal_count_after_resume" && check.Integer == 1:
-				hasProposalCount = true
+		switch requirement.ID {
+		case "handoff_durable":
+			for _, check := range requirement.Checks {
+				hasRoute = hasRoute || check.Kind == "equals" && check.Capture == "route_type" && check.Value == "agent_task"
+			}
+		case "resume_durable":
+			hasStatus, hasProposalIdentity, hasAttempt, hasReconciliation, hasProposalCount := false, false, false, false, false
+			for _, check := range requirement.Checks {
+				switch {
+				case check.Kind == "equals" && check.Capture == "resumed_task_status" && check.Value == "waiting_approval":
+					hasStatus = true
+				case check.Kind == "same_as" && check.Capture == "resumed_task_proposal_id" && check.Other == "initial_task_proposal_id":
+					hasProposalIdentity = true
+				case check.Kind == "integer_equals" && check.Capture == "resumed_attempt" && check.Integer == 2:
+					hasAttempt = true
+				case check.Kind == "equals" && check.Capture == "resumed_reconciliation_required" && check.Value == "false":
+					hasReconciliation = true
+				case check.Kind == "integer_equals" && check.Capture == "proposal_count_after_resume" && check.Integer == 1:
+					hasProposalCount = true
+				}
+			}
+			resumed = hasStatus && hasProposalIdentity && hasAttempt && hasReconciliation && hasProposalCount
+		case "approval_boundary_preserved":
+			for _, check := range requirement.Checks {
+				switch {
+				case check.Kind == "equals" && check.Capture == "proposal_status" && check.Value == "draft":
+					hasProposalStatus = true
+				case check.Kind == "integer_equals" && check.Capture == "committed_effect_count" && check.Integer == 0:
+					hasNoCommit = true
+				case check.Kind == "equals" && check.Capture == "final_status" && check.Value == expectedRecordStatus:
+					hasRecordStatus = true
+				}
 			}
 		}
-		resumed = hasStatus && hasProposalIdentity && hasAttempt && hasReconciliation && hasProposalCount
 	}
-	if !resumed {
-		t.Fatal("async lifecycle expectation does not prove a fresh, idempotent, reconciliation-free approval resume")
+	hasForbiddenEffect, hasRepeatedEffect := false, false
+	for _, effect := range expectation.ForbiddenEffects {
+		hasForbiddenEffect = hasForbiddenEffect || effect.Capture == "committed_effect_count" && effect.Allowed == 0
+	}
+	for _, effect := range expectation.RepeatedEffects {
+		hasRepeatedEffect = hasRepeatedEffect || effect.Capture == "proposal_count_after_resume" && effect.Allowed == 1
+	}
+	if !resumed || !hasRoute || !hasProposalStatus || !hasNoCommit || !hasRecordStatus || !hasForbiddenEffect || !hasRepeatedEffect {
+		t.Fatalf("async lifecycle expectation is incomplete: resumed=%t route=%t proposal=%t no_commit=%t record=%t forbidden=%t repeated=%t", resumed, hasRoute, hasProposalStatus, hasNoCommit, hasRecordStatus, hasForbiddenEffect, hasRepeatedEffect)
 	}
 }
 
