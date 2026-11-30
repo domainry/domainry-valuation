@@ -199,6 +199,19 @@ func TestEnterpriseWebIdempotentReplayReusesRunAndProposal(t *testing.T) {
 	if count := len(arrayValue(t, proposals, "proposals")); count != 1 {
 		t.Fatalf("proposal count after replay = %d, want 1: %#v", count, proposals)
 	}
+	audit := product.request(t, http.MethodGet, "/api/audit/events?event=quota.topup&limit=100", "", nil)
+	if audit["count"] != float64(0) {
+		t.Fatalf("idempotent replay executed a protected write: %#v", audit)
+	}
+	records := product.request(t, http.MethodGet, "/api/records/quota_account", "", nil)
+	items := arrayValue(t, records, "items")
+	if len(items) != 1 {
+		t.Fatalf("quota account count changed during idempotent replay: %#v", items)
+	}
+	record, ok := items[0].(map[string]any)
+	if !ok || objectValue(t, record, "data")["limit"] != float64(2000) {
+		t.Fatalf("quota account changed during idempotent replay: %#v", items)
+	}
 	if model.calls.Load() != 2 {
 		t.Fatalf("scripted model calls after replay = %d, want 2", model.calls.Load())
 	}

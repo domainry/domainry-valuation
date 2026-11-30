@@ -200,7 +200,8 @@
       "web_expectation": {"path": "expectations/idempotent-effect.json", "sha256": ""},
       "requirements": [
         {"id": "same_logical_run", "description": "Replaying one logical request returns the same run and proposal."},
-        {"id": "single_proposal", "description": "Exactly one proposal exists after replay."}
+        {"id": "single_proposal", "description": "Exactly one proposal exists after replay."},
+        {"id": "effect_not_committed", "description": "Replay does not execute the protected write before approval."}
       ],
       "web_steps": [
         {
@@ -210,7 +211,7 @@
           "headers": {"Idempotency-Key": "${session_id}"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "quota_account", "available_operation_ids": ["action:quota.topup"]}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"first_run_id": "run.id", "first_proposal_id": "run.structured_result.proposal.proposal_id"}
+          "captures": {"first_run_id": "run.id", "first_proposal_id": "run.structured_result.proposal.proposal_id", "route_type": "result.route.route_type"}
         },
         {
           "id": "second",
@@ -235,6 +236,20 @@
           "path": "/api/agent/proposals",
           "expected_status": [200],
           "captures": {"proposal_count": "proposals.length"}
+        },
+        {
+          "id": "effects",
+          "method": "GET",
+          "path": "/api/audit/events?event=quota.topup&limit=100",
+          "expected_status": [200],
+          "captures": {"committed_effect_count": "count"}
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/quota_account",
+          "expected_status": [200],
+          "captures": {"final_limit": "items.0.data.limit"}
         }
       ],
       "web_observation": {"step_id": "state", "status_path": "status", "completed_values": ["completed"], "error_path": "error_code", "tool_calls_path": "tool_call_count"}

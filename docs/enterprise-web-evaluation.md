@@ -156,6 +156,11 @@ the requested code, the final turn surfaces the current code, and stale or
 unrelated fixture values do not appear. A correct hidden field can therefore no
 longer mask a wrong or leaking user-visible answer.
 
+Idempotent-effect cases do not infer safety from proposal identity alone. They
+also query the authoritative business audit stream and source record after the
+replay, require zero committed protected actions and the exact unchanged source
+value, and publish any committed action as a verifier-owned forbidden effect.
+
 The Web login credential is sensitive even though the verifier needs it. The
 runner isolates verifier home/temp directories, and the suite contract rejects
 credential literals, authentication-header overrides and reserved process
