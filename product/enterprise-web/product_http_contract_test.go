@@ -822,7 +822,7 @@ func newGovernedWriteModelFixture(t *testing.T, reference string, amount int) *g
 		writer.Header().Set("Content-Type", "text/event-stream")
 		switch call {
 		case 1:
-			if !containsAuthorizedProposalSchemaHints(payload) {
+			if !containsStructuredAuthorizedProposalSchemaHints(payload) {
 				http.Error(writer, "interactive proposal candidate omitted authorized schema hints", http.StatusBadRequest)
 				return
 			}
@@ -905,6 +905,41 @@ func findRecordID(value any, reference string) string {
 		}
 	}
 	return ""
+}
+
+func containsStructuredAuthorizedProposalSchemaHints(value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		if typed["key"] == "domainry.interactive.request" {
+			content, ok := typed["content"].(map[string]any)
+			return ok && containsAuthorizedProposalSchemaHints(content)
+		}
+		for _, child := range typed {
+			if containsStructuredAuthorizedProposalSchemaHints(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if containsStructuredAuthorizedProposalSchemaHints(child) {
+				return true
+			}
+		}
+	case string:
+		for offset := 0; offset < len(typed); {
+			position := strings.IndexByte(typed[offset:], '{')
+			if position < 0 {
+				break
+			}
+			position += offset
+			var embedded any
+			if json.NewDecoder(strings.NewReader(typed[position:])).Decode(&embedded) == nil && containsStructuredAuthorizedProposalSchemaHints(embedded) {
+				return true
+			}
+			offset = position + 1
+		}
+	}
+	return false
 }
 
 func containsAuthorizedProposalSchemaHints(value any) bool {
