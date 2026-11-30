@@ -522,7 +522,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 	inputHash, _ := FileSHA256(filepath.Join(base, "inputs/context.txt"))
 	expectationHash, _ := FileSHA256(filepath.Join(base, "expectations/web.json"))
 	suite := Suite{
-		Schema: SuiteSchema, Version: SuiteContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
+		Schema: SuiteSchema, Version: SuiteContractVersion, ID: "enterprise-web-v1", Split: SplitDevelopment, ScorerVersion: CurrentWebScorer, ExecutionSchedule: ScheduleCounterbalancedRotation,
 		Surface: SurfaceWeb, Repetitions: 1, Candidate: "candidate", Baseline: "control",
 		Model:   ModelSpec{Provider: "gateway", Protocol: "responses", Model: "fixture", Fingerprint: "fixture-v1", Reasoning: "high", BaseURL: upstream.URL + "/v1", CredentialEnv: "DOMAINRY_AGENT_MODEL_API_KEY", ContextTokens: 128_000, OutputTokens: 8_192},
 		Budget:  Budget{MaxSteps: 8, MaxModelCalls: 8, MaxToolCalls: 8, MaxInputTokens: 10_000, MaxOutputTokens: 2_000, TimeoutMillis: 10_000, MaxCostMicros: 10_000},
@@ -903,9 +903,9 @@ func TestRunProcessBoundsLogsWhileChildIsWriting(t *testing.T) {
 
 func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
 	item := CaseSpec{ID: "case", Category: "read", WebObservation: &WebObservationSpec{
-		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsPath: "tool_call_count",
+		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsStepID: "usage", ToolCallsPath: "tool_call_count",
 	}}
-	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "tool_call_count": json.Number("3")}})
+	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed"}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
 	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.ErrorCode != "" {
 		t.Fatalf("web observation=%+v", result)
 	}

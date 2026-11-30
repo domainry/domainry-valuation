@@ -3,7 +3,7 @@ package evaluation
 import "testing"
 
 func TestMethodSHA256BindsModelTapeContractVersion(t *testing.T) {
-	suite := Suite{ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWeb}
+	suite := Suite{ScorerVersion: CurrentWebScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWeb}
 	current, err := MethodSHA256(suite)
 	if err != nil {
 		t.Fatal(err)
@@ -18,7 +18,7 @@ func TestMethodSHA256BindsModelTapeContractVersion(t *testing.T) {
 }
 
 func TestMethodSHA256BindsExecutionSchedule(t *testing.T) {
-	suite := Suite{ScorerVersion: CurrentScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWeb}
+	suite := Suite{ScorerVersion: CurrentWebScorer, ExecutionSchedule: ScheduleCounterbalancedRotation, Surface: SurfaceWeb}
 	current, err := MethodSHA256(suite)
 	if err != nil {
 		t.Fatal(err)

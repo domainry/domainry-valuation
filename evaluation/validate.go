@@ -31,7 +31,7 @@ func ValidateSuite(suite Suite) error {
 	if suite.Split == SplitHoldout && !suite.Frozen {
 		return fmt.Errorf("holdout suite must be frozen")
 	}
-	if suite.ScorerVersion != CurrentScorer || suite.ExecutionSchedule != ScheduleCounterbalancedRotation || (suite.Surface != SurfaceWorkspace && suite.Surface != SurfaceWeb) || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
+	if suite.ScorerVersion != currentScorer(suite.Surface) || suite.ExecutionSchedule != ScheduleCounterbalancedRotation || (suite.Surface != SurfaceWorkspace && suite.Surface != SurfaceWeb) || suite.Repetitions < 1 || suite.Repetitions > 20 || !identifier.MatchString(suite.Candidate) || !identifier.MatchString(suite.Baseline) || suite.Candidate == suite.Baseline {
 		return fmt.Errorf("evaluation comparison identity is invalid")
 	}
 	if err := validateSurface(suite); err != nil {
@@ -126,6 +126,13 @@ func ValidateSuite(suite Suite) error {
 		return fmt.Errorf("frozen evaluation provenance is incomplete")
 	}
 	return nil
+}
+
+func currentScorer(surface string) string {
+	if surface == SurfaceWeb {
+		return CurrentWebScorer
+	}
+	return CurrentScorer
 }
 
 func validateSurface(suite Suite) error {
@@ -306,6 +313,9 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 	observation := item.WebObservation
 	if observation == nil || !steps[observation.StepID] || !webJSONPath.MatchString(observation.StatusPath) || !validWebScalarSet(observation.CompletedValues, nil) || len(observation.CancelledValues) > 0 && !validWebScalarSet(observation.CancelledValues, observation.CompletedValues) {
 		return fmt.Errorf("evaluation case %q web observation is invalid", item.ID)
+	}
+	if observation.ToolCallsStepID != "" && !steps[observation.ToolCallsStepID] {
+		return fmt.Errorf("evaluation case %q Web tool-call observation step is invalid", item.ID)
 	}
 	if !webJSONPath.MatchString(observation.ToolCallsPath) {
 		return fmt.Errorf("evaluation case %q web observation path is invalid", item.ID)

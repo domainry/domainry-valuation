@@ -186,8 +186,12 @@ For both surfaces the runner:
 - records changed paths for workspace tasks, captures only suite-declared Web
   response scalars for Web tasks, and mechanically binds data-minimized
   interactive citation identities to independently queried source records;
-  source excerpts remain outside the interactive response. It then seals each
-  observation and evaluates the complete comparison matrix.
+  source excerpts remain outside the interactive response. A Web case may bind
+  executed-tool usage to a different declared step than its business status;
+  async lifecycle cases therefore read the terminal task's cumulative
+  `tool_call_count` across cancellation and retry instead of the initial
+  handoff run's count. It then seals each observation and evaluates the
+  complete comparison matrix.
 
 All executable, repository, prompt and Web expectation paths in a suite are
 relative to the suite file's directory. A suite is therefore a self-contained,

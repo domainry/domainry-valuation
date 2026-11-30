@@ -728,7 +728,11 @@ func webObservation(suite Suite, item CaseSpec, agent AgentSpec, repetition int,
 	if spec.ErrorPath != "" {
 		result.ErrorCode = scalarText(jsonPath(response, spec.ErrorPath))
 	}
-	usage, ok := webUsage(response, *spec)
+	toolCallsResponse := response
+	if spec.ToolCallsStepID != "" {
+		toolCallsResponse = responses[spec.ToolCallsStepID]
+	}
+	usage, ok := webUsage(toolCallsResponse, *spec)
 	if !ok {
 		result.AgentStatus, result.Accepted, result.ErrorCode = RunFailed, false, "web_observation_invalid"
 	} else {

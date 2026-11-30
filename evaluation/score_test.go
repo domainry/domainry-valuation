@@ -998,6 +998,13 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			},
 			want: "execution environment",
 		},
+		{
+			name: "unknown tool call observation step",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebObservation.ToolCallsStepID = "missing"
+			},
+			want: "tool-call observation step",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1016,6 +1023,7 @@ func webFixtureSuite(t *testing.T) Suite {
 	suite := fixtureSuite(t)
 	suite.ID = "enterprise-web-v1"
 	suite.Surface = SurfaceWeb
+	suite.ScorerVersion = CurrentWebScorer
 	suite.Agents = append([]AgentSpec(nil), suite.Agents...)
 	for index := range suite.Agents {
 		suite.Agents[index].Kind = AgentWeb

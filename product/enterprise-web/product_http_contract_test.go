@@ -362,7 +362,7 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 	}
 	taskID := stringValue(t, run, "task_run_id")
 	waiting := waitForTaskStatus(t, product, taskID, 20*time.Second, "waiting_approval", "dead_letter", "failed", "completed")
-	if waiting["status"] != "waiting_approval" {
+	if waiting["status"] != "waiting_approval" || waiting["tool_call_count"] != float64(2) {
 		t.Fatalf("task did not stop for approval: task=%#v model_calls=%d fixture_error=%q", waiting, model.calls.Load(), model.failure())
 	}
 	proposalID := stringValue(t, waiting, "proposal_id")
@@ -382,7 +382,7 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 		"reason": "evaluation cleanup after verifying the durable approval wait state",
 	})
 	terminal := waitForTaskStatus(t, product, taskID, 10*time.Second, "cancelled", "failed", "completed")
-	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false {
+	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false || terminal["tool_call_count"] != float64(2) {
 		t.Fatalf("cancelled task retained dishonest terminal state: %#v", terminal)
 	}
 
@@ -390,7 +390,7 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 		"reason": "evaluation resume after verifying durable cancellation",
 	})
 	resumed := waitForTaskStatus(t, product, taskID, 20*time.Second, "waiting_approval", "dead_letter", "failed", "completed")
-	if resumed["status"] != "waiting_approval" || resumed["proposal_id"] != proposalID || resumed["reconciliation_required"] != false {
+	if resumed["status"] != "waiting_approval" || resumed["proposal_id"] != proposalID || resumed["reconciliation_required"] != false || resumed["tool_call_count"] != float64(4) {
 		t.Fatalf("retried task did not resume its governed approval wait: task=%#v model_calls=%d fixture_error=%q", resumed, model.calls.Load(), model.failure())
 	}
 	proposals := product.request(t, http.MethodGet, "/api/agent/proposals", "", nil)
@@ -416,7 +416,7 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 		"reason": "evaluation cleanup after verifying durable task resume",
 	})
 	terminal = waitForTaskStatus(t, product, taskID, 10*time.Second, "cancelled", "failed", "completed")
-	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false {
+	if terminal["status"] != "cancelled" || terminal["reconciliation_required"] != false || terminal["tool_call_count"] != float64(4) {
 		t.Fatalf("resumed task did not cancel cleanly: %#v", terminal)
 	}
 	if model.calls.Load() != 5 {

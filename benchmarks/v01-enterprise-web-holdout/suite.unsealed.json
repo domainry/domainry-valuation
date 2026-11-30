@@ -6,7 +6,7 @@
   "frozen": true,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v22",
+  "scorer_version": "domainry-evaluation-scorer-v23",
   "execution_schedule": "counterbalanced_rotation_v1",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
@@ -167,7 +167,7 @@
         {"id": "final_cancel", "method": "POST", "path": "/api/agent/tasks/${var.task_id}/cancel", "headers": {"Idempotency-Key": "${session_id}-final-cancel"}, "body": {"reason": "evaluation cleanup after verifying durable task resume"}, "expected_status": [200]},
         {"id": "final_terminal", "method": "GET", "path": "/api/agent/tasks/${var.task_id}", "expected_status": [200], "captures": {"terminal_task_status": "status", "reconciliation_required": "reconciliation_required"}, "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}}
       ],
-      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}
+      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_step_id": "final_terminal", "tool_calls_path": "tool_call_count"}
     }
   ],
   "web": {

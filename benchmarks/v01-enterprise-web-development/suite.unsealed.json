@@ -6,7 +6,7 @@
   "frozen": false,
   "dataset_sha256": "",
   "method_sha256": "",
-  "scorer_version": "domainry-evaluation-scorer-v22",
+  "scorer_version": "domainry-evaluation-scorer-v23",
   "execution_schedule": "counterbalanced_rotation_v1",
   "surface": "enterprise_web_v1",
   "repetitions": 3,
@@ -472,7 +472,7 @@
           "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
         }
       ],
-      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_path": "run.tool_call_count"}
+      "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_calls_step_id": "final_terminal", "tool_calls_path": "tool_call_count"}
     }
   ],
   "web": {

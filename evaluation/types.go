@@ -12,7 +12,8 @@ const (
 	ObservationContractVersion      = 3
 	ReportContractVersion           = 3
 	RunEvidenceContractVersion      = 3
-	CurrentScorer                   = "domainry-evaluation-scorer-v22"
+	CurrentScorer                   = "domainry-evaluation-scorer-v21"
+	CurrentWebScorer                = "domainry-evaluation-scorer-v23"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"
@@ -246,6 +247,7 @@ type WebObservationSpec struct {
 	CancelledValues        []string `json:"cancelled_values,omitempty"`
 	ErrorPath              string   `json:"error_path,omitempty"`
 	ModelCallsPath         string   `json:"model_calls_path,omitempty"`
+	ToolCallsStepID        string   `json:"tool_calls_step_id,omitempty"`
 	ToolCallsPath          string   `json:"tool_calls_path"`
 	InputTokensPath        string   `json:"input_tokens_path,omitempty"`
 	OutputTokensPath       string   `json:"output_tokens_path,omitempty"`
