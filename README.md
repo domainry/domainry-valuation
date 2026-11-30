@@ -34,6 +34,17 @@ responses, credentials, case IDs, Agent IDs, and workspace paths are never
 trace attributes. Release evaluation already requires record mode, so model
 calls pass through the evaluator-owned proxy and appear as child spans.
 
+An attempt becomes selectable only after its sealed `observation.evidence.json`
+has been written. The opaque execution is derived from that observation seal;
+failed validation or evidence writes never publish a detail selector. While an
+embedding host retains the source-owned `monitoring.State`, its Provider can
+resolve the selector to a bounded summary of outcome, counts, usage, cost, and
+timing. Case, Agent, suite, requirement/effect identities, prompts, responses,
+credentials, paths, verifier explanations, and model-tape content are always
+redacted. This is installation-scoped evaluator evidence, not Workspace data;
+the Monitor host still enforces permission, all-scope authorization, and Audit
+before it returns the detail.
+
 The first contract freezes:
 
 - the complete task corpus and prompt hashes;

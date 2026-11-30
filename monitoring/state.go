@@ -39,14 +39,15 @@ type completionBucket struct {
 }
 
 type State struct {
-	mu       sync.Mutex
-	now      func() time.Time
-	snapshot Snapshot
-	buckets  [bucketCount]completionBucket
+	mu           sync.Mutex
+	now          func() time.Time
+	snapshot     Snapshot
+	buckets      [bucketCount]completionBucket
+	traceDetails map[string]traceAttemptDetail
 }
 
 func NewState() *State {
-	return &State{now: func() time.Time { return time.Now().UTC() }}
+	return &State{now: func() time.Time { return time.Now().UTC() }, traceDetails: map[string]traceAttemptDetail{}}
 }
 
 func (state *State) RunStarted(plan evaluation.RunPlan) {
@@ -62,6 +63,7 @@ func (state *State) RunStarted(plan evaluation.RunPlan) {
 		StartedAt:       state.now().UTC(),
 	}
 	state.buckets = [bucketCount]completionBucket{}
+	state.traceDetails = map[string]traceAttemptDetail{}
 }
 
 func (state *State) AttemptStarted(evaluation.AttemptRef) {
@@ -73,12 +75,13 @@ func (state *State) AttemptStarted(evaluation.AttemptRef) {
 	state.mu.Unlock()
 }
 
-func (state *State) AttemptFinished(_ evaluation.AttemptRef, observation evaluation.CaseObservation, runErr error) {
+func (state *State) AttemptFinished(ref evaluation.AttemptRef, observation evaluation.CaseObservation, runErr error) {
 	if state == nil {
 		return
 	}
 	now := state.now().UTC()
 	failed := runErr != nil || observation.AgentStatus != evaluation.RunCompleted || !observation.Accepted || !observation.VerifierPassed
+	committedDetail, committed := newTraceAttemptDetail(ref, observation, now, runErr)
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.snapshot.ActiveAttempts > 0 {
@@ -100,6 +103,12 @@ func (state *State) AttemptFinished(_ evaluation.AttemptRef, observation evaluat
 	bucket.completed++
 	if failed {
 		bucket.failed++
+	}
+	if committed {
+		if state.traceDetails == nil {
+			state.traceDetails = map[string]traceAttemptDetail{}
+		}
+		state.traceDetails[committedDetail.ExecutionID] = committedDetail
 	}
 }
 

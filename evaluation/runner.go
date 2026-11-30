@@ -194,21 +194,25 @@ func RunSuite(ctx context.Context, suite Suite, options RunOptions) (observation
 					options.Observer.AttemptStarted(ref)
 				}
 				attemptCtx, attemptSpan := startAttemptTrace(runCtx, suite, ref)
-				result, runErr := runCase(attemptCtx, suite, item, agent, repetition, base, output, options)
-				finishAttemptTrace(attemptSpan, result, runErr)
+				result, attemptErr := runCase(attemptCtx, suite, item, agent, repetition, base, output, options)
+				if attemptErr == nil {
+					result, attemptErr = SealObservation(result)
+				}
+				if attemptErr == nil {
+					runRoot := filepath.Join(output, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition))
+					if writeErr := writeRunEvidence(filepath.Join(runRoot, "observation.evidence.json"), observations.SuiteSHA256, result); writeErr != nil {
+						attemptErr = fmt.Errorf("write evaluation run evidence: %w", writeErr)
+					}
+				}
+				if attemptErr == nil {
+					bindAttemptTrace(attemptSpan, result.EvidenceSHA256)
+				}
+				finishAttemptTrace(attemptSpan, result, attemptErr)
 				if options.Observer != nil {
-					options.Observer.AttemptFinished(ref, result, runErr)
+					options.Observer.AttemptFinished(ref, result, attemptErr)
 				}
-				if runErr != nil {
-					return ObservationSuite{}, runErr
-				}
-				result, err = SealObservation(result)
-				if err != nil {
-					return ObservationSuite{}, err
-				}
-				runRoot := filepath.Join(output, "runs", item.ID, agent.ID, fmt.Sprintf("repetition-%03d", repetition))
-				if err = writeRunEvidence(filepath.Join(runRoot, "observation.evidence.json"), observations.SuiteSHA256, result); err != nil {
-					return ObservationSuite{}, fmt.Errorf("write evaluation run evidence: %w", err)
+				if attemptErr != nil {
+					return ObservationSuite{}, attemptErr
 				}
 				observations.Results = append(observations.Results, result)
 			}

@@ -1,5 +1,7 @@
 package evaluation
 
+const MaximumRunAttempts = 1024
+
 // RunPlan is the exact bounded work and budget frozen by one suite execution.
 // The runner is sequential, so ExecutionSlots is always one.
 type RunPlan struct {

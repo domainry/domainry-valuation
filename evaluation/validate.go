@@ -106,6 +106,9 @@ func ValidateSuite(suite Suite) error {
 	if len(cases) == 0 {
 		return fmt.Errorf("evaluation suite has no cases")
 	}
+	if len(cases)*suite.Repetitions*len(agents) > MaximumRunAttempts {
+		return fmt.Errorf("evaluation suite exceeds the bounded attempt limit")
+	}
 	for _, category := range suite.Gates.RequiredCategories {
 		if !categories[category] {
 			return fmt.Errorf("required category %q is missing", category)

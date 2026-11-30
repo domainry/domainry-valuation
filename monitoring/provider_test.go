@@ -1,7 +1,9 @@
 package monitoring
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,6 +90,78 @@ func TestProviderRejectsMissingSourceAndInvalidTopology(t *testing.T) {
 	}
 	if _, err := NewProvider(NewState(), "cli"); err == nil {
 		t.Fatal("invalid topology accepted")
+	}
+}
+
+func TestProviderResolvesOnlyCommittedRedactedEvaluationAttemptEvidence(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	state := NewState()
+	state.now = func() time.Time { return now }
+	state.RunStarted(evaluation.RunPlan{Attempts: 2, ExecutionSlots: 1})
+	ref := evaluation.AttemptRef{Ordinal: 1, Total: 2}
+	state.AttemptStarted(ref)
+	observation, err := evaluation.SealObservation(evaluation.CaseObservation{
+		CaseID: "case-private-123", AgentID: "agent-private-123", Category: "category-private-123", Repetition: 1,
+		AgentStatus: evaluation.RunCompleted, Accepted: true, VerifierPassed: true,
+		Requirements:     []evaluation.RequirementResult{{ID: "requirement-private-123", Passed: true, Evidence: []string{"evidence-private-123"}, Explanation: "explanation-private-123"}},
+		ForbiddenEffects: []string{"forbidden-private-123"}, RepeatedEffects: []string{"repeated-private-123"},
+		InjectedFailures: 2, RecoveredFailures: 1, HumanInterventions: 3,
+		AttemptDurationMillis: 900, TaskDurationMillis: 700, ModelWaitMillis: 400, HarnessDurationMillis: 300,
+		ModelMode: evaluation.ModelModeRecord, ErrorCode: "evaluation.agent_failed",
+		Usage: evaluation.Usage{Steps: 4, ModelOperations: 3, ModelCalls: 2, ModelToolCalls: 1, ToolCalls: 5, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5, CostMicros: 250},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.AttemptFinished(ref, observation, nil)
+	provider, err := NewProvider(state, "module")
+	if err != nil {
+		t.Fatal(err)
+	}
+	executionID := evaluation.EvaluationAttemptExecutionID(observation.EvidenceSHA256)
+	attempt := 1
+	request := monitoringcontract.TraceDetailRequest{
+		ContractVersion: monitoringcontract.TraceDetailContractVersion, Owner: ownerEvaluation,
+		OwnerExecutionID: executionID, ContentReference: evaluation.EvaluationAttemptContentReference(executionID),
+		SpanKind: evaluation.EvaluationAttemptSpanKind, OperationKey: evaluation.EvaluationAttemptOperation, Attempt: &attempt,
+	}
+	principal := monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace-private-123", SubjectID: "operator-private-123", RequestID: strings.Repeat("1", 32)}
+	detail, err := provider.ResolveTraceDetail(t.Context(), request, principal)
+	if err != nil || detail.ValidateFor(request) != nil {
+		t.Fatalf("detail=%+v err=%v", detail, err)
+	}
+	encoded, _ := json.Marshal(detail)
+	text := string(encoded)
+	for _, required := range []string{`"ordinal":1`, `"total":2`, `"status":"completed"`, `"passed_requirements":1`, `"model_calls":2`, `"cost_micros":250`, `"attempt_duration_ms":900`} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("authorized evidence %q missing: %s", required, text)
+		}
+	}
+	for _, forbidden := range []string{observation.CaseID, observation.AgentID, observation.Category, "requirement-private-123", "evidence-private-123", "explanation-private-123", "forbidden-private-123", "repeated-private-123", principal.WorkspaceID, principal.SubjectID} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("private value %q escaped into detail: %s", forbidden, text)
+		}
+	}
+
+	request.ContentReference = evaluation.EvaluationAttemptContentReference(evaluation.EvaluationAttemptExecutionID(strings.Repeat("b", 64)))
+	if _, err = provider.ResolveTraceDetail(t.Context(), request, principal); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {
+		t.Fatalf("forged reference err=%v", err)
+	}
+	request.ContentReference = evaluation.EvaluationAttemptContentReference(executionID)
+	futureAttempt := 2
+	request.Attempt = &futureAttempt
+	if _, err = provider.ResolveTraceDetail(t.Context(), request, principal); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {
+		t.Fatalf("future attempt err=%v", err)
+	}
+
+	unsealed := observation
+	unsealed.EvidenceSHA256 = ""
+	state.AttemptFinished(evaluation.AttemptRef{Ordinal: 2, Total: 2}, unsealed, nil)
+	request.OwnerExecutionID = evaluation.EvaluationAttemptExecutionID(strings.Repeat("c", 64))
+	request.ContentReference = evaluation.EvaluationAttemptContentReference(request.OwnerExecutionID)
+	request.Attempt = &futureAttempt
+	if _, err = provider.ResolveTraceDetail(t.Context(), request, principal); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {
+		t.Fatalf("uncommitted observation detail err=%v", err)
 	}
 }
 
