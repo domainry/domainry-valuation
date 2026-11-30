@@ -286,6 +286,7 @@ func runWebCase(ctx context.Context, suite Suite, item CaseSpec, agent AgentSpec
 		if usageErr != nil {
 			return CaseObservation{}, usageErr
 		}
+		observation.Usage.Steps = observedUsage.Steps
 		observation.Usage.ModelOperations = observedUsage.ModelOperations
 		observation.Usage.ModelCalls = observedUsage.ModelCalls
 		observation.Usage.ModelToolCalls = observedUsage.ModelToolCalls

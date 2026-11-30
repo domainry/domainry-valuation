@@ -12,7 +12,7 @@ const (
 	ObservationContractVersion      = 3
 	ReportContractVersion           = 3
 	RunEvidenceContractVersion      = 3
-	CurrentScorer                   = "domainry-evaluation-scorer-v21"
+	CurrentScorer                   = "domainry-evaluation-scorer-v22"
 	ScheduleCounterbalancedRotation = "counterbalanced_rotation_v1"
 	SplitDevelopment                = "development"
 	SplitHoldout                    = "holdout"

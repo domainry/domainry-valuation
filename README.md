@@ -70,8 +70,9 @@ The first contract freezes:
   repeated effects, paired regressions, failure recovery, human intervention,
   logical model-operation efficiency, provider-attempt efficiency,
   model-issued function-call efficiency, executed-tool efficiency, Harness latency,
-  total token use and cost. Product-reported execution steps remain a separate
-  diagnostic counter. Model-issued function calls and product-reported
+  total token use and cost. Enterprise Web release evidence binds its step
+  counter back to the sealed model tape; workspace step evidence remains bound
+  to its recorded trajectory. Model-issued function calls and product-reported
   executed tool calls are retained and gated as distinct metrics: the former
   is sealed from provider traffic, while the latter remains the value used by
   the frozen tool-execution budget.
@@ -148,9 +149,14 @@ For both surfaces the runner:
   attempts may reuse that identity only with the exact same normalized request. The
   evaluator independently enforces the frozen provider model-call budget, so
   a retry is charged as another call without being miscounted as another model
-  operation. Product-owned `max_steps` continues to bound the Agent execution
-  loop and is not inferred from outbound model traffic. Provider tapes count
-  model-issued function calls separately and never overwrite the product's
+  operation. On the Enterprise Web surface, the proxy also classifies the
+  Agent-owned conversation and task operation namespaces as `execution_step`
+  or `auxiliary`; unique execution operations are the step count, while an
+  exact provider retry remains one step. Plan, summary and memory operations
+  stay auxiliary, and an unknown Web operation namespace invalidates the tape
+  instead of silently undercounting. Workspace adapters retain their sealed
+  trajectory step evidence. Provider tapes count model-issued function calls
+  separately and never overwrite the product's
   executed-tool count; a denied, deduplicated or retried execution therefore
   cannot silently change the meaning of the tool-efficiency metric. Tapes
   retain only anonymous operation ordinals, never the raw idempotency key, and record

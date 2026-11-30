@@ -73,7 +73,7 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 		request, _ := http.NewRequest(http.MethodPost, strings.TrimRight(modelBaseURL, "/")+"/responses", bytes.NewReader(modelPayload))
 		request.Header.Set("Authorization", "Bearer "+modelCredential)
 		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Idempotency-Key", "web-evaluation-step-1")
+		request.Header.Set("Idempotency-Key", "conversation:run-one:step:0")
 		return request
 	}
 	const token = "web-test-token"
@@ -615,7 +615,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 		t.Fatalf("unexpected web evaluation: observations=%+v report=%+v err=%v", recorded.Results, report, err)
 	}
 	for _, result := range recorded.Results {
-		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || result.ModelExchanges != 2 || result.Usage.Steps != 0 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed || result.ModelWaitMillis+result.HarnessDurationMillis != result.TaskDurationMillis {
+		if result.ModelMode != ModelModeRecord || result.LatencyAttribution != LatencyModelTape || result.ModelExchanges != 2 || result.Usage.Steps != 1 || result.Usage.ModelOperations != 1 || result.Usage.ModelCalls != 2 || result.Usage.ModelToolCalls != 1 || result.Usage.ToolCalls != 1 || result.Usage.InputTokens != 11 || result.Usage.OutputTokens != 7 || !result.VerifierPassed || result.ModelWaitMillis+result.HarnessDurationMillis != result.TaskDurationMillis {
 			t.Fatalf("invalid web observation: %+v", result)
 		}
 	}
@@ -906,7 +906,7 @@ func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
 		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"}, ToolCallsPath: "tool_call_count",
 	}}
 	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "tool_call_count": json.Number("3")}})
-	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.ErrorCode != "" {
+	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 3 || result.Usage.ModelCalls != 0 || result.ErrorCode != "" {
 		t.Fatalf("web observation=%+v", result)
 	}
 	array := map[string]any{"items": []any{map[string]any{"id": "first"}, map[string]any{"id": "second"}}}

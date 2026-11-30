@@ -693,7 +693,7 @@ func TestReleaseGateRequiresRecordedFrozenPricedHoldout(t *testing.T) {
 				}
 				response := []byte(fmt.Sprintf(`{"sequence":%d,"output":[{"id":"fc-%d","type":"function_call","call_id":"call-%d"}],"usage":{"input_tokens":%d,"output_tokens":%d}}`, sequence, sequence, sequence, input, output))
 				tape.Exchanges = append(tape.Exchanges, modelTapeExchange{
-					Sequence: sequence, ConcurrencyGroup: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestOperation: sequence, RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
+					Sequence: sequence, ConcurrencyGroup: sequence, Method: "POST", Path: modelPath, RequestModel: observations.Suite.Model.Model, RequestReasoning: observations.Suite.Model.Reasoning, RequestMaxOutput: int64(observations.Suite.Model.OutputTokens), RequestOperation: sequence, RequestKind: modelOperationAuxiliary, RequestSHA256: digestBytes([]byte(fmt.Sprintf("request-%s-%d", result.AgentID, sequence))),
 					ResponseStatus: 200, ResponseBody: response, ResponseSHA256: digestBytes(response),
 				})
 			}
@@ -1110,25 +1110,33 @@ func TestFreezeSuiteAssetsPinsFilesAndRejectsSilentDrift(t *testing.T) {
 }
 
 func TestReleaseUsageRequiresEvaluatorOwnedModelTraffic(t *testing.T) {
-	observed := Usage{ModelOperations: 2, ModelCalls: 2, ModelToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
+	observed := Usage{Steps: 2, ModelOperations: 2, ModelCalls: 2, ModelToolCalls: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5}
 	recorded := observed
 	recorded.ModelToolCalls = 2
-	if releaseUsageMatches(observed, recorded) {
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
 		t.Fatal("release accepted model-issued tool-call drift")
 	}
 	recorded = observed
 	recorded.ToolCalls = 99
-	if !releaseUsageMatches(observed, recorded) {
+	if !releaseUsageMatches(SurfaceWeb, observed, recorded) {
 		t.Fatal("release incorrectly treated product-reported executions as model traffic")
 	}
 	recorded = observed
 	recorded.ModelOperations++
-	if releaseUsageMatches(observed, recorded) {
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
 		t.Fatal("Web release accepted model-operation drift")
 	}
 	recorded = observed
 	recorded.InputTokens++
-	if releaseUsageMatches(observed, recorded) {
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
 		t.Fatal("Web release accepted token drift")
+	}
+	recorded = observed
+	recorded.Steps++
+	if releaseUsageMatches(SurfaceWeb, observed, recorded) {
+		t.Fatal("Web release accepted execution-step drift")
+	}
+	if !releaseUsageMatches(SurfaceWorkspace, observed, recorded) {
+		t.Fatal("workspace release incorrectly replaced trajectory step evidence")
 	}
 }
