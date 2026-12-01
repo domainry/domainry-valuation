@@ -50,3 +50,10 @@ crosses the managed history boundary exactly once, and both limits remain
 identical across model profiles.
 Creating the sealed variant does not authorize a Holdout run;
 execute it only at the release gate.
+
+`suite.tool-evidence-v02.unsealed.json` is a separately identified, still
+unsealed Holdout method template. It retains the V01 Holdout tasks but combines
+conversation-loop `usage.tool_calls`, outer business-route `tool_call_count`
+and asynchronous task calls, matching the Development V02 method without
+editing or invalidating the V01 suite. Its presence does not authorize a
+Holdout execution; it must be sealed and run only by the release gate.

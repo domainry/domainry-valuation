@@ -114,8 +114,9 @@ tokens. Only explicitly captured scalar values are written to
 
 Every Web observation must declare the response steps that own its executed
 `tool_calls` and `human_interventions` evidence. The evaluator sums all
-declared unique steps, rejects duplicate step declarations, and fails closed
-when any value is missing, malformed or overflows. Multi-run cases therefore
+declared unique step/path sources, permits at most two distinct counter paths
+per response step, rejects exact duplicate sources, and fails closed when any
+value is missing, malformed or overflows. Multi-run cases therefore
 name every distinct durable run instead of measuring only the terminal run.
 An idempotent replay of the same durable run is named once so it cannot be
 double counted. Domainry derives the intervention count from persisted,

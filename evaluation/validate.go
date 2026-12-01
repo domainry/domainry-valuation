@@ -371,15 +371,19 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 }
 
 func validWebMetricEvidence(evidence []WebMetricEvidence, steps map[string]bool) bool {
-	if len(evidence) == 0 || len(evidence) > len(steps) {
+	const maxPathsPerStep = 2
+	if len(evidence) == 0 || len(evidence) > len(steps)*maxPathsPerStep {
 		return false
 	}
 	seen := make(map[string]bool, len(evidence))
+	perStep := make(map[string]int, len(evidence))
 	for _, source := range evidence {
-		if !steps[source.StepID] || !webJSONPath.MatchString(source.Path) || seen[source.StepID] {
+		key := source.StepID + "\x00" + source.Path
+		perStep[source.StepID]++
+		if !steps[source.StepID] || !webJSONPath.MatchString(source.Path) || seen[key] || perStep[source.StepID] > maxPathsPerStep {
 			return false
 		}
-		seen[source.StepID] = true
+		seen[key] = true
 	}
 	return true
 }

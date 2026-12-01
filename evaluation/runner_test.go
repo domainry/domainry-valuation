@@ -951,17 +951,16 @@ func TestRunProcessBoundsLogsWhileChildIsWriting(t *testing.T) {
 func TestWebObservationAllowsEvaluatorOwnedModelUsage(t *testing.T) {
 	item := CaseSpec{ID: "case", Category: "read", WebObservation: &WebObservationSpec{
 		StepID: "get", StatusPath: "status", CompletedValues: []string{"completed"},
-		ToolCallEvidence:          []WebMetricEvidence{{StepID: "get", Path: "tool_call_count"}, {StepID: "usage", Path: "tool_call_count"}},
-		HumanInterventionEvidence: []WebMetricEvidence{{StepID: "get", Path: "usage.human_interventions"}, {StepID: "usage", Path: "human_interventions"}},
+		ToolCallEvidence:          []WebMetricEvidence{{StepID: "get", Path: "tool_call_count"}, {StepID: "get", Path: "usage.tool_calls"}},
+		HumanInterventionEvidence: []WebMetricEvidence{{StepID: "get", Path: "usage.human_interventions"}, {StepID: "get", Path: "human_interventions"}},
 	}}
 	result := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{
-		"get":   map[string]any{"status": "completed", "tool_call_count": json.Number("2"), "usage": map[string]any{"human_interventions": json.Number("1")}},
-		"usage": map[string]any{"tool_call_count": json.Number("3"), "human_interventions": json.Number("2")},
+		"get": map[string]any{"status": "completed", "tool_call_count": json.Number("2"), "human_interventions": json.Number("2"), "usage": map[string]any{"tool_calls": json.Number("3"), "human_interventions": json.Number("1")}},
 	})
 	if result.AgentStatus != RunCompleted || !result.Accepted || result.Usage.Steps != 0 || result.Usage.ToolCalls != 5 || result.Usage.ModelCalls != 0 || result.HumanInterventions != 3 || result.ErrorCode != "" {
 		t.Fatalf("web observation=%+v", result)
 	}
-	missing := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "tool_call_count": json.Number("2"), "usage": map[string]any{"human_interventions": json.Number("1")}}, "usage": map[string]any{"tool_call_count": json.Number("3")}})
+	missing := webObservation(Suite{}, item, AgentSpec{ID: "candidate"}, 1, map[string]any{"get": map[string]any{"status": "completed", "tool_call_count": json.Number("2"), "usage": map[string]any{"tool_calls": json.Number("3"), "human_interventions": json.Number("1")}}})
 	if missing.AgentStatus != RunFailed || missing.Accepted || missing.ErrorCode != "web_observation_invalid" {
 		t.Fatalf("missing human-intervention evidence was accepted: %+v", missing)
 	}

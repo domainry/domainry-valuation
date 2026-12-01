@@ -75,6 +75,9 @@ func TestEnterpriseWebAuthorizedReadMatchesFrozenHTTPCapturePaths(t *testing.T) 
 	if got := stringValue(t, durable, "status"); got != "completed" {
 		t.Fatalf("durable run status = %q, want completed", got)
 	}
+	if durable["tool_call_count"] != float64(0) || objectValue(t, durable, "usage")["tool_calls"] != float64(1) {
+		t.Fatalf("read execution layers were not reported separately: %#v", durable)
+	}
 	structured := objectValue(t, durable, "structured_result")
 	if structured["answer_value"] != "720" || structured["evidence_ref"] != "quota_snapshot:dev-qs-104" || structured["unverified_claim_count"] != float64(0) {
 		t.Fatalf("durable structured_result does not match frozen captures: %#v", structured)

@@ -1040,9 +1040,19 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			want: "human-intervention evidence",
 		},
 		{
-			name: "duplicate tool call evidence step",
+			name: "duplicate tool call evidence source",
 			change: func(suite *Suite) {
-				suite.Cases[0].WebObservation.ToolCallEvidence = append(suite.Cases[0].WebObservation.ToolCallEvidence, WebMetricEvidence{StepID: "get", Path: "run.usage.tool_calls"})
+				suite.Cases[0].WebObservation.ToolCallEvidence = append(suite.Cases[0].WebObservation.ToolCallEvidence, suite.Cases[0].WebObservation.ToolCallEvidence[0])
+			},
+			want: "tool-call evidence",
+		},
+		{
+			name: "too many tool call evidence paths on one step",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebObservation.ToolCallEvidence = append(suite.Cases[0].WebObservation.ToolCallEvidence,
+					WebMetricEvidence{StepID: "get", Path: "run.usage.tool_calls"},
+					WebMetricEvidence{StepID: "get", Path: "run.metrics.tool_calls"},
+				)
 			},
 			want: "tool-call evidence",
 		},

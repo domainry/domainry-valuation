@@ -75,6 +75,11 @@ not rewrite actual-execution efficiency from model output when permissions,
 retries or idempotency suppress an execution. The release gate re-derives
 `model_tool_calls` from the sealed tape; executed `tool_calls` remains
 product-observed until a fully external tool-execution boundary is available.
+The V02 Enterprise Web method composes that product observation from both
+durable execution layers: conversation-loop `usage.tool_calls` and the outer
+interactive business-route `tool_call_count`. Async cases add their durable
+task counter. This prevents successful reads from appearing as zero executed
+tools without conflating terminal control calls with business execution.
 Every case/repetition is also paired by identity: a Candidate loss where the
 baseline succeeds is counted separately and cannot be cancelled by a Candidate
 win on another task. Human intervention is an absolute candidate limit.

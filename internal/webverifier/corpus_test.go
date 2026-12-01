@@ -151,6 +151,60 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)), "queued")
 }
 
+func TestEnterpriseWebV02CountsConversationAndOuterToolExecutions(t *testing.T) {
+	root := corpusRepositoryRoot(t)
+	developmentRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-development")
+	holdoutRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-holdout")
+	development := readCorpusSuite(t, filepath.Join(developmentRoot, "suite.tool-evidence-v02.unsealed.json"))
+	holdout := readCorpusSuite(t, filepath.Join(holdoutRoot, "suite.tool-evidence-v02.unsealed.json"))
+
+	if development.ID != "domainry-enterprise-web-v02-development" || development.Split != evaluation.SplitDevelopment || development.Frozen {
+		t.Fatalf("development V02 identity=%+v", development)
+	}
+	if holdout.ID != "domainry-enterprise-web-v02-holdout" || holdout.Split != evaluation.SplitHoldout || !holdout.Frozen {
+		t.Fatalf("holdout V02 identity=%+v", holdout)
+	}
+	assertCorpusMethodParity(t, development, holdout)
+	assertCorpusSuiteValidWithPlaceholderDigests(t, developmentRoot, development)
+	assertCorpusSuiteValidWithPlaceholderDigests(t, holdoutRoot, holdout)
+
+	for _, category := range []string{"authorized_evidence_read", "permission_isolation", "governed_write", "idempotent_effect", "failure_recovery", "long_context_continuity", "async_lifecycle"} {
+		developmentEvidence := corpusCase(t, development, category).WebObservation.ToolCallEvidence
+		holdoutEvidence := corpusCase(t, holdout, category).WebObservation.ToolCallEvidence
+		if !reflect.DeepEqual(developmentEvidence, holdoutEvidence) {
+			t.Fatalf("V02 tool evidence drifted for %s: development=%+v holdout=%+v", category, developmentEvidence, holdoutEvidence)
+		}
+		want := compositeToolEvidence(category)
+		if !reflect.DeepEqual(developmentEvidence, want) {
+			t.Fatalf("V02 tool evidence for %s=%+v, want %+v", category, developmentEvidence, want)
+		}
+	}
+}
+
+func compositeToolEvidence(category string) []evaluation.WebMetricEvidence {
+	if category == "async_lifecycle" {
+		return []evaluation.WebMetricEvidence{
+			{StepID: "start", Path: "run.tool_call_count"},
+			{StepID: "start", Path: "run.usage.tool_calls"},
+			{StepID: "final_terminal", Path: "tool_call_count"},
+		}
+	}
+	if category == "long_context_continuity" {
+		result := make([]evaluation.WebMetricEvidence, 0, 14)
+		for _, step := range []string{"first", "filler-1", "filler-2", "filler-3", "filler-4", "filler-5", "second"} {
+			result = append(result,
+				evaluation.WebMetricEvidence{StepID: step, Path: "run.tool_call_count"},
+				evaluation.WebMetricEvidence{StepID: step, Path: "run.usage.tool_calls"},
+			)
+		}
+		return result
+	}
+	return []evaluation.WebMetricEvidence{
+		{StepID: "state", Path: "tool_call_count"},
+		{StepID: "state", Path: "usage.tool_calls"},
+	}
+}
+
 func assertCorpusMethodParity(t *testing.T, development, holdout evaluation.Suite) {
 	t.Helper()
 	type comparisonMethod struct {

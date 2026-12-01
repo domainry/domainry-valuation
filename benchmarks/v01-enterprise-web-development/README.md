@@ -63,6 +63,14 @@ evaluation-owned product adapter. Only a sealed record-mode matrix is a
 measured product result; source inspection, adapter builds and unit tests are
 not benchmark evidence.
 
+`suite.tool-evidence-v02.unsealed.json` is the next release-method template.
+It preserves the V01 tasks, model, budgets and gates, but fixes executed-tool
+accounting across the two real Harness layers: each interactive turn contributes
+the conversation loop's `usage.tool_calls` plus the outer business-route
+`tool_call_count`; asynchronous work additionally contributes its durable task
+counter. Terminal control calls are not counted as executed business tools.
+The V01 suite and its recorded baseline remain unchanged for replay and audit.
+
 `model.deepseek-flash.json` is an optional, independently frozen model profile.
 Pass it to `seal -model-profile` to produce a standalone DeepSeek suite with
 the same tasks, agents, budgets and gates. It uses the Verdent gateway

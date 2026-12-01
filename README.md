@@ -77,9 +77,10 @@ The first contract freezes:
   is sealed from provider traffic, while the latter remains the value used by
   the frozen tool-execution budget. Every Enterprise Web case must bind both
   executed `tool_calls` and `human_interventions` to explicit durable-run
-  response evidence. The evaluator sums the declared unique response steps,
-  rejects duplicate step declarations, and fails the observation when any
-  value is missing, malformed or overflows. An idempotent replay of the same
+  response evidence. The evaluator sums the declared unique step/path sources,
+  permits at most two distinct counter paths per response step, rejects exact
+  duplicate sources, and fails the observation when any value is missing,
+  malformed or overflows. An idempotent replay of the same
   durable run is declared once so the gate cannot double count it.
 
 Efficiency gates never compare successful work with an arm that stopped early.
