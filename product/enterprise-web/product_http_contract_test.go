@@ -438,6 +438,92 @@ func TestEnterpriseWebAsyncTaskWaitsForApprovalAndCancelsCleanly(t *testing.T) {
 	product.stop(t)
 }
 
+func TestEnterpriseWebParentDelegationCancellationInvalidatesOnlyItsSubtree(t *testing.T) {
+	var modelCalls atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		modelCalls.Add(1)
+		http.Error(writer, "delegation cancellation contract must not call the model", http.StatusConflict)
+	}))
+	defer model.Close()
+	product := startEnterpriseProduct(t, "authorized-evidence-read", "admin@example.com", "Domainry!123", model.URL)
+
+	createExternalAgent := func(clientID, name string) map[string]any {
+		t.Helper()
+		return product.request(t, http.MethodPost, "/api/agent/agents", clientID, map[string]any{
+			"client_id": clientID, "name": name, "description": "HTTP cancellation contract fixture",
+			"instructions": "Hold accepted delegated work until the external worker claims it.",
+			"tools":        []any{}, "skill_keys": []any{}, "enabled": true, "max_concurrent": 2,
+			"external": map[string]any{
+				"protocol": "domainry-peer", "version": "1",
+				"capabilities": map[string]any{"cancellation": true, "resume": true, "execution_details": true},
+			},
+		})
+	}
+	parentAgent := createExternalAgent("cascade-parent-agent", "Cascade parent")
+	childAgent := createExternalAgent("cascade-child-agent", "Cascade child")
+	source := product.request(t, http.MethodPost, "/api/agent/conversations", "cascade-source", map[string]any{
+		"client_id": "cascade-source", "title": "Delegation cancellation contract",
+	})
+
+	createDelegation := func(clientID, conversationID, agentID, goal string) map[string]any {
+		t.Helper()
+		return product.request(t, http.MethodPost, "/api/agent/delegations", clientID, map[string]any{
+			"client_id": clientID, "conversation_id": conversationID, "agent_id": agentID,
+			"purpose": "Verify durable dependency-scoped cancellation",
+			"brief": map[string]any{
+				"version": 1, "goal": goal, "deliverable": goal + " result", "audience": "evaluator",
+				"constraints": []any{}, "completion_conditions": []any{"Return only after the external worker is released."}, "assumptions": []any{},
+			},
+			"input":  "Remain pending so cancellation is observable through the public contract.",
+			"budget": map[string]any{"max_steps": 8, "max_tool_calls": 8, "max_output_bytes": 8192, "timeout_seconds": 60},
+		})
+	}
+	parent := createDelegation("cascade-parent", stringValue(t, source, "id"), stringValue(t, parentAgent, "id"), "Parent work")
+	child := createDelegation("cascade-child", stringValue(t, parent, "conversation_id"), stringValue(t, childAgent, "id"), "Dependent child work")
+	independent := createDelegation("cascade-independent", stringValue(t, source, "id"), stringValue(t, childAgent, "id"), "Independent work")
+
+	dependencies := arrayValue(t, child, "dependencies")
+	if len(dependencies) != 1 {
+		t.Fatalf("child dependency count = %d, want 1: %#v", len(dependencies), child)
+	}
+	dependency, ok := dependencies[0].(map[string]any)
+	if !ok || dependency["delegation_id"] != parent["id"] {
+		t.Fatalf("child did not freeze its parent dependency: %#v", dependencies)
+	}
+	for label, delegation := range map[string]map[string]any{"parent": parent, "child": child, "independent": independent} {
+		if delegation["status"] != "accepted" || objectValue(t, delegation, "task")["status"] != "queued" {
+			t.Fatalf("%s delegation was not pending before cancellation: %#v", label, delegation)
+		}
+	}
+
+	product.request(t, http.MethodPost, "/api/agent/delegations/"+stringValue(t, parent, "id")+"/decisions", "cancel-cascade-parent", map[string]any{
+		"client_id": "cancel-cascade-parent", "expected_revision": parent["revision"],
+		"action": "cancel", "reason": "Verify that cancellation stops only the dependency subtree.",
+	})
+	currentParent := product.request(t, http.MethodGet, "/api/agent/delegations/"+stringValue(t, parent, "id"), "", nil)
+	currentChild := product.request(t, http.MethodGet, "/api/agent/delegations/"+stringValue(t, child, "id"), "", nil)
+	currentIndependent := product.request(t, http.MethodGet, "/api/agent/delegations/"+stringValue(t, independent, "id"), "", nil)
+
+	if currentParent["status"] != "cancelled" || objectValue(t, currentParent, "task")["status"] != "cancelled" {
+		t.Fatalf("parent cancellation was not durable: %#v", currentParent)
+	}
+	pending := arrayValue(t, currentChild, "pending_changes")
+	if currentChild["status"] != "needs_update" || objectValue(t, currentChild, "task")["status"] != "cancelled" || len(pending) != 1 {
+		t.Fatalf("dependent child remained runnable or lost its invalidation record: %#v", currentChild)
+	}
+	change, ok := pending[0].(map[string]any)
+	if !ok || change["source_delegation_id"] != parent["id"] {
+		t.Fatalf("child invalidation does not identify the cancelled parent: %#v", pending)
+	}
+	if currentIndependent["status"] != "accepted" || objectValue(t, currentIndependent, "task")["status"] != "queued" || len(optionalArrayValue(t, currentIndependent, "pending_changes")) != 0 {
+		t.Fatalf("parent cancellation leaked into independent work: %#v", currentIndependent)
+	}
+	if modelCalls.Load() != 0 {
+		t.Fatalf("delegation cancellation invoked the model %d times", modelCalls.Load())
+	}
+	product.stop(t)
+}
+
 type runningEnterpriseProduct struct {
 	baseURL, token, workspaceID string
 	client                      *http.Client
@@ -1283,6 +1369,14 @@ func arrayValue(t *testing.T, value map[string]any, key string) []any {
 		t.Fatalf("%s is not an array in %#v", key, value)
 	}
 	return result
+}
+
+func optionalArrayValue(t *testing.T, value map[string]any, key string) []any {
+	t.Helper()
+	if value[key] == nil {
+		return nil
+	}
+	return arrayValue(t, value, key)
 }
 
 func stringValue(t *testing.T, value map[string]any, key string) string {

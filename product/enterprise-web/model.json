@@ -134,6 +134,8 @@
         "privileged_access_review.read;all", "privileged_access_review.update;all", "privileged_access_review.submit_review;all",
         "agent.tasks.list;all", "agent.tasks.get;all", "agent.tasks.cancel;all", "agent.tasks.retry;all",
         "agent.tasks.reconcile;all", "agent.tasks.resolve;all",
+        "agent.collaboration.configure;all", "agent.collaboration.initiate;all", "agent.collaboration.view;all",
+        "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.execution_read;all",
         "agent.conversation_tools.business_catalog;all", "agent.conversation_tools.query_records;all",
         "agent.conversation_tools.get_record;all", "agent.conversation_tools.query_related_records;all",
         "audit.business.read;all", "audit.governance.read;all"
