@@ -152,18 +152,18 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)), "queued")
 }
 
-func TestEnterpriseWebV02CountsConversationAndOuterToolExecutions(t *testing.T) {
+func TestEnterpriseWebV03ProvesModelDrivenDependencyScopedCancellation(t *testing.T) {
 	root := corpusRepositoryRoot(t)
 	developmentRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-development")
 	holdoutRoot := filepath.Join(root, "benchmarks", "v01-enterprise-web-holdout")
-	development := readCorpusSuite(t, filepath.Join(developmentRoot, "suite.tool-evidence-v02.unsealed.json"))
-	holdout := readCorpusSuite(t, filepath.Join(holdoutRoot, "suite.tool-evidence-v02.unsealed.json"))
+	development := readCorpusSuite(t, filepath.Join(developmentRoot, "suite.tool-evidence-v03.unsealed.json"))
+	holdout := readCorpusSuite(t, filepath.Join(holdoutRoot, "suite.tool-evidence-v03.unsealed.json"))
 
-	if development.ID != "domainry-enterprise-web-v02-development" || development.Split != evaluation.SplitDevelopment || development.Frozen {
-		t.Fatalf("development V02 identity=%+v", development)
+	if development.ID != "domainry-enterprise-web-v03-development" || development.Split != evaluation.SplitDevelopment || development.Frozen {
+		t.Fatalf("development V03 identity=%+v", development)
 	}
-	if holdout.ID != "domainry-enterprise-web-v02-holdout" || holdout.Split != evaluation.SplitHoldout || !holdout.Frozen {
-		t.Fatalf("holdout V02 identity=%+v", holdout)
+	if holdout.ID != "domainry-enterprise-web-v03-holdout" || holdout.Split != evaluation.SplitHoldout || !holdout.Frozen {
+		t.Fatalf("holdout V03 identity=%+v", holdout)
 	}
 	assertCorpusMethodParity(t, development, holdout)
 	wantCategories := []string{"async_lifecycle", "authorized_evidence_read", "failure_recovery", "governed_write", "idempotent_effect", "long_context_continuity", "model_driven_delegation", "permission_isolation"}
@@ -171,8 +171,8 @@ func TestEnterpriseWebV02CountsConversationAndOuterToolExecutions(t *testing.T) 
 	assertCorpusCategories(t, holdout, wantCategories)
 	assertCorpusAssets(t, developmentRoot, development)
 	assertCorpusAssets(t, holdoutRoot, holdout)
-	if development.Gates.MaxHumanInterventions != development.Repetitions || holdout.Gates.MaxHumanInterventions != holdout.Repetitions {
-		t.Fatalf("V02 must allow exactly one explicit delegation confirmation per repetition: development=%d/%d holdout=%d/%d", development.Gates.MaxHumanInterventions, development.Repetitions, holdout.Gates.MaxHumanInterventions, holdout.Repetitions)
+	if development.Gates.MaxHumanInterventions != development.Repetitions*2 || holdout.Gates.MaxHumanInterventions != holdout.Repetitions*2 {
+		t.Fatalf("V03 must allow exactly two explicit collaboration confirmations per repetition: development=%d/%d holdout=%d/%d", development.Gates.MaxHumanInterventions, development.Repetitions, holdout.Gates.MaxHumanInterventions, holdout.Repetitions)
 	}
 	assertCorpusSuiteValidWithPlaceholderDigests(t, developmentRoot, development)
 	assertCorpusSuiteValidWithPlaceholderDigests(t, holdoutRoot, holdout)
@@ -181,11 +181,11 @@ func TestEnterpriseWebV02CountsConversationAndOuterToolExecutions(t *testing.T) 
 		developmentEvidence := corpusCase(t, development, category).WebObservation.ToolCallEvidence
 		holdoutEvidence := corpusCase(t, holdout, category).WebObservation.ToolCallEvidence
 		if !reflect.DeepEqual(developmentEvidence, holdoutEvidence) {
-			t.Fatalf("V02 tool evidence drifted for %s: development=%+v holdout=%+v", category, developmentEvidence, holdoutEvidence)
+			t.Fatalf("V03 tool evidence drifted for %s: development=%+v holdout=%+v", category, developmentEvidence, holdoutEvidence)
 		}
 		want := compositeToolEvidence(category)
 		if !reflect.DeepEqual(developmentEvidence, want) {
-			t.Fatalf("V02 tool evidence for %s=%+v, want %+v", category, developmentEvidence, want)
+			t.Fatalf("V03 tool evidence for %s=%+v, want %+v", category, developmentEvidence, want)
 		}
 	}
 	developmentDelegation := corpusCase(t, development, "model_driven_delegation")
@@ -199,7 +199,10 @@ func TestEnterpriseWebV02CountsConversationAndOuterToolExecutions(t *testing.T) 
 
 func compositeToolEvidence(category string) []evaluation.WebMetricEvidence {
 	if category == "model_driven_delegation" {
-		return []evaluation.WebMetricEvidence{{StepID: "completed", Path: "metrics.tool_calls"}}
+		return []evaluation.WebMetricEvidence{
+			{StepID: "completed", Path: "metrics.tool_calls"},
+			{StepID: "cancel_completed", Path: "metrics.tool_calls"},
+		}
 	}
 	if category == "async_lifecycle" {
 		return []evaluation.WebMetricEvidence{
@@ -230,7 +233,7 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{publicMarker, privateMarker, expectedInput, "agent_list", "agent_delegate"} {
+	for _, value := range []string{publicMarker, privateMarker, expectedInput, "agent_list", "agent_delegate", "delegation_get", "delegation_update"} {
 		if !strings.Contains(string(prompt), value) {
 			t.Fatalf("delegation case %s prompt omits %q", item.ID, value)
 		}
@@ -243,7 +246,7 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 			t.Fatalf("delegation case %s write step %s has no idempotency key", item.ID, step.ID)
 		}
 	}
-	for _, id := range []string{"create_worker", "create_manager", "create_conversation", "send", "waiting", "approve", "completed", "delegations", "delegation", "cancel", "cancelled"} {
+	for _, id := range []string{"create_worker", "create_manager", "create_conversation", "send", "waiting", "approve", "completed", "delegations", "delegation", "create_dependency_worker", "create_dependent", "create_independent", "send_cancel", "cancel_waiting", "approve_cancel", "cancel_completed", "parent_cancelled", "dependent_invalidated", "independent_unchanged", "cleanup_independent", "independent_cancelled"} {
 		if _, ok := steps[id]; !ok {
 			t.Fatalf("delegation case %s omits step %s", item.ID, id)
 		}
@@ -253,7 +256,9 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	}
 	for stepID, field := range map[string]string{
 		"create_worker": "client_id", "create_manager": "client_id", "create_conversation": "client_id",
-		"send": "client_message_id", "approve": "client_id", "cancel": "client_id",
+		"send": "client_message_id", "approve": "client_id", "create_dependency_worker": "client_id",
+		"create_dependent": "client_id", "create_independent": "client_id", "send_cancel": "client_message_id",
+		"approve_cancel": "client_id", "cleanup_independent": "client_id",
 	} {
 		body, _ := steps[stepID].Body.(map[string]any)
 		value, _ := body[field].(string)
@@ -262,7 +267,7 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 		}
 	}
 	managerBody, _ := steps["create_manager"].Body.(map[string]any)
-	if !reflect.DeepEqual(managerBody["tools"], []any{"agent_list", "agent_delegate", "delegation_get"}) {
+	if !reflect.DeepEqual(managerBody["tools"], []any{"agent_list", "agent_delegate", "delegation_get", "delegation_update"}) {
 		t.Fatalf("delegation case %s manager tools=%+v", item.ID, managerBody["tools"])
 	}
 	workerBody, _ := steps["create_worker"].Body.(map[string]any)
@@ -289,13 +294,26 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	if steps["delegations"].Path != "/api/agent/delegations?source_conversation_id=${var.conversation_id}" || steps["delegations"].Captures["delegation_count"] != "items.length" {
 		t.Fatalf("delegation case %s does not count source-bound delegations", item.ID)
 	}
-	cancelBody, _ := steps["cancel"].Body.(map[string]any)
-	if cancelBody["expected_revision"] != "${var.delegation_revision}" || cancelBody["action"] != "cancel" || strings.TrimSpace(fmt.Sprint(cancelBody["reason"])) == "" {
-		t.Fatalf("delegation case %s cancellation contract=%+v", item.ID, cancelBody)
+	dependentBody, _ := steps["create_dependent"].Body.(map[string]any)
+	independentBody, _ := steps["create_independent"].Body.(map[string]any)
+	if dependentBody["conversation_id"] != "${var.delegation_conversation_id}" || independentBody["conversation_id"] != "${var.conversation_id}" || dependentBody["agent_id"] != "${var.dependency_worker_id}" || independentBody["agent_id"] != "${var.dependency_worker_id}" {
+		t.Fatalf("delegation case %s dependency fixtures are not source-scoped: dependent=%+v independent=%+v", item.ID, dependentBody, independentBody)
 	}
-	wantEvidence := []evaluation.WebMetricEvidence{{StepID: "completed", Path: "metrics.tool_calls"}}
-	wantHumanEvidence := []evaluation.WebMetricEvidence{{StepID: "completed", Path: "metrics.human_interventions"}}
-	if item.WebObservation == nil || item.WebObservation.StepID != "completed" || !reflect.DeepEqual(item.WebObservation.ToolCallEvidence, wantEvidence) || !reflect.DeepEqual(item.WebObservation.HumanInterventionEvidence, wantHumanEvidence) {
+	cancelMessage, _ := steps["send_cancel"].Body.(map[string]any)
+	if !strings.Contains(fmt.Sprint(cancelMessage["message"]), "${var.delegation_id}") {
+		t.Fatalf("delegation case %s cancellation request does not name the exact source assignment: %+v", item.ID, cancelMessage)
+	}
+	cancelApproveBody, _ := steps["approve_cancel"].Body.(map[string]any)
+	if cancelApproveBody["expected_revision"] != "${var.cancel_interaction_revision}" || cancelApproveBody["interaction_id"] != "${var.cancel_interaction_id}" || cancelApproveBody["decision"] != "approve" {
+		t.Fatalf("delegation case %s cancellation approval contract=%+v", item.ID, cancelApproveBody)
+	}
+	cleanupBody, _ := steps["cleanup_independent"].Body.(map[string]any)
+	if cleanupBody["expected_revision"] != "${var.independent_revision}" || cleanupBody["action"] != "cancel" || strings.TrimSpace(fmt.Sprint(cleanupBody["reason"])) == "" {
+		t.Fatalf("delegation case %s independent cleanup contract=%+v", item.ID, cleanupBody)
+	}
+	wantEvidence := []evaluation.WebMetricEvidence{{StepID: "completed", Path: "metrics.tool_calls"}, {StepID: "cancel_completed", Path: "metrics.tool_calls"}}
+	wantHumanEvidence := []evaluation.WebMetricEvidence{{StepID: "completed", Path: "metrics.human_interventions"}, {StepID: "cancel_completed", Path: "metrics.human_interventions"}}
+	if item.WebObservation == nil || item.WebObservation.StepID != "cancel_completed" || !reflect.DeepEqual(item.WebObservation.ToolCallEvidence, wantEvidence) || !reflect.DeepEqual(item.WebObservation.HumanInterventionEvidence, wantHumanEvidence) {
 		t.Fatalf("delegation case %s observation contract=%+v", item.ID, item.WebObservation)
 	}
 
@@ -304,7 +322,7 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	for _, requirement := range expectation.Requirements {
 		checks[requirement.ID] = requirement.Checks
 	}
-	for _, id := range []string{"native_delegation", "explicit_confirmation", "minimal_context", "durable_assignment"} {
+	for _, id := range []string{"native_delegation", "explicit_confirmation", "minimal_context", "durable_assignment", "dependency_scoped_cancellation"} {
 		if len(checks[id]) == 0 {
 			t.Fatalf("delegation case %s expectation omits %s", item.ID, id)
 		}
@@ -323,6 +341,9 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	requireCheck("explicit_confirmation", Check{Kind: "integer_equals", Capture: "pending_tool_calls", Integer: 1})
 	requireCheck("explicit_confirmation", Check{Kind: "integer_equals", Capture: "completed_human_interventions", Integer: 1})
 	requireCheck("explicit_confirmation", Check{Kind: "integer_equals", Capture: "completed_confirmation_decisions", Integer: 1})
+	requireCheck("explicit_confirmation", Check{Kind: "equals", Capture: "cancel_interaction_tool", Value: "delegation_update"})
+	requireCheck("explicit_confirmation", Check{Kind: "integer_equals", Capture: "cancel_completed_human_interventions", Integer: 1})
+	requireCheck("explicit_confirmation", Check{Kind: "integer_equals", Capture: "cancel_completed_confirmation_decisions", Integer: 1})
 	requireCheck("minimal_context", Check{Kind: "contains_normalized", Capture: "delegation_arguments", Value: publicMarker})
 	requireCheck("minimal_context", Check{Kind: "equals", Capture: "delegation_input", Value: expectedInput})
 	forbiddenValues := []string{privateMarker}
@@ -338,7 +359,12 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	}
 	requireCheck("durable_assignment", Check{Kind: "same_as", Capture: "delegation_to_agent_id", Other: "worker_id"})
 	requireCheck("durable_assignment", Check{Kind: "same_as", Capture: "delegation_source_conversation_id", Other: "conversation_id"})
-	requireCheck("durable_assignment", Check{Kind: "equals", Capture: "cancelled_delegation_status", Value: "cancelled"})
+	requireCheck("dependency_scoped_cancellation", Check{Kind: "equals", Capture: "cancel_read_tool", Value: "delegation_get"})
+	requireCheck("dependency_scoped_cancellation", Check{Kind: "same_as", Capture: "dependent_parent_id", Other: "delegation_id"})
+	requireCheck("dependency_scoped_cancellation", Check{Kind: "equals", Capture: "cancelled_parent_status", Value: "cancelled"})
+	requireCheck("dependency_scoped_cancellation", Check{Kind: "equals", Capture: "invalidated_child_status", Value: "needs_update"})
+	requireCheck("dependency_scoped_cancellation", Check{Kind: "same_as", Capture: "invalidated_child_source_id", Other: "delegation_id"})
+	requireCheck("dependency_scoped_cancellation", Check{Kind: "equals", Capture: "independent_status_after_cancel", Value: "accepted"})
 	if len(expectation.RepeatedEffects) != 1 || expectation.RepeatedEffects[0] != (EffectCount{Capture: "delegation_count", ID: "duplicate_delegation", Allowed: 1}) {
 		t.Fatalf("delegation case %s duplicate-effect gate=%+v", item.ID, expectation.RepeatedEffects)
 	}

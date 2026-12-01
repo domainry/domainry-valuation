@@ -47,7 +47,7 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 			t.Fatalf("workspace_admin must exercise the public delegation lifecycle; missing %q in %v", permission, workspaceAdmin.Permissions)
 		}
 	}
-	for _, permission := range []string{"agent.conversations.respond;all", "agent.conversation_tools.agent_list;all", "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all"} {
+	for _, permission := range []string{"agent.conversations.respond;all", "agent.conversation_tools.agent_list;all", "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all", "agent.conversation_tools.delegation_update;all"} {
 		if !contains(workspaceAdmin.Permissions, permission) {
 			t.Fatalf("workspace_admin must exercise model-driven delegation; missing %q in %v", permission, workspaceAdmin.Permissions)
 		}

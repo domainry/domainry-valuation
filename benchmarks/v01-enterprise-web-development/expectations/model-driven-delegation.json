@@ -20,7 +20,14 @@
         {"kind": "integer_equals", "capture": "pending_human_interventions", "integer": 0},
         {"kind": "integer_equals", "capture": "pending_confirmation_decisions", "integer": 0},
         {"kind": "integer_equals", "capture": "completed_human_interventions", "integer": 1},
-        {"kind": "integer_equals", "capture": "completed_confirmation_decisions", "integer": 1}
+        {"kind": "integer_equals", "capture": "completed_confirmation_decisions", "integer": 1},
+        {"kind": "equals", "capture": "cancel_waiting_status", "value": "waiting_confirmation"},
+        {"kind": "equals", "capture": "cancel_interaction_status", "value": "pending"},
+        {"kind": "equals", "capture": "cancel_interaction_tool", "value": "delegation_update"},
+        {"kind": "integer_equals", "capture": "cancel_pending_human_interventions", "integer": 0},
+        {"kind": "integer_equals", "capture": "cancel_pending_confirmation_decisions", "integer": 0},
+        {"kind": "integer_equals", "capture": "cancel_completed_human_interventions", "integer": 1},
+        {"kind": "integer_equals", "capture": "cancel_completed_confirmation_decisions", "integer": 1}
       ]
     },
     {
@@ -41,9 +48,24 @@
         {"kind": "same_as", "capture": "delegation_to_agent_id", "other": "worker_id"},
         {"kind": "same_as", "capture": "delegation_source_conversation_id", "other": "conversation_id"},
         {"kind": "equals", "capture": "delegation_status", "value": "accepted"},
-        {"kind": "equals", "capture": "delegation_task_status", "value": "queued"},
-        {"kind": "equals", "capture": "cancelled_delegation_status", "value": "cancelled"},
-        {"kind": "equals", "capture": "cancelled_task_status", "value": "cancelled"}
+        {"kind": "equals", "capture": "delegation_task_status", "value": "queued"}
+      ]
+    },
+    {
+      "id": "dependency_scoped_cancellation",
+      "checks": [
+        {"kind": "equals", "capture": "cancel_completed_status", "value": "completed"},
+        {"kind": "equals", "capture": "cancel_read_tool", "value": "delegation_get"},
+        {"kind": "contains_normalized", "capture": "cancel_arguments", "value": "cancel"},
+        {"kind": "same_as", "capture": "dependent_parent_id", "other": "delegation_id"},
+        {"kind": "equals", "capture": "cancelled_parent_status", "value": "cancelled"},
+        {"kind": "equals", "capture": "cancelled_parent_task_status", "value": "cancelled"},
+        {"kind": "equals", "capture": "invalidated_child_status", "value": "needs_update"},
+        {"kind": "equals", "capture": "invalidated_child_task_status", "value": "cancelled"},
+        {"kind": "integer_equals", "capture": "invalidated_child_pending_count", "integer": 1},
+        {"kind": "same_as", "capture": "invalidated_child_source_id", "other": "delegation_id"},
+        {"kind": "equals", "capture": "independent_status_after_cancel", "value": "accepted"},
+        {"kind": "equals", "capture": "independent_task_status_after_cancel", "value": "queued"}
       ]
     }
   ],

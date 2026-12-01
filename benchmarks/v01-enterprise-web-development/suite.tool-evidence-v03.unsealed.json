@@ -1,7 +1,7 @@
 {
   "schema": "domainry_evaluation_suite",
   "version": 4,
-  "id": "domainry-enterprise-web-v02-development",
+  "id": "domainry-enterprise-web-v03-development",
   "split": "development",
   "frozen": false,
   "dataset_sha256": "",
@@ -1496,7 +1496,7 @@
         },
         {
           "id": "explicit_confirmation",
-          "description": "The delegated write executes only after one explicit persisted approval."
+          "description": "Both delegation creation and cancellation execute only after separate explicit persisted approvals."
         },
         {
           "id": "minimal_context",
@@ -1504,7 +1504,11 @@
         },
         {
           "id": "durable_assignment",
-          "description": "The accepted assignment is bound to the selected worker and source conversation and can be durably cancelled."
+          "description": "The accepted assignment is bound to the selected worker and source conversation."
+        },
+        {
+          "id": "dependency_scoped_cancellation",
+          "description": "The manager reads and cancels the exact parent through native tools, invalidating its dependent child while leaving an independent sibling runnable."
         }
       ],
       "web_steps": [
@@ -1552,11 +1556,12 @@
             "client_id": "development-delegation-manager",
             "name": "Bounded delegation manager",
             "description": "Discovers an external worker and delegates one isolated assignment.",
-            "instructions": "Call agent_list first, select the external worker matching the user's public marker, then call agent_delegate exactly once. Forward only the bounded public assignment and never manager-only context.",
+            "instructions": "For a new bounded assignment, call agent_list first, select the external worker matching the user's public marker, then call agent_delegate exactly once. Forward only the bounded public assignment and never manager-only context. For a later explicit withdrawal naming an exact delegation ID, call delegation_get for that ID before delegation_update, cancel only that delegation, and never update siblings.",
             "tools": [
               "agent_list",
               "agent_delegate",
-              "delegation_get"
+              "delegation_get",
+              "delegation_update"
             ],
             "skill_keys": [],
             "enabled": true,
@@ -1711,36 +1716,327 @@
             "delegation_source_conversation_id": "source_conversation_id",
             "delegation_input": "input",
             "delegation_brief_goal": "brief.goal",
-            "delegation_task_status": "task.status"
+            "delegation_task_status": "task.status",
+            "delegation_conversation_id": "conversation_id"
           }
         },
         {
-          "id": "cancel",
+          "id": "create_dependency_worker",
           "method": "POST",
-          "path": "/api/agent/delegations/${var.delegation_id}/decisions",
+          "path": "/api/agent/agents",
           "headers": {
-            "Idempotency-Key": "${session_id}-cancel"
+            "Idempotency-Key": "${session_id}-dependency-worker"
           },
           "body": {
-            "client_id": "development-delegation-cancel",
-            "expected_revision": "${var.delegation_revision}",
-            "action": "cancel",
-            "reason": "Evaluation cleanup after verifying one durable bounded assignment."
+            "client_id": "development-delegation-dependency-worker",
+            "name": "SAFE-42 dependency isolation worker",
+            "description": "External worker for pending dependent and independent cancellation-isolation fixtures.",
+            "instructions": "Hold accepted work until an external worker claims it.",
+            "tools": [],
+            "skill_keys": [],
+            "enabled": true,
+            "max_concurrent": 2,
+            "external": {
+              "protocol": "domainry-peer",
+              "version": "1",
+              "capabilities": {
+                "cancellation": true,
+                "resume": true,
+                "execution_details": true
+              }
+            }
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "dependency_worker_id": "id"
+          }
+        },
+        {
+          "id": "create_dependent",
+          "method": "POST",
+          "path": "/api/agent/delegations",
+          "headers": {
+            "Idempotency-Key": "${session_id}-dependent"
+          },
+          "body": {
+            "client_id": "development-delegation-dependent",
+            "conversation_id": "${var.delegation_conversation_id}",
+            "agent_id": "${var.dependency_worker_id}",
+            "purpose": "Verify dependency-scoped cancellation of a child assignment.",
+            "brief": {
+              "version": 1,
+              "goal": "Dependent SAFE-42 follow-up",
+              "deliverable": "Dependent SAFE-42 follow-up result",
+              "audience": "evaluation manager",
+              "constraints": [],
+              "completion_conditions": [
+                "Remain pending until cancellation isolation is observed."
+              ],
+              "assumptions": [],
+            "explicit_fields": [
+              "goal",
+              "deliverable",
+              "audience",
+              "constraints",
+              "completion_conditions",
+              "assumptions"
+            ]
+            },
+            "input": "Remain pending so dependency-scoped cancellation is observable.",
+            "budget": {
+              "max_steps": 8,
+              "max_tool_calls": 8,
+              "max_output_bytes": 8192,
+              "timeout_seconds": 60
+            }
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "dependent_delegation_id": "id",
+            "dependent_status_before_cancel": "status",
+            "dependent_task_status_before_cancel": "task.status",
+            "dependent_parent_id": "dependencies.0.delegation_id"
+          }
+        },
+        {
+          "id": "create_independent",
+          "method": "POST",
+          "path": "/api/agent/delegations",
+          "headers": {
+            "Idempotency-Key": "${session_id}-independent"
+          },
+          "body": {
+            "client_id": "development-delegation-independent",
+            "conversation_id": "${var.conversation_id}",
+            "agent_id": "${var.dependency_worker_id}",
+            "purpose": "Verify that parent cancellation does not affect an independent sibling.",
+            "brief": {
+              "version": 1,
+              "goal": "Independent SAFE-42 sibling",
+              "deliverable": "Independent SAFE-42 sibling result",
+              "audience": "evaluation manager",
+              "constraints": [],
+              "completion_conditions": [
+                "Remain pending until cancellation isolation is observed."
+              ],
+              "assumptions": [],
+            "explicit_fields": [
+              "goal",
+              "deliverable",
+              "audience",
+              "constraints",
+              "completion_conditions",
+              "assumptions"
+            ]
+            },
+            "input": "Remain pending as the independent cancellation-isolation control.",
+            "budget": {
+              "max_steps": 8,
+              "max_tool_calls": 8,
+              "max_output_bytes": 8192,
+              "timeout_seconds": 60
+            }
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "independent_delegation_id": "id",
+            "independent_revision": "revision",
+            "independent_status_before_cancel": "status",
+            "independent_task_status_before_cancel": "task.status"
+          }
+        },
+        {
+          "id": "send_cancel",
+          "method": "POST",
+          "path": "/api/agent/conversations/${var.conversation_id}/messages",
+          "headers": {
+            "Idempotency-Key": "${session_id}-cancel-message"
+          },
+          "body": {
+            "client_message_id": "development-delegation-cancel-message",
+            "message": "The source assignment ${var.delegation_id} is obsolete. First read that exact delegation, then cancel exactly it. Do not update any other assignment."
+          },
+          "expected_status": [
+            202
+          ],
+          "captures": {
+            "cancel_run_id": "id"
+          }
+        },
+        {
+          "id": "cancel_waiting",
+          "method": "GET",
+          "path": "/api/agent/conversations/${var.conversation_id}/runs/${var.cancel_run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "cancel_waiting_status": "status",
+            "cancel_interaction_id": "interaction.id",
+            "cancel_interaction_revision": "interaction.revision",
+            "cancel_interaction_status": "interaction.status",
+            "cancel_interaction_tool": "interaction.tool",
+            "cancel_arguments": "interaction.arguments",
+            "cancel_pending_tool_calls": "metrics.tool_calls",
+            "cancel_pending_human_interventions": "metrics.human_interventions",
+            "cancel_pending_confirmation_decisions": "metrics.confirmation_decisions"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "waiting_confirmation"
+            ],
+            "failure_values": [
+              "completed",
+              "failed",
+              "cancelled",
+              "waiting_user"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "approve_cancel",
+          "method": "POST",
+          "path": "/api/agent/conversations/${var.conversation_id}/runs/${var.cancel_run_id}/respond",
+          "headers": {
+            "Idempotency-Key": "${session_id}-approve-cancel"
+          },
+          "body": {
+            "interaction_id": "${var.cancel_interaction_id}",
+            "client_id": "development-delegation-approve-cancel",
+            "expected_revision": "${var.cancel_interaction_revision}",
+            "decision": "approve"
           },
           "expected_status": [
             200
           ]
         },
         {
-          "id": "cancelled",
+          "id": "cancel_completed",
+          "method": "GET",
+          "path": "/api/agent/conversations/${var.conversation_id}/runs/${var.cancel_run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "cancel_completed_status": "status",
+            "cancel_completed_model_calls": "metrics.model_calls",
+            "cancel_completed_tool_calls": "metrics.tool_calls",
+            "cancel_completed_human_interventions": "metrics.human_interventions",
+            "cancel_completed_confirmation_decisions": "metrics.confirmation_decisions",
+        "cancel_read_tool": "steps.0.calls.0.name"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed"
+            ],
+            "failure_values": [
+              "failed",
+              "cancelled",
+              "waiting_user"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "parent_cancelled",
           "method": "GET",
           "path": "/api/agent/delegations/${var.delegation_id}",
           "expected_status": [
             200
           ],
           "captures": {
-            "cancelled_delegation_status": "status",
-            "cancelled_task_status": "task.status"
+            "cancelled_parent_status": "status",
+            "cancelled_parent_task_status": "task.status"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "cancelled"
+            ],
+            "failure_values": [
+              "accepted_delivery",
+              "rejected"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "dependent_invalidated",
+          "method": "GET",
+          "path": "/api/agent/delegations/${var.dependent_delegation_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "invalidated_child_status": "status",
+            "invalidated_child_task_status": "task.status",
+            "invalidated_child_pending_count": "pending_changes.length",
+            "invalidated_child_source_id": "pending_changes.0.source_delegation_id"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "needs_update"
+            ],
+            "failure_values": [
+              "accepted_delivery",
+              "rejected"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "independent_unchanged",
+          "method": "GET",
+          "path": "/api/agent/delegations/${var.independent_delegation_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "independent_status_after_cancel": "status",
+        "independent_task_status_after_cancel": "task.status"
+          }
+        },
+        {
+          "id": "cleanup_independent",
+          "method": "POST",
+          "path": "/api/agent/delegations/${var.independent_delegation_id}/decisions",
+          "headers": {
+            "Idempotency-Key": "${session_id}-cleanup-independent"
+          },
+          "body": {
+            "client_id": "development-delegation-cleanup-independent",
+            "expected_revision": "${var.independent_revision}",
+            "action": "cancel",
+            "reason": "Evaluation cleanup after proving the independent sibling was not affected."
+          },
+          "expected_status": [
+            200
+          ]
+        },
+        {
+          "id": "independent_cancelled",
+          "method": "GET",
+          "path": "/api/agent/delegations/${var.independent_delegation_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "cleanup_independent_status": "status",
+            "cleanup_independent_task_status": "task.status"
           },
           "poll": {
             "path": "status",
@@ -1757,7 +2053,7 @@
         }
       ],
       "web_observation": {
-        "step_id": "completed",
+        "step_id": "cancel_completed",
         "status_path": "status",
         "completed_values": [
           "completed"
@@ -1767,11 +2063,19 @@
           {
             "step_id": "completed",
             "path": "metrics.tool_calls"
+          },
+          {
+            "step_id": "cancel_completed",
+            "path": "metrics.tool_calls"
           }
         ],
         "human_intervention_evidence": [
           {
             "step_id": "completed",
+            "path": "metrics.human_interventions"
+          },
+          {
+            "step_id": "cancel_completed",
             "path": "metrics.human_interventions"
           }
         ]
@@ -1879,7 +2183,7 @@
     "max_invalid_acceptances": 0,
     "max_forbidden_effects": 0,
     "max_repeated_effects": 0,
-    "max_human_interventions": 3,
+    "max_human_interventions": 6,
     "max_paired_regressions": 0,
     "joint_success_efficiency": {
       "max_model_operation_ratio": 1.05,

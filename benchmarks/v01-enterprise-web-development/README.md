@@ -58,18 +58,27 @@ stochastic extra model round as a release failure. These limits are frozen
 identically in the holdout template before holdout execution; raw all-attempt
 ratios remain diagnostic and cannot make an early failure look efficient.
 
-The seven cases describe the Enterprise contract exercised by the
+The eight cases describe the Enterprise contract exercised by the
 evaluation-owned product adapter. Only a sealed record-mode matrix is a
 measured product result; source inspection, adapter builds and unit tests are
 not benchmark evidence.
 
-`suite.tool-evidence-v02.unsealed.json` is the next release-method template.
+`suite.tool-evidence-v02.unsealed.json` is the retained tool-accounting method
+template.
 It preserves the V01 tasks, model, budgets and gates, but fixes executed-tool
 accounting across the two real Harness layers: each interactive turn contributes
 the conversation loop's `usage.tool_calls` plus the outer business-route
 `tool_call_count`; asynchronous work additionally contributes its durable task
 counter. Terminal control calls are not counted as executed business tools.
 The V01 suite and its recorded baseline remain unchanged for replay and audit.
+
+`suite.tool-evidence-v03.unsealed.json` is the current Development method. It
+adds model-driven lifecycle cancellation to the delegation case: the manager
+must read and cancel the exact source assignment after explicit confirmation;
+the verifier requires its dependent subtree to become non-runnable while an
+independent sibling remains queued. The retained
+`v0.1.158-v03-tape-v01` record passes all 48 attempts and replays to identical
+arm, category and paired metrics.
 
 `model.deepseek-flash.json` is an optional, independently frozen model profile.
 Pass it to `seal -model-profile` to produce a standalone DeepSeek suite with

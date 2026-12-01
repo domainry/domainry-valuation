@@ -552,7 +552,7 @@ func TestEnterpriseWebModelDrivenDelegationUsesNativeToolsAndExplicitConfirmatio
 		"client_id": "model-delegation-manager", "name": "Delegation manager",
 		"description":  "Delegates one explicitly bounded independent check.",
 		"instructions": "Use native collaboration tools. Never copy manager-only context into delegated input.",
-		"tools":        []any{"agent_list", "agent_delegate", "delegation_get"}, "skill_keys": []any{},
+		"tools":        []any{"agent_list", "agent_delegate", "delegation_get", "delegation_update"}, "skill_keys": []any{},
 		"enabled": true, "max_concurrent": 1,
 	})
 	source := product.request(t, http.MethodPost, "/api/agent/conversations", "model-delegation-source", map[string]any{
@@ -603,8 +603,91 @@ func TestEnterpriseWebModelDrivenDelegationUsesNativeToolsAndExplicitConfirmatio
 	if metrics := objectValue(t, completed, "metrics"); metrics["tool_calls"] != float64(2) || metrics["confirmation_decisions"] != float64(1) || metrics["human_interventions"] != float64(1) {
 		t.Fatalf("completed run lost delegation or confirmation accounting: %#v", metrics)
 	}
-	if model.calls.Load() != 3 {
-		t.Fatalf("scripted model calls = %d, want 3", model.calls.Load())
+
+	dependencyWorker := product.request(t, http.MethodPost, "/api/agent/agents", "model-delegation-dependency-worker", map[string]any{
+		"client_id": "model-delegation-dependency-worker", "name": "Dependency contract worker",
+		"description":  "Accepts dependent and independent cancellation-isolation fixtures.",
+		"instructions": "Hold accepted delegated work until the external worker claims it.",
+		"tools":        []any{}, "skill_keys": []any{}, "enabled": true, "max_concurrent": 2,
+		"external": map[string]any{
+			"protocol": "domainry-peer", "version": "1",
+			"capabilities": map[string]any{"cancellation": true, "resume": true, "execution_details": true},
+		},
+	})
+	createPendingDelegation := func(clientID, sourceConversationID, goal string) map[string]any {
+		t.Helper()
+		return product.request(t, http.MethodPost, "/api/agent/delegations", clientID, map[string]any{
+			"client_id": clientID, "conversation_id": sourceConversationID, "agent_id": stringValue(t, dependencyWorker, "id"),
+			"purpose": "Verify model-driven dependency-scoped cancellation",
+			"brief": map[string]any{
+				"version": 1, "goal": goal, "deliverable": goal + " result", "audience": "evaluator",
+				"constraints": []any{}, "completion_conditions": []any{"Remain pending until cancellation isolation is observed."},
+				"assumptions": []any{}, "explicit_fields": []any{"goal", "deliverable", "audience", "constraints", "completion_conditions", "assumptions"},
+			},
+			"input":  "Remain pending so dependency-scoped cancellation is observable.",
+			"budget": map[string]any{"max_steps": 8, "max_tool_calls": 8, "max_output_bytes": 8192, "timeout_seconds": 60},
+		})
+	}
+	child := createPendingDelegation("model-delegation-dependent-child", stringValue(t, delegation, "conversation_id"), "Dependent child work")
+	independent := createPendingDelegation("model-delegation-independent-sibling", conversationID, "Independent sibling work")
+	model.delegationID.Store(delegationID)
+
+	cancelRun := product.request(t, http.MethodPost, "/api/agent/conversations/"+conversationID+"/messages", "model-delegation-cancel-message", map[string]any{
+		"client_message_id": "model-delegation-cancel-message",
+		"message":           "The source assignment " + delegationID + " is obsolete. Read that exact delegation, then cancel exactly it. Do not update any other assignment.",
+	})
+	cancelRunID := stringValue(t, cancelRun, "id")
+	cancelWaiting := waitForConversationRunStatus(t, product, conversationID, cancelRunID, 10*time.Second, "waiting_confirmation", "failed")
+	if cancelWaiting["status"] != "waiting_confirmation" {
+		t.Fatalf("model-driven cancellation did not stop for confirmation: %#v", cancelWaiting)
+	}
+	cancelInteraction := objectValue(t, cancelWaiting, "interaction")
+	if cancelInteraction["tool"] != "delegation_update" || cancelInteraction["status"] != "pending" {
+		t.Fatalf("unexpected cancellation confirmation: %#v", cancelInteraction)
+	}
+	cancelArguments := stringValue(t, cancelInteraction, "arguments")
+	if !strings.Contains(cancelArguments, delegationID) || !strings.Contains(cancelArguments, `"action":"cancel"`) {
+		t.Fatalf("model did not target the exact source delegation: %s", cancelArguments)
+	}
+	if metrics := objectValue(t, cancelWaiting, "metrics"); metrics["tool_calls"] != float64(1) || metrics["human_interventions"] != float64(0) || metrics["confirmation_decisions"] != float64(0) {
+		t.Fatalf("pending cancellation was counted as executed or confirmed: %#v", metrics)
+	}
+
+	product.request(t, http.MethodPost, "/api/agent/conversations/"+conversationID+"/runs/"+cancelRunID+"/respond", "approve-model-delegation-cancel", map[string]any{
+		"interaction_id": cancelInteraction["id"], "client_id": "approve-model-delegation-cancel",
+		"expected_revision": cancelInteraction["revision"], "decision": "approve",
+	})
+	cancelCompleted := waitForConversationRunStatus(t, product, conversationID, cancelRunID, 10*time.Second, "completed", "failed")
+	if cancelCompleted["status"] != "completed" {
+		t.Fatalf("confirmed model cancellation did not complete: %#v", cancelCompleted)
+	}
+	if metrics := objectValue(t, cancelCompleted, "metrics"); metrics["tool_calls"] != float64(2) || metrics["confirmation_decisions"] != float64(1) || metrics["human_interventions"] != float64(1) {
+		t.Fatalf("completed cancellation lost read/update or confirmation accounting: %#v", metrics)
+	}
+
+	currentParent := product.request(t, http.MethodGet, "/api/agent/delegations/"+delegationID, "", nil)
+	currentChild := product.request(t, http.MethodGet, "/api/agent/delegations/"+stringValue(t, child, "id"), "", nil)
+	currentIndependent := product.request(t, http.MethodGet, "/api/agent/delegations/"+stringValue(t, independent, "id"), "", nil)
+	if currentParent["status"] != "cancelled" || objectValue(t, currentParent, "task")["status"] != "cancelled" {
+		t.Fatalf("model cancellation was not durable: %#v", currentParent)
+	}
+	pending := arrayValue(t, currentChild, "pending_changes")
+	if currentChild["status"] != "needs_update" || objectValue(t, currentChild, "task")["status"] != "cancelled" || len(pending) != 1 {
+		t.Fatalf("dependent child remained runnable or lost invalidation evidence: %#v", currentChild)
+	}
+	change, ok := pending[0].(map[string]any)
+	if !ok || change["source_delegation_id"] != delegationID {
+		t.Fatalf("dependent child invalidation does not identify the cancelled source: %#v", pending)
+	}
+	if currentIndependent["status"] != "accepted" || objectValue(t, currentIndependent, "task")["status"] != "queued" || len(optionalArrayValue(t, currentIndependent, "pending_changes")) != 0 {
+		t.Fatalf("model cancellation leaked into independent work: %#v", currentIndependent)
+	}
+	product.request(t, http.MethodPost, "/api/agent/delegations/"+stringValue(t, independent, "id")+"/decisions", "model-delegation-independent-cleanup", map[string]any{
+		"client_id": "model-delegation-independent-cleanup", "expected_revision": independent["revision"],
+		"action": "cancel", "reason": "Evaluation cleanup after proving the independent sibling was not affected.",
+	})
+	if model.calls.Load() != 6 {
+		t.Fatalf("scripted model calls = %d, want 6", model.calls.Load())
 	}
 	product.stop(t)
 }
@@ -836,9 +919,10 @@ type asyncLifecycleModelFixture struct {
 }
 
 type modelDrivenDelegationFixture struct {
-	server   *httptest.Server
-	calls    atomic.Int32
-	workerID atomic.Value
+	server       *httptest.Server
+	calls        atomic.Int32
+	workerID     atomic.Value
+	delegationID atomic.Value
 }
 
 func newModelDrivenDelegationFixture(t *testing.T) *modelDrivenDelegationFixture {
@@ -892,6 +976,36 @@ func newModelDrivenDelegationFixture(t *testing.T) *modelDrivenDelegationFixture
 				return
 			}
 			writeChatStreamResponse(writer, "The bounded SAFE-42 checklist was delegated after explicit confirmation.", 120, 18)
+		case 4:
+			delegationID, _ := fixture.delegationID.Load().(string)
+			if delegationID == "" || !chatModelHasTools(payload, "delegation_get", "delegation_update") || !bytes.Contains(body, []byte(delegationID)) {
+				http.Error(writer, "cancellation turn omitted the exact delegation or native lifecycle tools", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "call_delegation_get", "delegation_get", map[string]any{"id": delegationID}, 90, 12)
+		case 5:
+			delegationID, _ := fixture.delegationID.Load().(string)
+			detail, ok := chatToolResultContentObject(payload, "call_delegation_get")
+			revision, revisionOK := detail["revision"].(float64)
+			if !ok || detail["id"] != delegationID || !revisionOK || revision < 1 {
+				http.Error(writer, "delegation_get did not return the current source assignment revision", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "call_delegation_cancel", "delegation_update", map[string]any{
+				"id": delegationID,
+				"update": map[string]any{
+					"expected_revision": int64(revision), "action": "cancel",
+					"reason": "The user explicitly withdrew this exact source assignment; stop only its dependency subtree.",
+				},
+			}, 110, 24)
+		case 6:
+			delegationID, _ := fixture.delegationID.Load().(string)
+			result, ok := chatToolResult(payload, "call_delegation_cancel")
+			if !ok || !strings.Contains(fmt.Sprint(result), delegationID) || !strings.Contains(fmt.Sprint(result), "cancelled") {
+				http.Error(writer, "confirmed cancellation result was not returned to the model", http.StatusBadRequest)
+				return
+			}
+			writeChatStreamResponse(writer, "The exact source assignment and only its dependent subtree were cancelled after confirmation.", 120, 18)
 		default:
 			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
 			return
@@ -1398,6 +1512,25 @@ func chatToolResult(payload map[string]any, callID string) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+func chatToolResultContentObject(payload map[string]any, callID string) (map[string]any, bool) {
+	raw, ok := chatToolResult(payload, callID)
+	content, stringOK := raw.(string)
+	if !ok || !stringOK {
+		return nil, false
+	}
+	var envelope struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal([]byte(content), &envelope) != nil || len(envelope.Content) == 0 {
+		return nil, false
+	}
+	var result map[string]any
+	if json.Unmarshal(envelope.Content, &result) != nil {
+		return nil, false
+	}
+	return result, true
 }
 
 func interactiveRouteTerminalName(payload map[string]any, target string) string {

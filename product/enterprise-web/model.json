@@ -138,6 +138,7 @@
         "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.execution_read;all",
         "agent.conversations.respond;all", "agent.conversation_tools.agent_list;all",
         "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all",
+        "agent.conversation_tools.delegation_update;all",
         "agent.conversation_tools.business_catalog;all", "agent.conversation_tools.query_records;all",
         "agent.conversation_tools.get_record;all", "agent.conversation_tools.query_related_records;all",
         "audit.business.read;all", "audit.governance.read;all"

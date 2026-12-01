@@ -57,3 +57,8 @@ conversation-loop `usage.tool_calls`, outer business-route `tool_call_count`
 and asynchronous task calls, matching the Development V02 method without
 editing or invalidating the V01 suite. Its presence does not authorize a
 Holdout execution; it must be sealed and run only by the release gate.
+
+`suite.tool-evidence-v03.unsealed.json` statically mirrors the Development V03
+delegation-cancellation contract with distinct Holdout prompts and expectations.
+It has not been sealed or executed. Its presence does not authorize a Holdout
+run; only the explicit release gate may do that.

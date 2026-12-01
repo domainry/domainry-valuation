@@ -726,9 +726,9 @@ func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
 	}
 	const businessTimestamp = "2026-10-05T08:00:00Z"
 	const businessFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	requestBody := func(metadata runtimeMetadata, businessTime, businessHash string) []byte {
-		toolResult, err := json.Marshal(map[string]any{
-			"completion": "accepted", "status": "completed", "resource_id": metadata.delegation,
+	requestBody := func(metadata runtimeMetadata, businessTime, businessHash string, includeCompletion bool) []byte {
+		result := map[string]any{
+			"status": "completed", "resource_id": metadata.delegation,
 			"content": map[string]any{
 				"id": metadata.delegation, "status": "accepted", "task_id": metadata.task,
 				"source_conversation_id": metadata.conversation, "source_run_id": metadata.run, "conversation_id": metadata.child,
@@ -740,7 +740,11 @@ func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
 				"model":       map[string]any{"identity": map[string]any{"provider": "gateway", "protocol": "chat_completions", "model": "fixture-model", "fingerprint": metadata.fingerprint}},
 			},
 			"reference": map[string]any{"conversation_id": metadata.conversation, "run_id": metadata.run, "sha256": strings.Repeat(map[bool]string{true: "7", false: "8"}[metadata.manager == recorded.manager], 64)},
-		})
+		}
+		if includeCompletion {
+			result["completion"] = "accepted"
+		}
+		toolResult, err := json.Marshal(result)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -753,11 +757,11 @@ func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
 		}
 		return request
 	}
-	normalizedRecorded, _, err := normalizeModelTapeRequest(requestBody(recorded, businessTimestamp, businessFingerprint))
+	normalizedRecorded, _, err := normalizeModelTapeRequest(requestBody(recorded, businessTimestamp, businessFingerprint, true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	normalizedReplayed, _, err := normalizeModelTapeRequest(requestBody(replayed, businessTimestamp, businessFingerprint))
+	normalizedReplayed, _, err := normalizeModelTapeRequest(requestBody(replayed, businessTimestamp, businessFingerprint, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -769,7 +773,18 @@ func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
 			t.Fatalf("normalized request did not retain expected value %q", required)
 		}
 	}
-	drifted, _, err := normalizeModelTapeRequest(requestBody(replayed, "2026-10-06T08:00:00Z", strings.Repeat("e", 64)))
+	readRecorded, _, err := normalizeModelTapeRequest(requestBody(recorded, businessTimestamp, businessFingerprint, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readReplayed, _, err := normalizeModelTapeRequest(requestBody(replayed, businessTimestamp, businessFingerprint, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readRecorded, readReplayed) {
+		t.Fatal("delegation_get runtime metadata did not normalize deterministically")
+	}
+	drifted, _, err := normalizeModelTapeRequest(requestBody(replayed, "2026-10-06T08:00:00Z", strings.Repeat("e", 64), true))
 	if err != nil {
 		t.Fatal(err)
 	}
