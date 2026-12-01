@@ -8,6 +8,9 @@ fi
 
 source_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repository_root=$(CDPATH= cd -- "$source_directory/../.." && pwd)
+# Keep the product, Runtime and SDK identical so the comparison isolates the
+# released Agent Harness change instead of mixing package-graph differences.
+previous_agent_version=v0.1.141
 case "$1" in
 	/*) output_directory=$1 ;;
 	*) output_directory=$(pwd)/$1 ;;
@@ -27,8 +30,13 @@ cp "$source_directory"/*.go "$source_directory/go.mod" "$source_directory/go.sum
 (
 	cd "$previous_source"
 	go mod edit \
-		-require=github.com/domainry/domainry-runtime@v0.1.339
+		-require=github.com/domainry/domainry-agent@$previous_agent_version
 	go mod tidy
+	resolved_agent_version=$(go list -m -f '{{.Version}}' github.com/domainry/domainry-agent)
+	if [ "$resolved_agent_version" != "$previous_agent_version" ]; then
+		echo "baseline Agent resolved to $resolved_agent_version, want $previous_agent_version" >&2
+		exit 1
+	fi
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$build_root/domainry-enterprise-previous" .
 )
 
