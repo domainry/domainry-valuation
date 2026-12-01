@@ -22,9 +22,28 @@ func TestProbeModelCatalogValidatesCredentialAndFrozenModel(t *testing.T) {
 	defer server.Close()
 	t.Setenv("DOMAINRY_MODEL_PROBE_KEY", credential)
 
-	model := ModelSpec{BaseURL: server.URL + "/gateway/v1", Model: "deepseek-v4.1-flash", CredentialEnv: "DOMAINRY_MODEL_PROBE_KEY"}
+	model := ModelSpec{Provider: "compatible", BaseURL: server.URL + "/gateway/v1", Model: "deepseek-v4.1-flash", CredentialEnv: "DOMAINRY_MODEL_PROBE_KEY"}
 	if err := ProbeModelCatalog(t.Context(), model); err != nil {
 		t.Fatalf("probe model catalog: %v", err)
+	}
+}
+
+func TestProbeModelCatalogUsesGatewayAPIKeyHeader(t *testing.T) {
+	const credential = "catalog-probe-secret"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/v1/models" || request.Header.Get("x-api-key") != credential || request.Header.Get("Authorization") != "" {
+			http.Error(writer, "invalid request", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(writer, `{"object":"list","data":[{"id":"deepseek-v4.1-flash"}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("DOMAINRY_MODEL_PROBE_KEY", credential)
+
+	model := ModelSpec{Provider: "gateway", BaseURL: server.URL + "/v1", Model: "deepseek-v4.1-flash", CredentialEnv: "DOMAINRY_MODEL_PROBE_KEY"}
+	if err := ProbeModelCatalog(t.Context(), model); err != nil {
+		t.Fatalf("probe gateway model catalog: %v", err)
 	}
 }
 

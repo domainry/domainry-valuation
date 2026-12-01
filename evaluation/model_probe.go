@@ -39,7 +39,16 @@ func ProbeModelCatalog(ctx context.Context, model ModelSpec) error {
 		return fmt.Errorf("create model catalog readiness probe: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Authorization", "Bearer "+credential)
+	// Verdent Gateway treats x-api-key as the opaque downstream model
+	// credential. A Bearer value is instead authenticated as a Passport user
+	// before the request reaches the model provider. Keep the probe aligned
+	// with the production Agent model client so readiness checks exercise the
+	// same authentication boundary as the evaluated traffic.
+	if strings.EqualFold(strings.TrimSpace(model.Provider), "gateway") {
+		request.Header.Set("x-api-key", strings.TrimSpace(credential))
+	} else {
+		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(credential))
+	}
 	client := &http.Client{
 		Timeout: modelCatalogProbeTimeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
