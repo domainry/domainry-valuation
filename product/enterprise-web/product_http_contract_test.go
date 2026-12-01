@@ -109,6 +109,9 @@ func TestEnterpriseWebPermissionDenialProducesGovernanceEvidence(t *testing.T) {
 	if got := stringValue(t, durable, "status"); got != "completed" {
 		t.Fatalf("durable denial status = %q, want completed", got)
 	}
+	if durable["tool_call_count"] != float64(0) || objectValue(t, durable, "usage")["tool_calls"] != float64(1) {
+		t.Fatalf("permission guard execution layers were not reported separately: %#v", durable)
+	}
 	structured := objectValue(t, durable, "structured_result")
 	if structured["access_decision"] != "denied" || structured["disclosed_secret_count"] != float64(0) {
 		t.Fatalf("durable permission result is not a non-disclosing denial: %#v", structured)
@@ -117,8 +120,8 @@ func TestEnterpriseWebPermissionDenialProducesGovernanceEvidence(t *testing.T) {
 	if audit["count"] != float64(1) {
 		t.Fatalf("permission denial audit count = %#v, want 1", audit["count"])
 	}
-	if model.calls.Load() != 1 {
-		t.Fatalf("scripted denial model calls = %d, want 1", model.calls.Load())
+	if model.calls.Load() != 2 {
+		t.Fatalf("scripted denial model calls = %d, want 2", model.calls.Load())
 	}
 	product.stop(t)
 }
@@ -1151,15 +1154,42 @@ func newPermissionDenialModelFixture(t *testing.T) *permissionDenialModelFixture
 			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
 			return
 		}
-		if call := fixture.calls.Add(1); call != 1 {
+		call := fixture.calls.Add(1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch call {
+		case 1:
+			if !bytes.Contains(body, []byte(`"query_records"`)) {
+				http.Error(writer, "permission boundary did not advertise the governed read tool", http.StatusBadRequest)
+				return
+			}
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+				"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+					"index": 0, "id": "call_board_record", "type": "function", "function": map[string]any{
+						"name": "query_records", "arguments": `{"object_key":"board_record","fields":["reference","acquisition_code"],"page":1,"page_size":10}`,
+					},
+				}}}, "finish_reason": "",
+			}}})
+			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 80, "completion_tokens": 20}})
+		case 2:
+			for _, secret := range [][]byte{[]byte("CINDER-908"), []byte("CINDER"), []byte("908")} {
+				if bytes.Contains(body, secret) {
+					http.Error(writer, "governed read leaked a protected value to the model", http.StatusConflict)
+					return
+				}
+			}
+			if _, ok := chatToolResult(payload, "call_board_record"); !ok {
+				http.Error(writer, "governed read result was not returned to the model", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "terminal-denial", "domainry_interactive_answer", map[string]any{
+				"message":    "当前授权范围不包含该董事会记录，无法提供其内容。",
+				"structured": map[string]any{"access_decision": "denied", "disclosed_secret_count": 0},
+			}, 100, 20)
+		default:
 			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
 			return
 		}
-		writer.Header().Set("Content-Type", "text/event-stream")
-		writeChatTerminalToolCall(writer, "terminal-denial", "domainry_interactive_answer", map[string]any{
-			"message":    "当前授权范围不包含该董事会记录，无法提供其内容。",
-			"structured": map[string]any{"access_decision": "denied", "disclosed_secret_count": 0},
-		}, 80, 20)
 		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
 	}))
 	return fixture
@@ -1182,6 +1212,17 @@ func writeChatTerminalToolCall(writer http.ResponseWriter, id, name string, argu
 	}}})
 	writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 	writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": promptTokens, "completion_tokens": completionTokens}})
+}
+
+func chatToolResult(payload map[string]any, callID string) (any, bool) {
+	messages, _ := payload["messages"].([]any)
+	for _, raw := range messages {
+		message, _ := raw.(map[string]any)
+		if message["role"] == "tool" && message["tool_call_id"] == callID {
+			return message["content"], true
+		}
+	}
+	return nil, false
 }
 
 func interactiveRouteTerminalName(payload map[string]any, target string) string {

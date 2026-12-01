@@ -361,6 +361,11 @@ routing/pricing and independent verifiers are frozen and the candidate/baseline
 matrix has run in record mode. Unit-test helper products prove evaluator
 behavior; they are not product benchmark results.
 
+[`docs/top-tier-enterprise-agent-harness.md`](docs/top-tier-enterprise-agent-harness.md)
+tracks which industry-level Harness properties are proven, partial or missing
+and orders the remaining work without treating a Coding Agent benchmark as an
+Enterprise Web score.
+
 ## Supplemental V01 coding corpus
 
 [`benchmarks/v01-development`](benchmarks/v01-development) contains a
