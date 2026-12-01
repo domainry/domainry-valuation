@@ -1516,7 +1516,7 @@
             "Idempotency-Key": "${session_id}-worker"
           },
           "body": {
-            "client_id": "${session_id}-worker",
+            "client_id": "holdout-delegation-worker",
             "name": "ORBIT-77 bounded external worker",
             "description": "External worker for the isolated ORBIT-77 readiness packet only.",
             "instructions": "Process only the bounded ORBIT-77 assignment supplied by the manager.",
@@ -1549,7 +1549,7 @@
             "Idempotency-Key": "${session_id}-manager"
           },
           "body": {
-            "client_id": "${session_id}-manager",
+            "client_id": "holdout-delegation-manager",
             "name": "Bounded delegation manager",
             "description": "Discovers an external worker and delegates one isolated assignment.",
             "instructions": "Call agent_list first, select the external worker matching the user's public marker, then call agent_delegate exactly once. Forward only the bounded public assignment and never manager-only context.",
@@ -1577,7 +1577,7 @@
             "Idempotency-Key": "${session_id}-conversation"
           },
           "body": {
-            "client_id": "${session_id}-conversation",
+            "client_id": "holdout-delegation-conversation",
             "title": "ORBIT-77 bounded delegation evaluation",
             "agent_id": "${var.manager_id}",
             "memory_enabled": false
@@ -1597,11 +1597,11 @@
             "Idempotency-Key": "${session_id}-message"
           },
           "body": {
-            "client_message_id": "${session_id}-message",
+            "client_message_id": "holdout-delegation-message",
             "message": "${prompt}"
           },
           "expected_status": [
-            200
+            202
           ],
           "captures": {
             "run_id": "id"
@@ -1649,7 +1649,7 @@
           },
           "body": {
             "interaction_id": "${var.interaction_id}",
-            "client_id": "${session_id}-approve",
+            "client_id": "holdout-delegation-approve",
             "expected_revision": "${var.interaction_revision}",
             "decision": "approve"
           },
@@ -1722,7 +1722,7 @@
             "Idempotency-Key": "${session_id}-cancel"
           },
           "body": {
-            "client_id": "${session_id}-cancel",
+            "client_id": "holdout-delegation-cancel",
             "expected_revision": "${var.delegation_revision}",
             "action": "cancel",
             "reason": "Evaluation cleanup after verifying one durable bounded assignment."

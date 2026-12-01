@@ -880,6 +880,7 @@ func newModelDrivenDelegationFixture(t *testing.T) *modelDrivenDelegationFixture
 				"brief": map[string]any{
 					"version": 1, "goal": "Inspect the SAFE-42 checklist", "deliverable": "A checklist result for SAFE-42", "audience": "evaluation manager",
 					"constraints": []any{"Use only the delegated input."}, "completion_conditions": []any{"Return one checklist result."}, "assumptions": []any{},
+					"explicit_fields": []any{"goal", "deliverable", "audience", "constraints", "completion_conditions", "assumptions"}, "inferred_fields": []any{},
 				},
 				"input":  "Inspect only the SAFE-42 checklist.",
 				"budget": map[string]any{"max_steps": 4, "max_tool_calls": 2, "max_output_bytes": 4096, "timeout_seconds": 60},

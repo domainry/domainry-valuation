@@ -248,6 +248,19 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 			t.Fatalf("delegation case %s omits step %s", item.ID, id)
 		}
 	}
+	if !reflect.DeepEqual(steps["send"].ExpectedStatus, []int{202}) {
+		t.Fatalf("delegation case %s send statuses=%v want asynchronous HTTP 202", item.ID, steps["send"].ExpectedStatus)
+	}
+	for stepID, field := range map[string]string{
+		"create_worker": "client_id", "create_manager": "client_id", "create_conversation": "client_id",
+		"send": "client_message_id", "approve": "client_id", "cancel": "client_id",
+	} {
+		body, _ := steps[stepID].Body.(map[string]any)
+		value, _ := body[field].(string)
+		if strings.TrimSpace(value) == "" || len(value) > 96 || strings.Contains(value, "${") {
+			t.Fatalf("delegation case %s step %s has an invalid public API %s %q", item.ID, stepID, field, value)
+		}
+	}
 	managerBody, _ := steps["create_manager"].Body.(map[string]any)
 	if !reflect.DeepEqual(managerBody["tools"], []any{"agent_list", "agent_delegate", "delegation_get"}) {
 		t.Fatalf("delegation case %s manager tools=%+v", item.ID, managerBody["tools"])

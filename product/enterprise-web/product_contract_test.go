@@ -30,7 +30,7 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discover fixtures: %v", err)
 	}
-	if got, want := len(fixturePaths), 14; got != want {
+	if got, want := len(fixturePaths), 16; got != want {
 		t.Fatalf("fixture count = %d, want %d", got, want)
 	}
 	workspaceAdmin, ok := model.Roles["workspace_admin"]
