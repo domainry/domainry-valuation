@@ -490,6 +490,363 @@ func TestModelTapeReplayMapsRuntimeValuesSplitAcrossChatCompletionSSEFrames(t *t
 	}
 }
 
+func TestModelTapeReplayMapsCollaborationRuntimeIDs(t *testing.T) {
+	type runtimeIDs struct {
+		manager      string
+		worker       string
+		conversation string
+		run          string
+		delegation   string
+		interaction  string
+	}
+	recorded := runtimeIDs{
+		manager:      "agent_11111111111111111111111111111111",
+		worker:       "agent_22222222222222222222222222222222",
+		conversation: "conv_33333333333333333333333333333333",
+		run:          "crun_44444444444444444444444444444444",
+		delegation:   "delegation_55555555555555555555555555555555",
+		interaction:  "cint_66666666666666666666666666666666",
+	}
+	replayed := runtimeIDs{
+		manager:      "agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		worker:       "agent_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		conversation: "conv_cccccccccccccccccccccccccccccccc",
+		run:          "crun_dddddddddddddddddddddddddddddddd",
+		delegation:   "delegation_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		interaction:  "cint_ffffffffffffffffffffffffffffffff",
+	}
+	const businessID = "ticket_77777777777777777777777777777777"
+	requestBody := func(ids runtimeIDs) []byte {
+		encoded, err := json.Marshal(map[string]any{
+			"model": "fixture-model", "reasoning": map[string]any{"effort": "high"}, "max_output_tokens": 2048,
+			"input": []any{map[string]any{
+				"role": "tool",
+				"content": fmt.Sprintf(
+					`{"manager_id":%q,"worker_id":%q,"conversation_id":%q,"run_id":%q,"delegation_id":%q,"interaction_id":%q,"business_id":%q}`,
+					ids.manager, ids.worker, ids.conversation, ids.run, ids.delegation, ids.interaction, businessID,
+				),
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	responseBody := func(ids runtimeIDs) []byte {
+		encoded, err := json.Marshal(map[string]any{
+			"manager_id": ids.manager, "worker_id": ids.worker,
+			"conversation_id": ids.conversation, "run_id": ids.run,
+			"delegation_id": ids.delegation, "interaction_id": ids.interaction,
+			"business_id": businessID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write(responseBody(recorded))
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("b", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "fixture-model", Fingerprint: "fixture-collaboration-ids", Reasoning: "high", Protocol: "responses", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
+	item, agent := CaseSpec{ID: "case-collaboration-ids"}, AgentSpec{ID: "candidate"}
+	recorder, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(controller *modelTapeController, payload []byte) (*http.Response, []byte) {
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", bytes.NewReader(payload))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
+		req.Header.Set("Idempotency-Key", "collaboration-runtime-ids")
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		raw, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return response, raw
+	}
+	response, _ := request(recorder, requestBody(recorded))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("record status=%d", response.StatusCode)
+	}
+	recorder.Close()
+	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
+	if _, _, _, err = recorder.Write(tapePath, modelTapeTestTiming(10_000)); err != nil {
+		t.Fatal(err)
+	}
+	var tape modelTape
+	if err = decodeStrictJSONFile(tapePath, &tape); err != nil {
+		t.Fatal(err)
+	}
+	if len(tape.Exchanges) != 1 {
+		t.Fatalf("recorded %d exchanges, want 1", len(tape.Exchanges))
+	}
+	recordedResponse := tape.Exchanges[0].ResponseBody
+	for _, forbidden := range []string{recorded.manager, recorded.worker, recorded.conversation, recorded.run, recorded.delegation, recorded.interaction} {
+		if bytes.Contains(recordedResponse, []byte(forbidden)) {
+			t.Fatalf("tape retained run-local collaboration ID %q", forbidden)
+		}
+	}
+	if !bytes.Contains(recordedResponse, []byte(businessID)) {
+		t.Fatal("tape removed an ordinary business identifier")
+	}
+
+	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, replayBody := request(replay, requestBody(replayed))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("replay status=%d body=%s err=%v", response.StatusCode, replayBody, replay.AssertConsumed())
+	}
+	for _, required := range []string{replayed.manager, replayed.worker, replayed.conversation, replayed.run, replayed.delegation, replayed.interaction, businessID} {
+		if !bytes.Contains(replayBody, []byte(required)) {
+			t.Fatalf("replayed response did not bind value %q: %s", required, replayBody)
+		}
+	}
+	for _, forbidden := range []string{recorded.manager, recorded.worker, recorded.conversation, recorded.run, recorded.delegation, recorded.interaction, modelTapeVolatileMarkerPrefix} {
+		if bytes.Contains(replayBody, []byte(forbidden)) {
+			t.Fatalf("replayed response retained recorded or reserved value %q: %s", forbidden, replayBody)
+		}
+	}
+	if err = replay.AssertConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	replay.Close()
+}
+
+func TestModelTapeNormalizesOnlyAgentListRuntimeMetadata(t *testing.T) {
+	type runtimeMetadata struct {
+		manager, worker, user string
+		checkedAt, createdAt  string
+		fingerprint           string
+	}
+	recorded := runtimeMetadata{
+		manager: "agent_11111111111111111111111111111111", worker: "agent_22222222222222222222222222222222", user: "user_33333333333333333333333333333333",
+		checkedAt: "2026-12-01T15:54:17.328662Z", createdAt: "2026-12-01T15:54:13.711Z", fingerprint: strings.Repeat("4", 64),
+	}
+	replayed := runtimeMetadata{
+		manager: "agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", worker: "agent_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", user: "user_cccccccccccccccccccccccccccccccc",
+		checkedAt: "2026-12-01T16:00:37.557228Z", createdAt: "2026-12-01T16:00:35.942Z", fingerprint: strings.Repeat("d", 64),
+	}
+	const businessTimestamp = "2026-10-05T08:00:00Z"
+	const businessFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	requestBody := func(metadata runtimeMetadata, businessTime, businessHash string, businessItems []string) []byte {
+		items := []any{
+			map[string]any{"owner_user_id": metadata.user, "id": metadata.manager, "name": "Manager", "created_at": metadata.createdAt, "updated_at": metadata.createdAt},
+			map[string]any{"owner_user_id": metadata.user, "id": metadata.worker, "name": "Worker", "created_at": metadata.createdAt, "updated_at": metadata.createdAt},
+		}
+		if metadata.manager != recorded.manager {
+			items[0], items[1] = items[1], items[0]
+		}
+		toolResult, err := json.Marshal(map[string]any{
+			"status": "completed",
+			"content": map[string]any{
+				"availability": []any{
+					map[string]any{"agent_id": metadata.worker, "state": "ready", "checked_at": metadata.checkedAt},
+					map[string]any{"agent_id": metadata.manager, "state": "blocked", "checked_at": metadata.checkedAt},
+				},
+				"items":         items,
+				"model_catalog": []any{map[string]any{"key": "default", "identity": map[string]any{"provider": "gateway", "protocol": "chat_completions", "model": "fixture-model", "fingerprint": metadata.fingerprint}}},
+				"complete":      true, "recommended_agent_id": metadata.worker, "basis": "fixture", "history_complete": true,
+			},
+			"reference": map[string]any{"conversation_id": "conv_55555555555555555555555555555555", "run_id": "crun_66666666666666666666666666666666", "step": 0, "call_id": "call-1", "sha256": strings.Repeat("7", 64)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := json.Marshal(map[string]any{
+			"model": "fixture-model",
+			"messages": []any{
+				map[string]any{"role": "system", "content": "Agent " + metadata.manager},
+				map[string]any{"role": "tool", "content": string(toolResult)},
+			},
+			"business_checked_at":  businessTime,
+			"business_fingerprint": businessHash,
+			"business_items":       businessItems,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+	normalizedRecorded, _, err := normalizeModelTapeRequest(requestBody(recorded, businessTimestamp, businessFingerprint, []string{"alpha", "beta"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedReplayed, _, err := normalizeModelTapeRequest(requestBody(replayed, businessTimestamp, businessFingerprint, []string{"alpha", "beta"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(normalizedRecorded, normalizedReplayed) {
+		t.Fatal("agent_list runtime metadata did not normalize deterministically")
+	}
+	for _, required := range []string{businessTimestamp, businessFingerprint, modelTapeVolatileMarkerPrefix + "AGENT_CHECKED_AT_1}", modelTapeVolatileMarkerPrefix + "AGENT_MODEL_FINGERPRINT_1}"} {
+		if !bytes.Contains(normalizedRecorded, []byte(required)) {
+			t.Fatalf("normalized request did not retain expected value %q", required)
+		}
+	}
+	drifted, _, err := normalizeModelTapeRequest(requestBody(replayed, "2026-10-06T08:00:00Z", strings.Repeat("e", 64), []string{"alpha", "beta"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(normalizedRecorded, drifted) {
+		t.Fatal("ordinary business timestamp and fingerprint drift was accepted")
+	}
+	driftedOrder, _, err := normalizeModelTapeRequest(requestBody(replayed, businessTimestamp, businessFingerprint, []string{"beta", "alpha"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(normalizedRecorded, driftedOrder) {
+		t.Fatal("ordinary business array order drift was accepted")
+	}
+}
+
+func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
+	type runtimeMetadata struct {
+		manager, worker, user, workspace, conversation, run, child, delegation, task, runtime string
+		createdAt, startedAt, fingerprint                                                     string
+	}
+	recorded := runtimeMetadata{
+		manager: "agent_11111111111111111111111111111111", worker: "agent_22222222222222222222222222222222", user: "user_33333333333333333333333333333333", workspace: "ws_44444444444444444444444444444444",
+		conversation: "conv_55555555555555555555555555555555", run: "crun_66666666666666666666666666666666", child: "conv_77777777777777777777777777777777", delegation: "delegation_88888888888888888888888888888888", task: "task_99999999999999999999999999999999", runtime: "runtime-record-12345",
+		createdAt: "2026-12-01T16:58:48.049Z", startedAt: "2026-12-01T16:58:48.049Z", fingerprint: strings.Repeat("4", 64),
+	}
+	replayed := runtimeMetadata{
+		manager: "agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", worker: "agent_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", user: "user_cccccccccccccccccccccccccccccccc", workspace: "ws_dddddddddddddddddddddddddddddddd",
+		conversation: "conv_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", run: "crun_ffffffffffffffffffffffffffffffff", child: "conv_0123456789abcdef0123456789abcdef", delegation: "delegation_123456789abcdef0123456789abcdef0", task: "task_23456789abcdef0123456789abcdef01", runtime: "runtime-replay-23456",
+		createdAt: "2026-12-01T17:01:57.454Z", startedAt: "2026-12-01T17:01:57.453Z", fingerprint: strings.Repeat("d", 64),
+	}
+	const businessTimestamp = "2026-10-05T08:00:00Z"
+	const businessFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	requestBody := func(metadata runtimeMetadata, businessTime, businessHash string) []byte {
+		toolResult, err := json.Marshal(map[string]any{
+			"completion": "accepted", "status": "completed", "resource_id": metadata.delegation,
+			"content": map[string]any{
+				"id": metadata.delegation, "status": "accepted", "task_id": metadata.task,
+				"source_conversation_id": metadata.conversation, "source_run_id": metadata.run, "conversation_id": metadata.child,
+				"from_agent_id": metadata.manager, "to_agent_id": metadata.worker, "owner_user_id": metadata.user,
+				"created_at": metadata.createdAt, "updated_at": metadata.createdAt,
+				"assignments": []any{map[string]any{"task_id": metadata.task, "conversation_id": metadata.child, "created_at": metadata.createdAt, "execution_subject": map[string]any{"runtime_id": metadata.runtime, "user_id": metadata.user, "workspace_id": metadata.workspace}}},
+				"task":        map[string]any{"id": metadata.task, "goal_progress": map[string]any{"updated_at": metadata.createdAt}},
+				"work_usage":  map[string]any{"started_at": metadata.startedAt},
+				"model":       map[string]any{"identity": map[string]any{"provider": "gateway", "protocol": "chat_completions", "model": "fixture-model", "fingerprint": metadata.fingerprint}},
+			},
+			"reference": map[string]any{"conversation_id": metadata.conversation, "run_id": metadata.run, "sha256": strings.Repeat(map[bool]string{true: "7", false: "8"}[metadata.manager == recorded.manager], 64)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := json.Marshal(map[string]any{
+			"model": "fixture-model", "messages": []any{map[string]any{"role": "tool", "content": string(toolResult)}},
+			"business_updated_at": businessTime, "business_fingerprint": businessHash,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+	normalizedRecorded, _, err := normalizeModelTapeRequest(requestBody(recorded, businessTimestamp, businessFingerprint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedReplayed, _, err := normalizeModelTapeRequest(requestBody(replayed, businessTimestamp, businessFingerprint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(normalizedRecorded, normalizedReplayed) {
+		t.Fatal("delegation runtime metadata did not normalize deterministically")
+	}
+	for _, required := range []string{businessTimestamp, businessFingerprint, modelTapeVolatileMarkerPrefix + "TASK_1}", modelTapeVolatileMarkerPrefix + "DELEGATION_MODEL_FINGERPRINT_1}"} {
+		if !bytes.Contains(normalizedRecorded, []byte(required)) {
+			t.Fatalf("normalized request did not retain expected value %q", required)
+		}
+	}
+	drifted, _, err := normalizeModelTapeRequest(requestBody(replayed, "2026-10-06T08:00:00Z", strings.Repeat("e", 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(normalizedRecorded, drifted) {
+		t.Fatal("ordinary business timestamp and fingerprint drift was accepted")
+	}
+}
+
+func TestModelTapeNormalizesSummaryReferencesInEitherFieldOrder(t *testing.T) {
+	requestBody := func(forward, reverse, compact, business string) []byte {
+		encoded, err := json.Marshal(map[string]any{
+			"model": "fixture-model",
+			"messages": []any{map[string]any{
+				"role": "system",
+				"content": fmt.Sprintf(
+					"forward payload_bytes=128; payload_sha256=%s\nreverse payload_sha256=%s; payload_bytes=64\ncompact payload_bytes=32;sha256=%s\nbusiness sha256=%s",
+					forward, reverse, compact, business,
+				),
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	const businessSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	recorded := requestBody(strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), businessSHA)
+	replayed := requestBody(strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), businessSHA)
+	normalizedRecorded, _, err := normalizeModelTapeRequest(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedReplayed, _, err := normalizeModelTapeRequest(replayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(normalizedRecorded, normalizedReplayed) {
+		t.Fatal("summary reference field ordering changed the normalized request")
+	}
+	if !bytes.Contains(normalizedRecorded, []byte(businessSHA)) || !bytes.Contains(normalizedRecorded, []byte(modelTapeVolatileMarkerPrefix+"SUMMARY_REFERENCE_1}")) || !bytes.Contains(normalizedRecorded, []byte(modelTapeVolatileMarkerPrefix+"SUMMARY_REFERENCE_2}")) || !bytes.Contains(normalizedRecorded, []byte(modelTapeVolatileMarkerPrefix+"SUMMARY_REFERENCE_3}")) {
+		t.Fatal("summary reference normalization removed a business hash or missed a proven reference")
+	}
+}
+
+func TestModelTapeNormalizesConversationSummaryRuntimeID(t *testing.T) {
+	requestBody := func(summaryID, businessSHA string) []byte {
+		encoded, err := json.Marshal(map[string]any{
+			"model": "fixture-model",
+			"messages": []any{map[string]any{
+				"role":    "system",
+				"content": fmt.Sprintf("Stored history locator: summary_id=%s; business_checksum=%s", summaryID, businessSHA),
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	const businessSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	recorded := requestBody("summary_1111111111111111111111111111111111111111", businessSHA)
+	replayed := requestBody("summary_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", businessSHA)
+	normalizedRecorded, _, err := normalizeModelTapeRequest(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedReplayed, _, err := normalizeModelTapeRequest(replayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(normalizedRecorded, normalizedReplayed) || !bytes.Contains(normalizedRecorded, []byte(modelTapeVolatileMarkerPrefix+"SUMMARY_1}")) {
+		t.Fatalf("conversation summary Runtime identity was not normalized\nrecord=%s\nreplay=%s", normalizedRecorded, normalizedReplayed)
+	}
+	if !bytes.Contains(normalizedRecorded, []byte(businessSHA)) {
+		t.Fatal("conversation summary normalization removed an ordinary business checksum")
+	}
+}
+
 func TestModelTapeNormalizesOnlyRuntimeTaskRowTimestamps(t *testing.T) {
 	requestBody := func(workspaceID, recordID, createdAt, businessReviewedAt string) []byte {
 		toolResult, err := json.Marshal(map[string]any{

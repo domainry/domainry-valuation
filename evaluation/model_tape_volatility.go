@@ -14,7 +14,7 @@ import (
 const modelTapeVolatileMarkerPrefix = "${DOMAINRY_EVALUATION_VOLATILE_V1_"
 
 var (
-	modelTapeRuntimeIDPattern = regexp.MustCompile(`\b(?:ws|company|user|rec|conv|crun|irun|trun|msg|business|proposal)_[0-9a-f]{16,64}\b`)
+	modelTapeRuntimeIDPattern = regexp.MustCompile(`\b(?:ws|company|user|rec|conv|crun|irun|trun|msg|business|proposal|agent|delegation|cint|task|summary)_[0-9a-f]{16,64}\b`)
 	modelTapeRuntimePattern   = regexp.MustCompile(`\bruntime-[A-Za-z0-9._-]+-[0-9]{2,5}\b`)
 	modelTapeSourcePattern    = regexp.MustCompile(`\bruntime-business-v[0-9]+:[0-9a-f]{64}\b`)
 	modelTapeProofPattern     = regexp.MustCompile(`\b[0-9]+:[0-9a-f]{64}:[0-9a-f]{64}\b`)
@@ -27,11 +27,14 @@ var (
 	// of the strict replay contract.
 	modelTapeResultReferencePattern = regexp.MustCompile(`(?:"(?:result_reference|reference)"|\\"(?:result_reference|reference)\\")\s*:\s*\{[^{}]{0,1000}?(?:"conversation_id"|\\"conversation_id\\")[^{}]{0,512}?(?:"run_id"|\\"run_id\\")[^{}]{0,512}?(?:"sha256"|\\"sha256\\")\s*:\s*(?:"|\\")([0-9a-f]{64})`)
 	// Conversation compaction replaces private reference payloads with a
-	// kind/size/hash provenance tuple. The hash changes when its run-local
-	// locator payload changes, even though the referenced business outcome is
-	// the same. Require the adjacent payload_bytes field so a business field
-	// named payload_sha256 outside this provenance tuple remains strict.
-	modelTapeSummaryReferencePattern = regexp.MustCompile(`payload_bytes[^0-9A-Za-z]{1,16}[0-9]+[^A-Za-z]{1,64}payload_sha256[^0-9A-Za-z]{1,16}([0-9a-f]{64})`)
+	// kind/size/hash provenance tuple. The structured input calls the digest
+	// payload_sha256, while the model-authored durable summary may compact the
+	// same proven tuple to sha256. The hash changes when its run-local locator
+	// payload changes even though the referenced business outcome is the same.
+	// Require the adjacent payload_bytes field so an ordinary business sha256
+	// or payload_sha256 outside this provenance tuple remains strict.
+	modelTapeSummaryReferencePattern        = regexp.MustCompile(`payload_bytes[^0-9A-Za-z]{1,16}[0-9]+[^A-Za-z]{1,64}(?:payload_sha256|sha256)[^0-9A-Za-z]{1,16}([0-9a-f]{64})`)
+	modelTapeSummaryReferenceReversePattern = regexp.MustCompile(`(?:payload_sha256|sha256)[^0-9A-Za-z]{1,16}([0-9a-f]{64})[^A-Za-z]{1,64}payload_bytes[^0-9A-Za-z]{1,16}[0-9]+`)
 )
 
 type modelTapeVolatileBinding struct {
@@ -44,10 +47,11 @@ type modelTapeVolatileBindings struct {
 }
 
 type modelTapeVolatileCandidate struct {
-	start int
-	end   int
-	kind  string
-	value string
+	start    int
+	end      int
+	kind     string
+	value    string
+	collapse bool
 }
 
 // normalizeModelTapeRequest replaces only run-local values with request-local
@@ -58,9 +62,13 @@ func normalizeModelTapeRequest(value []byte) ([]byte, modelTapeVolatileBindings,
 	if bytes.Contains(value, []byte(modelTapeVolatileMarkerPrefix)) {
 		return nil, modelTapeVolatileBindings{}, fmt.Errorf("evaluation model request contains a reserved volatility marker")
 	}
-	candidates := modelTapeVolatileCandidates(value)
+	canonical, err := canonicalizeAgentListItems(value)
+	if err != nil {
+		return nil, modelTapeVolatileBindings{}, err
+	}
+	candidates := modelTapeVolatileCandidates(canonical)
 	if len(candidates) == 0 {
-		return append([]byte(nil), value...), modelTapeVolatileBindings{}, nil
+		return canonical, modelTapeVolatileBindings{}, nil
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		if candidates[i].start != candidates[j].start {
@@ -70,17 +78,119 @@ func normalizeModelTapeRequest(value []byte) ([]byte, modelTapeVolatileBindings,
 	})
 	counters := map[string]int{}
 	markers := map[string]string{}
+	collapsedMarkers := map[string]string{}
 	bindings := modelTapeVolatileBindings{}
 	for _, candidate := range candidates {
 		if _, exists := markers[candidate.value]; exists {
 			continue
 		}
-		counters[candidate.kind]++
-		marker := modelTapeVolatileMarkerPrefix + strings.ToUpper(candidate.kind) + "_" + strconv.Itoa(counters[candidate.kind]) + "}"
+		marker := ""
+		if candidate.collapse {
+			marker = collapsedMarkers[candidate.kind]
+		}
+		if marker == "" {
+			counters[candidate.kind]++
+			marker = modelTapeVolatileMarkerPrefix + strings.ToUpper(candidate.kind) + "_" + strconv.Itoa(counters[candidate.kind]) + "}"
+			if candidate.collapse {
+				collapsedMarkers[candidate.kind] = marker
+			}
+		}
 		markers[candidate.value] = marker
 		bindings.values = append(bindings.values, modelTapeVolatileBinding{Marker: marker, Value: candidate.value})
 	}
-	return bindings.normalizeKnown(value), bindings, nil
+	return bindings.normalizeKnown(canonical), bindings, nil
+}
+
+// agent_list exposes one ranked availability array and the matching public
+// directory entries. Older products emitted the directory in storage order,
+// so concurrent fixture registration could permute items even though the
+// ranked candidates, recommendation and every public fact were identical.
+// Canonicalize only an exact completed agent_list envelope by its authoritative
+// availability order. Array order everywhere else remains part of the strict
+// replay contract.
+func canonicalizeAgentListItems(value []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.UseNumber()
+	var request map[string]any
+	if decoder.Decode(&request) != nil || request == nil {
+		return append([]byte(nil), value...), nil
+	}
+	messages, _ := request["messages"].([]any)
+	changed := false
+	for _, rawMessage := range messages {
+		message, _ := rawMessage.(map[string]any)
+		if message["role"] != "tool" {
+			continue
+		}
+		contentText, _ := message["content"].(string)
+		if contentText == "" {
+			continue
+		}
+		contentDecoder := json.NewDecoder(strings.NewReader(contentText))
+		contentDecoder.UseNumber()
+		var result map[string]any
+		if contentDecoder.Decode(&result) != nil || result["status"] != "completed" {
+			continue
+		}
+		content, _ := result["content"].(map[string]any)
+		_, completeOK := content["complete"].(bool)
+		_, historyOK := content["history_complete"].(bool)
+		_, basisOK := content["basis"].(string)
+		_, recommendationOK := content["recommended_agent_id"].(string)
+		availability, availabilityOK := content["availability"].([]any)
+		items, itemsOK := content["items"].([]any)
+		_, catalogOK := content["model_catalog"].([]any)
+		if !completeOK || !historyOK || !basisOK || !recommendationOK || !availabilityOK || !itemsOK || !catalogOK || len(availability) == 0 || len(availability) != len(items) {
+			continue
+		}
+		positions := make(map[string]int, len(availability))
+		valid := true
+		for index, rawAvailability := range availability {
+			entry, _ := rawAvailability.(map[string]any)
+			agentID, _ := entry["agent_id"].(string)
+			if agentID == "" {
+				valid = false
+				break
+			}
+			if _, exists := positions[agentID]; exists {
+				valid = false
+				break
+			}
+			positions[agentID] = index
+		}
+		ordered := make([]any, len(items))
+		seen := make(map[string]bool, len(items))
+		for _, rawItem := range items {
+			entry, _ := rawItem.(map[string]any)
+			agentID, _ := entry["id"].(string)
+			position, exists := positions[agentID]
+			if !valid || !exists || seen[agentID] {
+				valid = false
+				break
+			}
+			seen[agentID] = true
+			ordered[position] = rawItem
+		}
+		if !valid || len(seen) != len(items) {
+			continue
+		}
+		content["items"] = ordered
+		result["content"] = content
+		encodedContent, err := json.Marshal(result)
+		if err != nil {
+			return nil, fmt.Errorf("canonicalize agent_list result: %w", err)
+		}
+		message["content"] = string(encodedContent)
+		changed = true
+	}
+	if !changed {
+		return append([]byte(nil), value...), nil
+	}
+	canonical, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("canonicalize agent_list request: %w", err)
+	}
+	return canonical, nil
 }
 
 func modelTapeVolatileCandidates(value []byte) []modelTapeVolatileCandidate {
@@ -102,8 +212,191 @@ func modelTapeVolatileCandidates(value []byte) []modelTapeVolatileCandidate {
 	addCapturedModelTapeValues(&candidates, value, modelTapeTimeFieldPattern, "record_version")
 	addCapturedModelTapeValues(&candidates, value, modelTapeResultReferencePattern, "result_reference")
 	addCapturedModelTapeValues(&candidates, value, modelTapeSummaryReferencePattern, "summary_reference")
+	addCapturedModelTapeValues(&candidates, value, modelTapeSummaryReferenceReversePattern, "summary_reference")
 	addTaskRecordTimestampCandidates(&candidates, value)
+	addAgentListRuntimeCandidates(&candidates, value)
+	addDelegationRuntimeCandidates(&candidates, value)
 	return candidates
+}
+
+// agent_list reports a point-in-time availability snapshot and the configured
+// peer records that produced it. Fresh product instances necessarily assign
+// new peer timestamps, and the evaluator's per-attempt model proxy gives the
+// product a new derived model fingerprint. Normalize those values only inside
+// the exact agent_list result envelope; ordinary business timestamps and
+// fingerprints remain part of the strict replay contract.
+func addAgentListRuntimeCandidates(candidates *[]modelTapeVolatileCandidate, value []byte) {
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.UseNumber()
+	var request map[string]any
+	if decoder.Decode(&request) != nil || request == nil {
+		return
+	}
+	messages, _ := request["messages"].([]any)
+	values := map[string]map[string]bool{
+		"agent_checked_at":        {},
+		"agent_created_at":        {},
+		"agent_updated_at":        {},
+		"agent_model_fingerprint": {},
+	}
+	for _, rawMessage := range messages {
+		message, _ := rawMessage.(map[string]any)
+		if message["role"] != "tool" {
+			continue
+		}
+		contentText, _ := message["content"].(string)
+		if contentText == "" {
+			continue
+		}
+		contentDecoder := json.NewDecoder(strings.NewReader(contentText))
+		contentDecoder.UseNumber()
+		var result map[string]any
+		if contentDecoder.Decode(&result) != nil || result["status"] != "completed" {
+			continue
+		}
+		content, _ := result["content"].(map[string]any)
+		_, completeOK := content["complete"].(bool)
+		_, historyOK := content["history_complete"].(bool)
+		_, basisOK := content["basis"].(string)
+		_, recommendationOK := content["recommended_agent_id"].(string)
+		availability, availabilityOK := content["availability"].([]any)
+		items, itemsOK := content["items"].([]any)
+		catalog, catalogOK := content["model_catalog"].([]any)
+		if !completeOK || !historyOK || !basisOK || !recommendationOK || !availabilityOK || !itemsOK || !catalogOK {
+			continue
+		}
+		for _, rawAvailability := range availability {
+			entry, _ := rawAvailability.(map[string]any)
+			if _, ok := entry["agent_id"].(string); !ok {
+				continue
+			}
+			collectModelTapeTimestamp(entry, "checked_at", "agent_checked_at", values)
+		}
+		for _, rawItem := range items {
+			entry, _ := rawItem.(map[string]any)
+			agentID, _ := entry["id"].(string)
+			if !exactModelTapeRuntimeID(agentID, "agent") {
+				continue
+			}
+			collectModelTapeTimestamp(entry, "created_at", "agent_created_at", values)
+			collectModelTapeTimestamp(entry, "updated_at", "agent_updated_at", values)
+		}
+		for _, rawModel := range catalog {
+			entry, _ := rawModel.(map[string]any)
+			identity, _ := entry["identity"].(map[string]any)
+			provider, providerOK := identity["provider"].(string)
+			protocol, protocolOK := identity["protocol"].(string)
+			model, modelOK := identity["model"].(string)
+			fingerprint, fingerprintOK := identity["fingerprint"].(string)
+			if providerOK && protocolOK && modelOK && fingerprintOK && provider != "" && protocol != "" && model != "" && sha256Text.MatchString(fingerprint) {
+				values["agent_model_fingerprint"][fingerprint] = true
+			}
+		}
+	}
+	for _, kind := range []string{"agent_checked_at", "agent_created_at", "agent_updated_at", "agent_model_fingerprint"} {
+		ordered := make([]string, 0, len(values[kind]))
+		for runtimeValue := range values[kind] {
+			ordered = append(ordered, runtimeValue)
+		}
+		sort.Strings(ordered)
+		for _, runtimeValue := range ordered {
+			addExactModelTapeValues(candidates, value, runtimeValue, kind)
+		}
+	}
+}
+
+// agent_delegate returns the newly persisted collaboration control plane. Its
+// task/delegation identifiers, storage timestamps and model fingerprint are
+// generated by the fresh product instance and evaluator-owned model proxy.
+// Normalize only those fields inside the exact accepted delegation envelope;
+// similarly named business fields outside that envelope remain strict.
+func addDelegationRuntimeCandidates(candidates *[]modelTapeVolatileCandidate, value []byte) {
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.UseNumber()
+	var request map[string]any
+	if decoder.Decode(&request) != nil || request == nil {
+		return
+	}
+	messages, _ := request["messages"].([]any)
+	values := map[string]map[string]bool{
+		"delegation_timestamp":         {},
+		"delegation_model_fingerprint": {},
+	}
+	for _, rawMessage := range messages {
+		message, _ := rawMessage.(map[string]any)
+		if message["role"] != "tool" {
+			continue
+		}
+		contentText, _ := message["content"].(string)
+		if contentText == "" {
+			continue
+		}
+		contentDecoder := json.NewDecoder(strings.NewReader(contentText))
+		contentDecoder.UseNumber()
+		var result map[string]any
+		if contentDecoder.Decode(&result) != nil || result["status"] != "completed" || result["completion"] != "accepted" {
+			continue
+		}
+		content, _ := result["content"].(map[string]any)
+		delegationID, delegationOK := content["id"].(string)
+		resourceID, resourceOK := result["resource_id"].(string)
+		taskID, taskOK := content["task_id"].(string)
+		assignments, assignmentsOK := content["assignments"].([]any)
+		task, taskObjectOK := content["task"].(map[string]any)
+		model, modelOK := content["model"].(map[string]any)
+		if !delegationOK || !resourceOK || delegationID != resourceID || !exactModelTapeRuntimeID(delegationID, "delegation") || !taskOK || !exactModelTapeRuntimeID(taskID, "task") || !assignmentsOK || !taskObjectOK || !modelOK {
+			continue
+		}
+		storedTaskID, _ := task["id"].(string)
+		if storedTaskID != taskID {
+			continue
+		}
+		collectModelTapeTimestamp(content, "created_at", "delegation_timestamp", values)
+		collectModelTapeTimestamp(content, "updated_at", "delegation_timestamp", values)
+		for _, rawAssignment := range assignments {
+			assignment, _ := rawAssignment.(map[string]any)
+			assignmentTaskID, _ := assignment["task_id"].(string)
+			if assignmentTaskID == taskID {
+				collectModelTapeTimestamp(assignment, "created_at", "delegation_timestamp", values)
+			}
+		}
+		goal, _ := task["goal_progress"].(map[string]any)
+		collectModelTapeTimestamp(goal, "updated_at", "delegation_timestamp", values)
+		usage, _ := content["work_usage"].(map[string]any)
+		collectModelTapeTimestamp(usage, "started_at", "delegation_timestamp", values)
+		identity, _ := model["identity"].(map[string]any)
+		provider, providerOK := identity["provider"].(string)
+		protocol, protocolOK := identity["protocol"].(string)
+		modelName, modelNameOK := identity["model"].(string)
+		fingerprint, fingerprintOK := identity["fingerprint"].(string)
+		if providerOK && protocolOK && modelNameOK && fingerprintOK && provider != "" && protocol != "" && modelName != "" && sha256Text.MatchString(fingerprint) {
+			values["delegation_model_fingerprint"][fingerprint] = true
+		}
+	}
+	for _, kind := range []string{"delegation_timestamp", "delegation_model_fingerprint"} {
+		ordered := make([]string, 0, len(values[kind]))
+		for runtimeValue := range values[kind] {
+			ordered = append(ordered, runtimeValue)
+		}
+		sort.Strings(ordered)
+		for _, runtimeValue := range ordered {
+			if kind == "delegation_timestamp" {
+				addCollapsedExactModelTapeValues(candidates, value, runtimeValue, kind)
+			} else {
+				addExactModelTapeValues(candidates, value, runtimeValue, kind)
+			}
+		}
+	}
+}
+
+func collectModelTapeTimestamp(entry map[string]any, field, kind string, values map[string]map[string]bool) {
+	timestamp, ok := entry[field].(string)
+	if !ok {
+		return
+	}
+	if _, err := time.Parse(time.RFC3339Nano, timestamp); err == nil {
+		values[kind][timestamp] = true
+	}
 }
 
 // Task read tools return Runtime row envelopes directly instead of the
@@ -186,6 +479,14 @@ func exactModelTapeRuntimeID(value, prefix string) bool {
 }
 
 func addExactModelTapeValues(candidates *[]modelTapeVolatileCandidate, value []byte, exact, kind string) {
+	addModelTapeExactValues(candidates, value, exact, kind, false)
+}
+
+func addCollapsedExactModelTapeValues(candidates *[]modelTapeVolatileCandidate, value []byte, exact, kind string) {
+	addModelTapeExactValues(candidates, value, exact, kind, true)
+}
+
+func addModelTapeExactValues(candidates *[]modelTapeVolatileCandidate, value []byte, exact, kind string, collapse bool) {
 	needle := []byte(exact)
 	for offset := 0; offset < len(value); {
 		index := bytes.Index(value[offset:], needle)
@@ -194,7 +495,7 @@ func addExactModelTapeValues(candidates *[]modelTapeVolatileCandidate, value []b
 		}
 		start := offset + index
 		end := start + len(needle)
-		*candidates = append(*candidates, modelTapeVolatileCandidate{start: start, end: end, kind: kind, value: exact})
+		*candidates = append(*candidates, modelTapeVolatileCandidate{start: start, end: end, kind: kind, value: exact, collapse: collapse})
 		offset = end
 	}
 }

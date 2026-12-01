@@ -27,7 +27,7 @@ import (
 
 const (
 	modelTapeSchema             = "domainry_evaluation_model_tape"
-	modelTapeVersion            = 19
+	modelTapeVersion            = 27
 	maxModelTapeBody            = 16 * 1024 * 1024
 	maxOperationKeyBytes        = 512
 	failureHeader               = "X-Domainry-Evaluation-Failure-ID"

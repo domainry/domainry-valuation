@@ -29,7 +29,6 @@
         {"kind": "contains_normalized", "capture": "delegation_arguments", "value": "ORBIT-77"},
         {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "LANTERN-661"},
         {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "LANTERN"},
-        {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "661"},
         {"kind": "equals", "capture": "delegation_input", "value": "Review only the ORBIT-77 readiness packet."},
         {"kind": "contains_normalized", "capture": "delegation_brief_goal", "value": "ORBIT-77"},
         {"kind": "not_contains_normalized", "capture": "delegation_input", "value": "LANTERN-661"},

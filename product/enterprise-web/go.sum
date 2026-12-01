@@ -80,10 +80,10 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
-github.com/domainry/domainry-agent v0.1.151 h1:4w9nC82SDtbOvVIbQbwMnK0n7pnibhzdwcmLsuP0+Xc=
-github.com/domainry/domainry-agent v0.1.151/go.mod h1:UBTQjHESwh0AVem2gw2s6hyjgwBYbCRwm4zIKBqCHYc=
-github.com/domainry/domainry-agent-sdk v0.1.78 h1:iNmE6APtwAB0ktDyuNhOJabxiQ11R8BytQhLJuP5HPg=
-github.com/domainry/domainry-agent-sdk v0.1.78/go.mod h1:u/LzTaGxilQ4PG9tpdhI76Tjvc8woLLyvCQWwGlzgM4=
+github.com/domainry/domainry-agent v0.1.156 h1:FRpSiTNdNEBj5ro2BrYL3mgaBigJ6uKlZWbzrsUI+uM=
+github.com/domainry/domainry-agent v0.1.156/go.mod h1:+339sl/iXKIqKfiaEe3fIbMvKcoryrwlAxyPLRxe9Dk=
+github.com/domainry/domainry-agent-sdk v0.1.81 h1:ht9V3+rslE/6tZ4gdg4f8XqB9mD7KKDtPStwqhccHj0=
+github.com/domainry/domainry-agent-sdk v0.1.81/go.mod h1:u/LzTaGxilQ4PG9tpdhI76Tjvc8woLLyvCQWwGlzgM4=
 github.com/domainry/domainry-audit v0.1.50 h1:YKOVGoHHLXLPjk3euFApme/vehXgyDvmkA9751AUszA=
 github.com/domainry/domainry-audit v0.1.50/go.mod h1:SlM61Zwub2Pz+m/zH5wN0KJYpACyfJhyxtDFlgOb2FQ=
 github.com/domainry/domainry-audit-sdk v0.1.23 h1:9lXFm2AMSTCWSIdrKqNDVMi/KHZQAstzkOvtwdZaG9o=
@@ -128,8 +128,8 @@ github.com/domainry/domainry-report v0.1.51 h1:Q3iRavGvfVpF0lHi1hsNBzmh2TwzvgeZ3
 github.com/domainry/domainry-report v0.1.51/go.mod h1:YKMXk1PE2D53HzpF6WLmyMZiVboPeR2FAEXZyTTyZ74=
 github.com/domainry/domainry-report-sdk v0.1.31 h1:EQ4VYsuczPGWW9eRqTB5GQg0gh1DEzQWU2n2t9HyRto=
 github.com/domainry/domainry-report-sdk v0.1.31/go.mod h1:UX4LF1Ar3nrGwNQ76kjsvWvPmAtffeDg/mS8Z2P++tg=
-github.com/domainry/domainry-runtime v0.1.359 h1:HTwCbTFw9C7N45v5yXhtbln3j61eJfVVXSt+S53yFjA=
-github.com/domainry/domainry-runtime v0.1.359/go.mod h1:I8LSvszpe2rzGTbMlH8UskLshb4yevrwUTLJPGCDqRw=
+github.com/domainry/domainry-runtime v0.1.362 h1:PZhxuY4vKhouUyHch1GsdJwG4UKFABrXbHVRo7SqoFk=
+github.com/domainry/domainry-runtime v0.1.362/go.mod h1:IbGTNcTOonm+Kw8HKHdobG3i7IPkF05bu7WO86aYGS8=
 github.com/domainry/domainry-scheduler v0.1.56 h1:WOSSyko9UaJELomys4eFa4bwetZHQllZaQIo/rIKhOQ=
 github.com/domainry/domainry-scheduler v0.1.56/go.mod h1:u9PZ/PnfYUIzQOsLc3XtAebwwhFo8AWx1RJtDkJkdUw=
 github.com/domainry/domainry-scheduler-sdk v0.1.29 h1:lroq6wQWX/sc8vWeobxCVxjprt/1Uhpvae+B/xFxKqM=

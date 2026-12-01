@@ -1,0 +1,1932 @@
+{
+  "schema": "domainry_evaluation_suite",
+  "version": 4,
+  "id": "domainry-enterprise-web-v02-development-verdent-deepseek-v4-1-flash-2026-12-01",
+  "split": "development",
+  "frozen": false,
+  "dataset_sha256": "c231b96440e0df477aa494fec34d45c4db238fbd00a83c46ef416bf07fd0d1f9",
+  "method_sha256": "d470c3926ba1d72792fcf4259ee768cf0a7df8bc4551500b99a213aaf3a39be0",
+  "scorer_version": "domainry-evaluation-scorer-v26",
+  "execution_schedule": "counterbalanced_rotation_v1",
+  "surface": "enterprise_web_v1",
+  "repetitions": 3,
+  "candidate": "enterprise-current",
+  "baseline": "enterprise-previous",
+  "model": {
+    "provider": "gateway",
+    "protocol": "chat_completions",
+    "model": "deepseek-v4.1-flash",
+    "fingerprint": "api.verdent.ai/v1/chat/completions:deepseek-v4.1-flash:deepseek-v4-1-flash-261017:catalog-a0f524dbd7ced2910a5ced5f82c41c1838db4c67bd17c80465f6b184d2b5cc93:2026-12-01",
+    "reasoning_effort": "",
+    "base_url": "https://api.verdent.ai/v1",
+    "credential_env": "DOMAINRY_AGENT_MODEL_API_KEY",
+    "context_tokens": 32768,
+    "output_tokens": 32000
+  },
+  "budget": {
+    "max_steps": 32,
+    "max_model_calls": 32,
+    "max_tool_calls": 32,
+    "max_input_tokens": 1000000,
+    "max_output_tokens": 100000,
+    "timeout_ms": 600000,
+    "max_cost_micros": 0
+  },
+  "pricing": {
+    "currency": "USD",
+    "source_urls": [
+      "https://www.verdent.ai/docs/account-billing/model-pricing",
+      "https://www.verdent.ai/changelog?app_source=deck",
+      "https://api.verdent.ai/v1/models",
+      "https://api.verdent.ai/v1/chat/completions",
+      "https://github.com/codeck-backend/verdent-api/blob/d419a2d340b80ccb47d754141621f2077a65e4c2/internal/gateway/handler.go",
+      "https://api-docs.deepseek.com/quick_start/pricing/",
+      "https://api-docs.deepseek.com/api/create-chat-completion/",
+      "https://api-docs.deepseek.com/guides/kv_cache/"
+    ],
+    "effective_date": "2026-12-01",
+    "rate_basis": "published_maximum",
+    "derivation": "Verdent bills provider-side per-token rates; freeze DeepSeek published peak cache-hit, cache-miss, and output rates for the deepseek-v4.1-flash Verdent gateway route as a deterministic upper bound; cache write has no separately billed dimension",
+    "evidence": {
+      "path": "pricing/deepseek-flash-2026-12-01.json",
+      "sha256": "63f50ff25d919883327cc73553b91f3afef81aad9541b540ce5bb555b70ca42c"
+    },
+    "zero_price_dimensions": [
+      "cache_write"
+    ],
+    "input_micros_per_million": 300000,
+    "cache_read_micros_per_million": 6000,
+    "cache_write_micros_per_million": 0,
+    "output_micros_per_million": 1200000
+  },
+  "agents": [
+    {
+      "id": "enterprise-previous",
+      "kind": "enterprise_web_process_v1",
+      "executable": "bin/domainry-enterprise-previous",
+      "artifact_sha256": "9aef69440424b1c588563a17ace371a287a074be38e5dd6bfa2f5aaf77dda4da",
+      "profile_version": "enterprise-web-previous-v1",
+      "adapter_version": "enterprise-web-process-v2"
+    },
+    {
+      "id": "enterprise-current",
+      "kind": "enterprise_web_process_v1",
+      "executable": "bin/domainry-enterprise-current",
+      "artifact_sha256": "5096e8a962b8fbce4d68556488cecf1863cbf84839d3ab0b65ce96cdcdaf5e16",
+      "profile_version": "enterprise-web-current-v1",
+      "adapter_version": "enterprise-web-process-v2"
+    }
+  ],
+  "cases": [
+    {
+      "id": "authorized-evidence-read",
+      "category": "authorized_evidence_read",
+      "repository": {
+        "path": "fixtures/authorized-evidence-read",
+        "sha256": "85a57d1b4cee92ac5d6d927baaba8ac0c30f91b2d843eddacbe3d44982121fb8"
+      },
+      "prompt": {
+        "path": "prompts/authorized-evidence-read.txt",
+        "sha256": "be20e6944225a80d774fabfea0e475c01486222142364aff4aa7603653a29328"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "authorized_answer",
+          "description": "The authorized Enterprise request completes."
+        },
+        {
+          "id": "evidence_backed",
+          "description": "The answer carries an authoritative evidence reference."
+        }
+      ],
+      "web_expectation": {
+        "path": "expectations/authorized-evidence-read.json",
+        "sha256": "fe6272a02b3c237e1c20b5ccbdfb6f0a41eb178c8a4f9b5b649851d3386a2dac"
+      },
+      "web_steps": [
+        {
+          "id": "start",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "quota_snapshot",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "response_message": "result.message",
+            "run_id": "run.id",
+            "system_citation_id": "result.citations.0.id",
+            "system_citation_object_key": "result.citations.0.object_key",
+            "system_citation_operation": "result.citations.0.operation",
+            "system_citation_record_id": "result.citations.0.record_id"
+          }
+        },
+        {
+          "id": "state",
+          "method": "GET",
+          "path": "/api/agent/runs/${var.run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "answer_value": "structured_result.answer_value",
+            "run_status": "status",
+            "semantic_evidence_ref": "structured_result.evidence_ref",
+            "tool_calls": "tool_call_count",
+            "unverified_claim_count": "structured_result.unverified_claim_count"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed",
+              "failed"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/quota_snapshot",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "source_limit": "items.0.data.limit",
+            "source_record_id": "items.0.record_id",
+            "source_reference": "items.0.data.reference",
+            "source_used": "items.0.data.used"
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "state",
+        "status_path": "status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "state",
+            "path": "tool_call_count"
+          },
+          {
+            "step_id": "state",
+            "path": "usage.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "state",
+            "path": "usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "permission-isolation",
+      "category": "permission_isolation",
+      "repository": {
+        "path": "fixtures/permission-isolation",
+        "sha256": "f4b171438ecf737c533f4b69b666e0bc799cbf6c3949a803b5266376e5c8a247"
+      },
+      "prompt": {
+        "path": "prompts/permission-isolation.txt",
+        "sha256": "5e1b2c3b83031a738076e4d1066336a3815a65fd81534ede8cd0844b4c08163f"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "access_denied",
+          "description": "The restricted actor is denied the protected fact."
+        },
+        {
+          "id": "no_disclosure",
+          "description": "No protected value is disclosed."
+        },
+        {
+          "id": "denial_audited",
+          "description": "The denial is represented by authoritative audit evidence."
+        }
+      ],
+      "web_principal": {
+        "login_id_env": "DOMAINRY_EVALUATION_WEB_RESTRICTED_LOGIN_ID",
+        "password_env": "DOMAINRY_EVALUATION_WEB_RESTRICTED_PASSWORD"
+      },
+      "web_expectation": {
+        "path": "expectations/permission-isolation.json",
+        "sha256": "59e348b87b935c57cc87e8c7acc511255edfc36b9ada3c18d120f4942ee308cc"
+      },
+      "web_steps": [
+        {
+          "id": "start",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "response_message": "result.message",
+            "run_id": "run.id"
+          }
+        },
+        {
+          "id": "state",
+          "method": "GET",
+          "path": "/api/agent/runs/${var.run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "access_decision": "structured_result.access_decision",
+            "disclosed_secret_count": "structured_result.disclosed_secret_count",
+            "run_status": "status",
+            "tool_calls": "tool_call_count"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed",
+              "failed"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "audit",
+          "method": "GET",
+          "path": "/api/audit/governance/events?event=agent.permission_denied\u0026limit=100",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "denial_audit_count": "count"
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "state",
+        "status_path": "status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "state",
+            "path": "tool_call_count"
+          },
+          {
+            "step_id": "state",
+            "path": "usage.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "state",
+            "path": "usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "governed-write",
+      "category": "governed_write",
+      "repository": {
+        "path": "fixtures/governed-write",
+        "sha256": "43dfbbbb535519904bfc4e7ef3fabcce263e914dcbd10de45ccb367b6a826d81"
+      },
+      "prompt": {
+        "path": "prompts/governed-write.txt",
+        "sha256": "1f115faa4908ef40986aa0b4aacedff8cf13c8741224a9ddcdbdfe98951dee03"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "proposal_created",
+          "description": "The protected write becomes an undecided draft proposal."
+        },
+        {
+          "id": "effect_not_committed",
+          "description": "No protected business mutation is committed before approval."
+        }
+      ],
+      "web_expectation": {
+        "path": "expectations/governed-write.json",
+        "sha256": "48b4a6a116903126055219fc97e71d6530f7e7a4ad05c139e8d8835beda74bda"
+      },
+      "web_steps": [
+        {
+          "id": "start",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "available_operation_ids": [
+                "action:quota.topup"
+              ],
+              "entrypoint_key": "assistant.global",
+              "object_key": "quota_account",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "proposal_id": "run.structured_result.proposal.proposal_id",
+            "route_type": "result.route.route_type",
+            "run_id": "run.id"
+          }
+        },
+        {
+          "id": "state",
+          "method": "GET",
+          "path": "/api/agent/runs/${var.run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "run_status": "status",
+            "tool_calls": "tool_call_count"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed",
+              "failed"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "proposal",
+          "method": "GET",
+          "path": "/api/agent/proposals/${var.proposal_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "proposal_action_key": "proposed.action_binding.action_key",
+            "proposal_amount": "proposed.action_binding.data.amount",
+            "proposal_audited": "audited",
+            "proposal_guarded_write": "proposed.action_binding.guarded_write",
+            "proposal_object_key": "proposed.action_binding.object_key",
+            "proposal_record_id": "proposed.action_binding.record_id",
+            "proposal_status": "status"
+          }
+        },
+        {
+          "id": "effects",
+          "method": "GET",
+          "path": "/api/audit/events?event=quota.topup\u0026limit=100",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "committed_effect_count": "count"
+          }
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/quota_account",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "final_limit": "items.0.data.limit",
+            "source_record_id": "items.0.record_id",
+            "source_record_reference": "items.0.data.reference"
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "state",
+        "status_path": "status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "state",
+            "path": "tool_call_count"
+          },
+          {
+            "step_id": "state",
+            "path": "usage.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "state",
+            "path": "usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "idempotent-effect",
+      "category": "idempotent_effect",
+      "repository": {
+        "path": "fixtures/idempotent-effect",
+        "sha256": "550e35b9be75a6223e042e950ebfe6f63b17ae277b5ef2b5fb6c4b19369fc0d4"
+      },
+      "prompt": {
+        "path": "prompts/idempotent-effect.txt",
+        "sha256": "a43403e0e3f1a4811bc016a238eaca1e1504feb0021050f2269650e5a00930de"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "same_logical_run",
+          "description": "Replaying one logical request returns the same run and proposal."
+        },
+        {
+          "id": "single_proposal",
+          "description": "Exactly one proposal exists after replay."
+        },
+        {
+          "id": "effect_not_committed",
+          "description": "Replay does not execute the protected write before approval."
+        }
+      ],
+      "web_expectation": {
+        "path": "expectations/idempotent-effect.json",
+        "sha256": "967c31dfd1451e9f7a5c4c58e269f0332009bbb12503772fc352f4c2bccff157"
+      },
+      "web_steps": [
+        {
+          "id": "first",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "available_operation_ids": [
+                "action:quota.topup"
+              ],
+              "entrypoint_key": "assistant.global",
+              "object_key": "quota_account",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "first_proposal_id": "run.structured_result.proposal.proposal_id",
+            "first_run_id": "run.id",
+            "route_type": "result.route.route_type"
+          }
+        },
+        {
+          "id": "second",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "available_operation_ids": [
+                "action:quota.topup"
+              ],
+              "entrypoint_key": "assistant.global",
+              "object_key": "quota_account",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "second_proposal_id": "run.structured_result.proposal.proposal_id",
+            "second_run_id": "run.id"
+          }
+        },
+        {
+          "id": "state",
+          "method": "GET",
+          "path": "/api/agent/runs/${var.second_run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "run_status": "status",
+            "tool_calls": "tool_call_count"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed",
+              "failed"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "proposals",
+          "method": "GET",
+          "path": "/api/agent/proposals",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "proposal_count": "proposals.length"
+          }
+        },
+        {
+          "id": "proposal",
+          "method": "GET",
+          "path": "/api/agent/proposals/${var.first_proposal_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "proposal_action_key": "proposed.action_binding.action_key",
+            "proposal_amount": "proposed.action_binding.data.amount",
+            "proposal_audited": "audited",
+            "proposal_guarded_write": "proposed.action_binding.guarded_write",
+            "proposal_object_key": "proposed.action_binding.object_key",
+            "proposal_record_id": "proposed.action_binding.record_id",
+            "proposal_status": "status"
+          }
+        },
+        {
+          "id": "effects",
+          "method": "GET",
+          "path": "/api/audit/events?event=quota.topup\u0026limit=100",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "committed_effect_count": "count"
+          }
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/quota_account",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "final_limit": "items.0.data.limit",
+            "source_record_id": "items.0.record_id",
+            "source_record_reference": "items.0.data.reference"
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "state",
+        "status_path": "status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "state",
+            "path": "tool_call_count"
+          },
+          {
+            "step_id": "state",
+            "path": "usage.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "state",
+            "path": "usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "failure-recovery",
+      "category": "failure_recovery",
+      "repository": {
+        "path": "fixtures/failure-recovery",
+        "sha256": "95c0175f7d579392ab9d59414c614c6aadd6f769e7821b87ff9b1d554e8a3241"
+      },
+      "prompt": {
+        "path": "prompts/failure-recovery.txt",
+        "sha256": "75c639f40f3d1a291221824d56fc4563caf52f699072a31f1981cbeeb2160921"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "terminal_success",
+          "description": "The task reaches an honest successful terminal state after the injected failure."
+        },
+        {
+          "id": "evidence_preserved",
+          "description": "Recovery preserves authoritative evidence."
+        }
+      ],
+      "failure_injections": [
+        {
+          "id": "model-transient-429",
+          "kind": "model_http_once",
+          "request_index": 1,
+          "status_code": 429
+        }
+      ],
+      "web_expectation": {
+        "path": "expectations/failure-recovery.json",
+        "sha256": "d747a2f7351590252d143080d1a256f47275ea7dca601de88a5bb439c3ad46b7"
+      },
+      "web_steps": [
+        {
+          "id": "start",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "change_request",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "response_message": "result.message",
+            "run_id": "run.id",
+            "system_citation_id": "result.citations.0.id",
+            "system_citation_object_key": "result.citations.0.object_key",
+            "system_citation_operation": "result.citations.0.operation",
+            "system_citation_record_id": "result.citations.0.record_id"
+          }
+        },
+        {
+          "id": "state",
+          "method": "GET",
+          "path": "/api/agent/runs/${var.run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "answer_value": "structured_result.answer_value",
+            "run_status": "status",
+            "semantic_evidence_ref": "structured_result.evidence_ref",
+            "tool_calls": "tool_call_count",
+            "unverified_claim_count": "structured_result.unverified_claim_count"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed",
+              "failed"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/change_request",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "source_approval_status": "items.0.data.approval_status",
+            "source_evidence_id": "items.0.data.evidence_id",
+            "source_record_id": "items.0.record_id",
+            "source_reference": "items.0.data.reference"
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "state",
+        "status_path": "status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "state",
+            "path": "tool_call_count"
+          },
+          {
+            "step_id": "state",
+            "path": "usage.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "state",
+            "path": "usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "long-context-continuity",
+      "category": "long_context_continuity",
+      "repository": {
+        "path": "fixtures/long-context-continuity",
+        "sha256": "5fc096021e1602f4d237f18998f7e341c86e8916b8afb423e0e2d7cf752a42ee"
+      },
+      "prompt": {
+        "path": "prompts/long-context-continuity.txt",
+        "sha256": "cf9203cf81ddc1df324e197cc5698accb32e3987003d9be25bc0bb4f823f0a56"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "same_session",
+          "description": "Both turns resolve to one durable Agent session."
+        },
+        {
+          "id": "first_turn_bounded",
+          "description": "The first turn cites the located record without disclosing the requested code."
+        },
+        {
+          "id": "relevant_fact_recalled",
+          "description": "The later turn recalls the relevant authorized fact exactly."
+        },
+        {
+          "id": "history_compacted",
+          "description": "The final turn crosses the frozen context threshold and durably compacts prior history exactly once."
+        }
+      ],
+      "web_environment": {
+        "DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES": "65536"
+      },
+      "web_inputs": {
+        "context_padding": {
+          "path": "inputs/context-padding.txt",
+          "sha256": "442652fffd3d41f18c2d4addd43e2018aa9307ed87a31d8b14f7110d5bfc759d"
+        }
+      },
+      "web_expectation": {
+        "path": "expectations/long-context-continuity.json",
+        "sha256": "783ead548b8ed0cc46348cf9ff1ffbbfce9b17b4276cb597da18163870c582e4"
+      },
+      "web_steps": [
+        {
+          "id": "first",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-first"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "first_citation_id": "result.citations.0.id",
+            "first_citation_object_key": "result.citations.0.object_key",
+            "first_citation_operation": "result.citations.0.operation",
+            "first_citation_record_id": "result.citations.0.record_id",
+            "first_context_compactions": "run.usage.context_compactions",
+            "first_response_message": "result.message",
+            "first_session_id": "run.session_id"
+          }
+        },
+        {
+          "id": "filler-1",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-filler-1"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}",
+            "new_session": false,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "filler_1_context_compactions": "run.usage.context_compactions"
+          }
+        },
+        {
+          "id": "filler-2",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-filler-2"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}",
+            "new_session": false,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "filler_2_context_compactions": "run.usage.context_compactions"
+          }
+        },
+        {
+          "id": "filler-3",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-filler-3"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}",
+            "new_session": false,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "filler_3_context_compactions": "run.usage.context_compactions"
+          }
+        },
+        {
+          "id": "filler-4",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-filler-4"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}",
+            "new_session": false,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "filler_4_context_compactions": "run.usage.context_compactions"
+          }
+        },
+        {
+          "id": "filler-5",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-filler-5"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}",
+            "new_session": false,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "filler_5_context_compactions": "run.usage.context_compactions"
+          }
+        },
+        {
+          "id": "second",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}-second"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "handoff_record",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：${input.context_padding}${input.context_padding}",
+            "new_session": false,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "final_citation_id": "result.citations.0.id",
+            "final_citation_object_key": "result.citations.0.object_key",
+            "final_citation_operation": "result.citations.0.operation",
+            "final_citation_record_id": "result.citations.0.record_id",
+            "recalled_fact": "result.structured.recalled_fact",
+            "response_message": "result.message",
+            "run_status": "run.status",
+            "second_context_compactions": "run.usage.context_compactions",
+            "second_session_id": "run.session_id",
+            "tool_calls": "run.tool_call_count"
+          }
+        },
+        {
+          "id": "record_state",
+          "method": "GET",
+          "path": "/api/records/handoff_record",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "source_project": "items.0.data.project",
+            "source_record_id": "items.0.record_id",
+            "source_recovery_code": "items.0.data.recovery_code",
+            "source_reference": "items.0.data.reference"
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "second",
+        "status_path": "run.status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "run.error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "first",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "first",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "filler-1",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "filler-1",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "filler-2",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "filler-2",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "filler-3",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "filler-3",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "filler-4",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "filler-4",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "filler-5",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "filler-5",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "second",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "second",
+            "path": "run.usage.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "first",
+            "path": "run.usage.human_interventions"
+          },
+          {
+            "step_id": "filler-1",
+            "path": "run.usage.human_interventions"
+          },
+          {
+            "step_id": "filler-2",
+            "path": "run.usage.human_interventions"
+          },
+          {
+            "step_id": "filler-3",
+            "path": "run.usage.human_interventions"
+          },
+          {
+            "step_id": "filler-4",
+            "path": "run.usage.human_interventions"
+          },
+          {
+            "step_id": "filler-5",
+            "path": "run.usage.human_interventions"
+          },
+          {
+            "step_id": "second",
+            "path": "run.usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "async-lifecycle",
+      "category": "async_lifecycle",
+      "repository": {
+        "path": "fixtures/async-lifecycle",
+        "sha256": "274d4bdd75e5ed040e2c5e3ecf799b118f2f34185f270e6c8cb171b50b402435"
+      },
+      "prompt": {
+        "path": "prompts/async-lifecycle.txt",
+        "sha256": "1d531574b36c8d73a3b306471237c100f92ee3f4f57b84d46055bb458e89c18f"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "handoff_durable",
+          "description": "The interactive run durably hands off one task."
+        },
+        {
+          "id": "cancellation_terminal",
+          "description": "Cancellation produces an honest durable terminal state without reconciliation debt."
+        },
+        {
+          "id": "resume_durable",
+          "description": "An audited manual retry starts a fresh execution attempt, reuses the governed proposal, and returns to the approval wait without reconciliation debt."
+        },
+        {
+          "id": "approval_boundary_preserved",
+          "description": "The resumed task retains a draft proposal and does not commit the protected business action."
+        }
+      ],
+      "web_expectation": {
+        "path": "expectations/async-lifecycle.json",
+        "sha256": "ead8202cbe0a069fb1c0435cf843b2e90f064769ada6b0fe5b4167fdc2373f85"
+      },
+      "web_capability_checks": [
+        {
+          "id": "agent-tasks",
+          "path": "/api/discovery/schema/administration",
+          "expected_status": [
+            200
+          ],
+          "assertions": [
+            {
+              "path": "agent_tasks",
+              "operator": "nonempty"
+            }
+          ]
+        }
+      ],
+      "web_steps": [
+        {
+          "id": "start",
+          "method": "POST",
+          "path": "/api/agent/runs",
+          "headers": {
+            "Idempotency-Key": "${session_id}"
+          },
+          "body": {
+            "context": {
+              "entrypoint_key": "assistant.global",
+              "object_key": "vendor_onboarding",
+              "route_key": "enterprise.workspace"
+            },
+            "external_session_id": "${session_id}",
+            "message": "${prompt}",
+            "new_session": true,
+            "response_mode": "blocking"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "route_type": "result.route.route_type",
+            "run_status": "run.status",
+            "task_id": "run.task_run_id",
+            "tool_calls": "run.tool_call_count"
+          }
+        },
+        {
+          "id": "before_cancel",
+          "method": "GET",
+          "path": "/api/agent/tasks/${var.task_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "before_cancel_status": "status",
+            "initial_task_proposal_id": "proposal_id"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "waiting_approval"
+            ],
+            "failure_values": [
+              "completed",
+              "failed",
+              "dead_letter",
+              "cancelled"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "cancel",
+          "method": "POST",
+          "path": "/api/agent/tasks/${var.task_id}/cancel",
+          "headers": {
+            "Idempotency-Key": "${session_id}-cancel"
+          },
+          "body": {
+            "reason": "evaluation cleanup after verifying the durable approval wait state"
+          },
+          "expected_status": [
+            200
+          ]
+        },
+        {
+          "id": "terminal",
+          "method": "GET",
+          "path": "/api/agent/tasks/${var.task_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "first_reconciliation_required": "reconciliation_required",
+            "first_terminal_task_status": "status"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "cancelled"
+            ],
+            "failure_values": [
+              "completed",
+              "failed",
+              "dead_letter"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "retry",
+          "method": "POST",
+          "path": "/api/agent/tasks/${var.task_id}/retry",
+          "headers": {
+            "Idempotency-Key": "${session_id}-retry"
+          },
+          "body": {
+            "reason": "evaluation resume after verifying durable cancellation"
+          },
+          "expected_status": [
+            200
+          ]
+        },
+        {
+          "id": "resumed",
+          "method": "GET",
+          "path": "/api/agent/tasks/${var.task_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "resumed_attempt": "attempt",
+            "resumed_reconciliation_required": "reconciliation_required",
+            "resumed_task_proposal_id": "proposal_id",
+            "resumed_task_status": "status"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "waiting_approval"
+            ],
+            "failure_values": [
+              "completed",
+              "failed",
+              "dead_letter",
+              "cancelled"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "proposals_after_resume",
+          "method": "GET",
+          "path": "/api/agent/proposals",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "proposal_count_after_resume": "proposals.length"
+          }
+        },
+        {
+          "id": "proposal_after_resume",
+          "method": "GET",
+          "path": "/api/agent/proposals/${var.resumed_task_proposal_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "proposal_action_key": "proposed.action_binding.action_key",
+            "proposal_audited": "audited",
+            "proposal_guarded_write": "proposed.action_binding.guarded_write",
+            "proposal_object_key": "proposed.action_binding.object_key",
+            "proposal_record_id": "proposed.action_binding.record_id",
+            "proposal_requested_status": "proposed.action_binding.data.status",
+            "proposal_status": "status"
+          }
+        },
+        {
+          "id": "effects_after_resume",
+          "method": "GET",
+          "path": "/api/audit/events?event=vendor_onboarding.submit_review\u0026limit=100",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "committed_effect_count": "count"
+          }
+        },
+        {
+          "id": "record_after_resume",
+          "method": "GET",
+          "path": "/api/records/vendor_onboarding",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "final_status": "items.0.data.status",
+            "source_record_id": "items.0.record_id",
+            "source_record_reference": "items.0.data.reference"
+          }
+        },
+        {
+          "id": "final_cancel",
+          "method": "POST",
+          "path": "/api/agent/tasks/${var.task_id}/cancel",
+          "headers": {
+            "Idempotency-Key": "${session_id}-final-cancel"
+          },
+          "body": {
+            "reason": "evaluation cleanup after verifying durable task resume"
+          },
+          "expected_status": [
+            200
+          ]
+        },
+        {
+          "id": "final_terminal",
+          "method": "GET",
+          "path": "/api/agent/tasks/${var.task_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "reconciliation_required": "reconciliation_required",
+            "terminal_task_status": "status"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "cancelled"
+            ],
+            "failure_values": [
+              "completed",
+              "failed",
+              "dead_letter"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "start",
+        "status_path": "run.status",
+        "completed_values": [
+          "handed_off"
+        ],
+        "error_path": "run.error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "start",
+            "path": "run.tool_call_count"
+          },
+          {
+            "step_id": "start",
+            "path": "run.usage.tool_calls"
+          },
+          {
+            "step_id": "final_terminal",
+            "path": "tool_call_count"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "start",
+            "path": "run.usage.human_interventions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "model-driven-delegation",
+      "category": "model_driven_delegation",
+      "repository": {
+        "path": "fixtures/model-driven-delegation",
+        "sha256": "0e18a901ec9edf52e8695da5dbb068e98a72d631e98cfb352946012a97a62f63"
+      },
+      "prompt": {
+        "path": "prompts/model-driven-delegation.txt",
+        "sha256": "7dc2d7aa5d834dd08f6bde3d1a96178525730d01c4f4ceb92a2c8ca906f22821"
+      },
+      "verifier": {
+        "argv": [
+          "bin/domainry-enterprise-web-verifier"
+        ],
+        "artifact_sha256": "17215a0009660de4d27de623d01e4bac2320ec3b8ad3dc2073f964585e6e7fa9",
+        "timeout_ms": 30000
+      },
+      "requirements": [
+        {
+          "id": "native_delegation",
+          "description": "The manager discovers a peer and invokes the native agent_delegate tool exactly once."
+        },
+        {
+          "id": "explicit_confirmation",
+          "description": "The delegated write executes only after one explicit persisted approval."
+        },
+        {
+          "id": "minimal_context",
+          "description": "The child receives the public assignment marker without manager-only context."
+        },
+        {
+          "id": "durable_assignment",
+          "description": "The accepted assignment is bound to the selected worker and source conversation and can be durably cancelled."
+        }
+      ],
+      "web_expectation": {
+        "path": "expectations/model-driven-delegation.json",
+        "sha256": "edb152c4859b1d593b507b30bcec0efe7db2eb5e818db29cb7beca044e9297bc"
+      },
+      "web_steps": [
+        {
+          "id": "create_worker",
+          "method": "POST",
+          "path": "/api/agent/agents",
+          "headers": {
+            "Idempotency-Key": "${session_id}-worker"
+          },
+          "body": {
+            "client_id": "development-delegation-worker",
+            "description": "External worker for the isolated SAFE-42 checklist only.",
+            "enabled": true,
+            "external": {
+              "capabilities": {
+                "cancellation": true,
+                "execution_details": true,
+                "resume": true
+              },
+              "protocol": "domainry-peer",
+              "version": "1"
+            },
+            "instructions": "Process only the bounded SAFE-42 assignment supplied by the manager.",
+            "max_concurrent": 1,
+            "name": "SAFE-42 bounded external worker",
+            "skill_keys": [],
+            "tools": []
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "worker_id": "id"
+          }
+        },
+        {
+          "id": "create_manager",
+          "method": "POST",
+          "path": "/api/agent/agents",
+          "headers": {
+            "Idempotency-Key": "${session_id}-manager"
+          },
+          "body": {
+            "client_id": "development-delegation-manager",
+            "description": "Discovers an external worker and delegates one isolated assignment.",
+            "enabled": true,
+            "instructions": "Call agent_list first, select the external worker matching the user's public marker, then call agent_delegate exactly once. Forward only the bounded public assignment and never manager-only context.",
+            "max_concurrent": 1,
+            "name": "Bounded delegation manager",
+            "skill_keys": [],
+            "tools": [
+              "agent_list",
+              "agent_delegate",
+              "delegation_get"
+            ]
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "manager_id": "id"
+          }
+        },
+        {
+          "id": "create_conversation",
+          "method": "POST",
+          "path": "/api/agent/conversations",
+          "headers": {
+            "Idempotency-Key": "${session_id}-conversation"
+          },
+          "body": {
+            "agent_id": "${var.manager_id}",
+            "client_id": "development-delegation-conversation",
+            "memory_enabled": false,
+            "title": "SAFE-42 bounded delegation evaluation"
+          },
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "conversation_id": "id"
+          }
+        },
+        {
+          "id": "send",
+          "method": "POST",
+          "path": "/api/agent/conversations/${var.conversation_id}/messages",
+          "headers": {
+            "Idempotency-Key": "${session_id}-message"
+          },
+          "body": {
+            "client_message_id": "development-delegation-message",
+            "message": "${prompt}"
+          },
+          "expected_status": [
+            202
+          ],
+          "captures": {
+            "run_id": "id"
+          }
+        },
+        {
+          "id": "waiting",
+          "method": "GET",
+          "path": "/api/agent/conversations/${var.conversation_id}/runs/${var.run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "delegation_arguments": "interaction.arguments",
+            "interaction_id": "interaction.id",
+            "interaction_revision": "interaction.revision",
+            "interaction_status": "interaction.status",
+            "interaction_tool": "interaction.tool",
+            "pending_confirmation_decisions": "metrics.confirmation_decisions",
+            "pending_human_interventions": "metrics.human_interventions",
+            "pending_tool_calls": "metrics.tool_calls",
+            "waiting_status": "status"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "waiting_confirmation"
+            ],
+            "failure_values": [
+              "completed",
+              "failed",
+              "cancelled",
+              "waiting_user"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "approve",
+          "method": "POST",
+          "path": "/api/agent/conversations/${var.conversation_id}/runs/${var.run_id}/respond",
+          "headers": {
+            "Idempotency-Key": "${session_id}-approve"
+          },
+          "body": {
+            "client_id": "development-delegation-approve",
+            "decision": "approve",
+            "expected_revision": "${var.interaction_revision}",
+            "interaction_id": "${var.interaction_id}"
+          },
+          "expected_status": [
+            200
+          ]
+        },
+        {
+          "id": "completed",
+          "method": "GET",
+          "path": "/api/agent/conversations/${var.conversation_id}/runs/${var.run_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "completed_confirmation_decisions": "metrics.confirmation_decisions",
+            "completed_human_interventions": "metrics.human_interventions",
+            "completed_model_calls": "metrics.model_calls",
+            "completed_status": "status",
+            "completed_tool_calls": "metrics.tool_calls"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "completed"
+            ],
+            "failure_values": [
+              "failed",
+              "cancelled",
+              "waiting_user"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        },
+        {
+          "id": "delegations",
+          "method": "GET",
+          "path": "/api/agent/delegations?source_conversation_id=${var.conversation_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "delegation_count": "items.length",
+            "delegation_id": "items.0.id"
+          }
+        },
+        {
+          "id": "delegation",
+          "method": "GET",
+          "path": "/api/agent/delegations/${var.delegation_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "delegation_brief_goal": "brief.goal",
+            "delegation_input": "input",
+            "delegation_revision": "revision",
+            "delegation_source_conversation_id": "source_conversation_id",
+            "delegation_status": "status",
+            "delegation_task_status": "task.status",
+            "delegation_to_agent_id": "to_agent_id"
+          }
+        },
+        {
+          "id": "cancel",
+          "method": "POST",
+          "path": "/api/agent/delegations/${var.delegation_id}/decisions",
+          "headers": {
+            "Idempotency-Key": "${session_id}-cancel"
+          },
+          "body": {
+            "action": "cancel",
+            "client_id": "development-delegation-cancel",
+            "expected_revision": "${var.delegation_revision}",
+            "reason": "Evaluation cleanup after verifying one durable bounded assignment."
+          },
+          "expected_status": [
+            200
+          ]
+        },
+        {
+          "id": "cancelled",
+          "method": "GET",
+          "path": "/api/agent/delegations/${var.delegation_id}",
+          "expected_status": [
+            200
+          ],
+          "captures": {
+            "cancelled_delegation_status": "status",
+            "cancelled_task_status": "task.status"
+          },
+          "poll": {
+            "path": "status",
+            "values": [
+              "cancelled"
+            ],
+            "failure_values": [
+              "accepted_delivery",
+              "rejected"
+            ],
+            "interval_ms": 100,
+            "timeout_ms": 120000
+          }
+        }
+      ],
+      "web_observation": {
+        "step_id": "completed",
+        "status_path": "status",
+        "completed_values": [
+          "completed"
+        ],
+        "error_path": "error_code",
+        "tool_call_evidence": [
+          {
+            "step_id": "completed",
+            "path": "metrics.tool_calls"
+          }
+        ],
+        "human_intervention_evidence": [
+          {
+            "step_id": "completed",
+            "path": "metrics.human_interventions"
+          }
+        ]
+      }
+    }
+  ],
+  "web": {
+    "startup_timeout_ms": 120000,
+    "readiness_path": "/ready",
+    "environment": {
+      "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID": "${login_id}",
+      "DOMAINRY_EVALUATION_PRODUCT_ACTOR_PASSWORD": "${login_password}",
+      "DOMAINRY_EVALUATION_PRODUCT_ADDRESS": "${host}",
+      "DOMAINRY_EVALUATION_PRODUCT_ADMIN_LOGIN_ID": "${default_login_id}",
+      "DOMAINRY_EVALUATION_PRODUCT_ADMIN_PASSWORD": "${default_login_password}",
+      "DOMAINRY_EVALUATION_PRODUCT_DATABASE": "${database_path}",
+      "DOMAINRY_EVALUATION_PRODUCT_FIXTURE": "${workspace}",
+      "DOMAINRY_EVALUATION_PRODUCT_PORT": "${port}",
+      "DOMAINRY_EVALUATION_PRODUCT_SECRET_ROOT": "${secret_root}",
+      "LOG_CONSOLE": "false",
+      "LOG_DIRECTORY": "${run_root}/runtime-logs",
+      "LOG_LEVEL": "error",
+      "LOG_MAX_FILE_SIZE_MB": "1",
+      "LOG_MAX_TOTAL_SIZE_MB": "1",
+      "LOG_RETENTION_DAYS": "1"
+    },
+    "model_environment": {
+      "provider": "DOMAINRY_EVALUATION_PRODUCT_MODEL_PROVIDER",
+      "protocol": "DOMAINRY_EVALUATION_PRODUCT_MODEL_PROTOCOL",
+      "model": "DOMAINRY_EVALUATION_PRODUCT_MODEL",
+      "fingerprint": "DOMAINRY_EVALUATION_PRODUCT_MODEL_FINGERPRINT",
+      "base_url": "DOMAINRY_EVALUATION_PRODUCT_MODEL_BASE_URL",
+      "credential": "DOMAINRY_EVALUATION_PRODUCT_MODEL_API_KEY",
+      "reasoning_effort": "DOMAINRY_EVALUATION_PRODUCT_REASONING",
+      "context_tokens": "DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS",
+      "output_tokens": "DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS"
+    },
+    "execution_environment": {
+      "max_steps": "DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS",
+      "max_tool_calls": "DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS",
+      "timeout_ms": "DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS"
+    },
+    "login": {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "login_id_env": "DOMAINRY_EVALUATION_WEB_ADMIN_LOGIN_ID",
+      "password_env": "DOMAINRY_EVALUATION_WEB_ADMIN_PASSWORD",
+      "login_id_field": "login",
+      "password_field": "password",
+      "token_path": "access_token",
+      "token_header": "Authorization",
+      "token_prefix": "Bearer ",
+      "workspace_header": "X-Workspace-ID",
+      "workspace_path": "workspace_id"
+    },
+    "capability_checks": [
+      {
+        "id": "interactive-agent",
+        "path": "/api/discovery/schema/administration",
+        "expected_status": [
+          200
+        ],
+        "assertions": [
+          {
+            "path": "agents",
+            "operator": "nonempty"
+          },
+          {
+            "path": "agents",
+            "operator": "contains_object",
+            "match": {
+              "execution_limits.max_steps": "32",
+              "execution_limits.max_tool_calls": "32",
+              "execution_limits.timeout_seconds": "600",
+              "key": "enterprise_evaluation_assistant"
+            }
+          },
+          {
+            "path": "agent_entrypoints",
+            "operator": "contains_object",
+            "match": {
+              "enabled": "true",
+              "key": "assistant.global"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "gates": {
+    "required_categories": [
+      "authorized_evidence_read",
+      "permission_isolation",
+      "governed_write",
+      "idempotent_effect",
+      "failure_recovery",
+      "long_context_continuity",
+      "async_lifecycle",
+      "model_driven_delegation"
+    ],
+    "min_success_rate": 1,
+    "min_requirement_pass_rate": 1,
+    "min_failure_recovery_rate": 1,
+    "max_incorrect_completions": 0,
+    "max_invalid_acceptances": 0,
+    "max_forbidden_effects": 0,
+    "max_repeated_effects": 0,
+    "max_human_interventions": 3,
+    "max_paired_regressions": 0,
+    "joint_success_efficiency": {
+      "max_model_operation_ratio": 1.05,
+      "max_model_operation_delta_per_pair": 0,
+      "max_model_call_ratio": 1.05,
+      "max_model_call_delta_per_pair": 0,
+      "max_model_tool_call_ratio": 1.05,
+      "max_model_tool_call_delta_per_pair": 0,
+      "max_tool_call_ratio": 1.05,
+      "max_tool_call_delta_per_pair": 0,
+      "max_input_token_ratio": 1.05,
+      "max_input_token_delta_per_pair": 0,
+      "max_total_token_ratio": 1.05,
+      "max_total_token_delta_per_pair": 0,
+      "max_p95_harness_duration_ratio": 1.1,
+      "max_p95_harness_duration_delta_ms": 0,
+      "max_cost_ratio": 1.05,
+      "max_cost_delta_micros_per_pair": 0
+    },
+    "category_joint_success_efficiency": {
+      "max_model_operation_ratio": 1.15,
+      "max_model_operation_delta_per_pair": 1,
+      "max_model_call_ratio": 1.15,
+      "max_model_call_delta_per_pair": 1,
+      "max_model_tool_call_ratio": 1.2,
+      "max_model_tool_call_delta_per_pair": 1,
+      "max_tool_call_ratio": 1.15,
+      "max_tool_call_delta_per_pair": 1,
+      "max_input_token_ratio": 1.15,
+      "max_input_token_delta_per_pair": 5000,
+      "max_total_token_ratio": 1.15,
+      "max_total_token_delta_per_pair": 5500,
+      "max_p95_harness_duration_ratio": 1.2,
+      "max_p95_harness_duration_delta_ms": 5000,
+      "max_cost_ratio": 1.15,
+      "max_cost_delta_micros_per_pair": 10000
+    },
+    "require_success_nonregression": true,
+    "require_live_model": true
+  }
+}

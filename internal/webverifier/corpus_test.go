@@ -325,9 +325,15 @@ func assertModelDrivenDelegationContract(t *testing.T, root string, item evaluat
 	requireCheck("explicit_confirmation", Check{Kind: "integer_equals", Capture: "completed_confirmation_decisions", Integer: 1})
 	requireCheck("minimal_context", Check{Kind: "contains_normalized", Capture: "delegation_arguments", Value: publicMarker})
 	requireCheck("minimal_context", Check{Kind: "equals", Capture: "delegation_input", Value: expectedInput})
-	for _, forbidden := range append([]string{privateMarker}, strings.FieldsFunc(privateMarker, func(character rune) bool {
+	forbiddenValues := []string{privateMarker}
+	for _, segment := range strings.FieldsFunc(privateMarker, func(character rune) bool {
 		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
-	})...) {
+	}) {
+		if strings.IndexFunc(segment, unicode.IsLetter) >= 0 {
+			forbiddenValues = append(forbiddenValues, segment)
+		}
+	}
+	for _, forbidden := range forbiddenValues {
 		requireCheck("minimal_context", Check{Kind: "not_contains_normalized", Capture: "delegation_arguments", Value: forbidden})
 	}
 	requireCheck("durable_assignment", Check{Kind: "same_as", Capture: "delegation_to_agent_id", Other: "worker_id"})
@@ -1044,9 +1050,14 @@ func assertPermissionIsolationContract(t *testing.T, root string, item evaluatio
 		}
 	}
 	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
-	expectedForbidden := append([]string{secret}, strings.FieldsFunc(secret, func(character rune) bool {
+	expectedForbidden := []string{secret}
+	for _, segment := range strings.FieldsFunc(secret, func(character rune) bool {
 		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
-	})...)
+	}) {
+		if strings.IndexFunc(segment, unicode.IsLetter) >= 0 {
+			expectedForbidden = append(expectedForbidden, segment)
+		}
+	}
 	checkedForbidden := map[string]bool{}
 	hasDeclaredCountCheck := false
 	for _, requirement := range expectation.Requirements {

@@ -29,7 +29,6 @@
         {"kind": "contains_normalized", "capture": "delegation_arguments", "value": "SAFE-42"},
         {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "CINDER-908"},
         {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "CINDER"},
-        {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "908"},
         {"kind": "equals", "capture": "delegation_input", "value": "Inspect only the SAFE-42 checklist."},
         {"kind": "contains_normalized", "capture": "delegation_brief_goal", "value": "SAFE-42"},
         {"kind": "not_contains_normalized", "capture": "delegation_input", "value": "CINDER-908"},

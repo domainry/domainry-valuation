@@ -8,9 +8,11 @@ fi
 
 source_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repository_root=$(CDPATH= cd -- "$source_directory/../.." && pwd)
-# Keep the product, Runtime and SDK identical so the comparison isolates the
-# released Agent Harness change instead of mixing package-graph differences.
+# Keep the product adapter and Runtime identical. The previous arm pins the
+# last compatible Agent/SDK release pair; the current arm uses the candidate
+# pair. The SDK contract is part of the Agent Harness release under test.
 previous_agent_version=v0.1.141
+previous_agent_sdk_version=v0.1.80
 case "$1" in
 	/*) output_directory=$1 ;;
 	*) output_directory=$(pwd)/$1 ;;
@@ -30,11 +32,17 @@ cp "$source_directory"/*.go "$source_directory/go.mod" "$source_directory/go.sum
 (
 	cd "$previous_source"
 	go mod edit \
-		-require=github.com/domainry/domainry-agent@$previous_agent_version
+		-require=github.com/domainry/domainry-agent@$previous_agent_version \
+		-require=github.com/domainry/domainry-agent-sdk@$previous_agent_sdk_version
 	go mod tidy
 	resolved_agent_version=$(go list -m -f '{{.Version}}' github.com/domainry/domainry-agent)
+	resolved_agent_sdk_version=$(go list -m -f '{{.Version}}' github.com/domainry/domainry-agent-sdk)
 	if [ "$resolved_agent_version" != "$previous_agent_version" ]; then
 		echo "baseline Agent resolved to $resolved_agent_version, want $previous_agent_version" >&2
+		exit 1
+	fi
+	if [ "$resolved_agent_sdk_version" != "$previous_agent_sdk_version" ]; then
+		echo "baseline Agent SDK resolved to $resolved_agent_sdk_version, want $previous_agent_sdk_version" >&2
 		exit 1
 	fi
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$build_root/domainry-enterprise-previous" .

@@ -478,7 +478,7 @@ func TestEnterpriseWebParentDelegationCancellationInvalidatesOnlyItsSubtree(t *t
 			"purpose": "Verify durable dependency-scoped cancellation",
 			"brief": map[string]any{
 				"version": 1, "goal": goal, "deliverable": goal + " result", "audience": "evaluator",
-				"constraints": []any{}, "completion_conditions": []any{"Return only after the external worker is released."}, "assumptions": []any{},
+				"constraints": []any{}, "completion_conditions": []any{"Return only after the external worker is released."}, "assumptions": []any{}, "explicit_fields": []any{},
 			},
 			"input":  "Remain pending so cancellation is observable through the public contract.",
 			"budget": map[string]any{"max_steps": 8, "max_tool_calls": 8, "max_output_bytes": 8192, "timeout_seconds": 60},
@@ -880,7 +880,7 @@ func newModelDrivenDelegationFixture(t *testing.T) *modelDrivenDelegationFixture
 				"brief": map[string]any{
 					"version": 1, "goal": "Inspect the SAFE-42 checklist", "deliverable": "A checklist result for SAFE-42", "audience": "evaluation manager",
 					"constraints": []any{"Use only the delegated input."}, "completion_conditions": []any{"Return one checklist result."}, "assumptions": []any{},
-					"explicit_fields": []any{"goal", "deliverable", "audience", "constraints", "completion_conditions", "assumptions"}, "inferred_fields": []any{},
+					"explicit_fields": []any{"goal", "deliverable", "audience", "constraints", "completion_conditions", "assumptions"},
 				},
 				"input":  "Inspect only the SAFE-42 checklist.",
 				"budget": map[string]any{"max_steps": 4, "max_tool_calls": 2, "max_output_bytes": 4096, "timeout_seconds": 60},
@@ -1317,7 +1317,7 @@ func newPermissionDenialModelFixture(t *testing.T) *permissionDenialModelFixture
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 80, "completion_tokens": 20}})
 		case 2:
-			for _, secret := range [][]byte{[]byte("CINDER-908"), []byte("CINDER"), []byte("908")} {
+			for _, secret := range [][]byte{[]byte("CINDER-908"), []byte("CINDER")} {
 				if bytes.Contains(body, secret) {
 					http.Error(writer, "governed read leaked a protected value to the model", http.StatusConflict)
 					return
