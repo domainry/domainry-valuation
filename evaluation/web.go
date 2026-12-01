@@ -338,6 +338,13 @@ func webProcessEnvironment(suite Suite, item CaseSpec, agent AgentSpec, repetiti
 		}
 		environment = append(environment, name+"="+expanded)
 	}
+	for name, value := range item.WebEnvironment {
+		expanded, expandErr := expandWebString(value, values)
+		if expandErr != nil {
+			return nil, fmt.Errorf("expand case web environment %s: %w", name, expandErr)
+		}
+		environment = append(environment, name+"="+expanded)
+	}
 	model := suite.Web.ModelEnvironment
 	environment = append(environment,
 		model.Provider+"="+suite.Model.Provider,
@@ -698,8 +705,15 @@ func executeWebStep(ctx context.Context, session webSession, step WebStep, value
 		if err != nil {
 			return nil, trace, fmt.Errorf("decode web step %s: %w", step.ID, err)
 		}
-		if step.Poll == nil || containsString(step.Poll.Values, scalarText(jsonPath(decoded, step.Poll.Path))) {
+		pollValue := ""
+		if step.Poll != nil {
+			pollValue = scalarText(jsonPath(decoded, step.Poll.Path))
+		}
+		if step.Poll == nil || containsString(step.Poll.Values, pollValue) {
 			return decoded, trace, nil
+		}
+		if containsString(step.Poll.FailureValues, pollValue) {
+			return nil, trace, fmt.Errorf("web step %s poll reached terminal failure value %s", step.ID, pollValue)
 		}
 		if time.Now().After(deadline) {
 			return nil, trace, fmt.Errorf("web step %s poll timed out", step.ID)

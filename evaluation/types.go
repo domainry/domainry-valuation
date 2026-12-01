@@ -217,6 +217,7 @@ type CaseSpec struct {
 	FailureInjections     []FailureInjectionSpec  `json:"failure_injections,omitempty"`
 	AllowedChangePrefixes []string                `json:"allowed_change_prefixes,omitempty"`
 	WebPrincipal          *WebPrincipalSpec       `json:"web_principal,omitempty"`
+	WebEnvironment        map[string]string       `json:"web_environment,omitempty"`
 	WebInputs             map[string]FileEvidence `json:"web_inputs,omitempty"`
 	WebExpectation        *FileEvidence           `json:"web_expectation,omitempty"`
 	WebCapabilityChecks   []WebCapabilityCheck    `json:"web_capability_checks,omitempty"`
@@ -238,6 +239,7 @@ type WebStep struct {
 type WebPollSpec struct {
 	Path           string   `json:"path"`
 	Values         []string `json:"values"`
+	FailureValues  []string `json:"failure_values,omitempty"`
 	IntervalMillis int64    `json:"interval_ms"`
 	TimeoutMillis  int64    `json:"timeout_ms"`
 }

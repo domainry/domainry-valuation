@@ -114,7 +114,8 @@ type productConfiguration struct {
 	modelProvider, modelProtocol string
 	modelName, modelBaseURL      string
 	modelAPIKey, reasoning       string
-	contextTokens, outputTokens  int
+	contextTokens, contextBytes  int
+	outputTokens                 int
 	maxSteps, maxToolCalls       int
 	timeoutMillis                int
 }
@@ -138,13 +139,17 @@ func loadProductConfiguration() (productConfiguration, error) {
 		reasoning:        environment("DOMAINRY_EVALUATION_PRODUCT_REASONING"),
 	}
 	configuration.contextTokens, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS"))
+	configuration.contextBytes, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES"))
+	if configuration.contextBytes == 0 {
+		configuration.contextBytes = min(configuration.contextTokens*8, 16<<20)
+	}
 	configuration.outputTokens, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS"))
 	configuration.maxSteps, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS"))
 	configuration.maxToolCalls, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS"))
 	configuration.timeoutMillis, _ = strconv.Atoi(environment("DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS"))
 	if configuration.address == "" || configuration.port == "" || configuration.database == "" || configuration.fixtureDirectory == "" || configuration.secretRoot == "" ||
 		configuration.actorLogin == "" || configuration.actorPassword == "" || configuration.modelProvider == "" || configuration.modelProtocol == "" ||
-		configuration.modelName == "" || configuration.modelBaseURL == "" || configuration.modelAPIKey == "" || configuration.contextTokens <= 0 || configuration.outputTokens <= 0 ||
+		configuration.modelName == "" || configuration.modelBaseURL == "" || configuration.modelAPIKey == "" || configuration.contextTokens <= 0 || configuration.contextBytes < 4096 || configuration.contextBytes > 16<<20 || configuration.outputTokens <= 0 ||
 		configuration.maxSteps <= 0 || configuration.maxToolCalls <= 0 || configuration.timeoutMillis <= 0 {
 		return productConfiguration{}, fmt.Errorf("enterprise evaluation product environment is incomplete")
 	}
@@ -218,7 +223,7 @@ func (configuration productConfiguration) installEnvironment() error {
 		"AGENT_CONVERSATION_MODEL":                  configuration.modelName,
 		"AGENT_CONVERSATION_CONTEXT_TOKENS":         strconv.Itoa(configuration.contextTokens),
 		"AGENT_CONVERSATION_MAX_OUTPUT_TOKENS":      strconv.Itoa(configuration.outputTokens),
-		"AGENT_CONVERSATION_CONTEXT_BYTES":          strconv.Itoa(min(configuration.contextTokens*8, 16<<20)),
+		"AGENT_CONVERSATION_CONTEXT_BYTES":          strconv.Itoa(configuration.contextBytes),
 		"AGENT_CONVERSATION_REASONING_EFFORT":       configuration.reasoning,
 		"AGENT_CONVERSATION_STRUCTURED_OUTPUT":      "true",
 		"AGENT_TASK_MODEL_PROVIDER":                 configuration.modelProvider,

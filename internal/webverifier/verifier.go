@@ -35,12 +35,13 @@ type Requirement struct {
 }
 
 type Check struct {
-	Kind    string   `json:"kind"`
-	Capture string   `json:"capture"`
-	Value   string   `json:"value,omitempty"`
-	Values  []string `json:"values,omitempty"`
-	Other   string   `json:"other,omitempty"`
-	Integer int64    `json:"integer,omitempty"`
+	Kind     string   `json:"kind"`
+	Capture  string   `json:"capture,omitempty"`
+	Captures []string `json:"captures,omitempty"`
+	Value    string   `json:"value,omitempty"`
+	Values   []string `json:"values,omitempty"`
+	Other    string   `json:"other,omitempty"`
+	Integer  int64    `json:"integer,omitempty"`
 }
 
 type EffectCount struct {
@@ -174,20 +175,28 @@ func validateExpectation(value Expectation) error {
 }
 
 func validateCheck(check Check) error {
-	if strings.TrimSpace(check.Capture) == "" {
-		return errors.New("Web expectation check capture is invalid")
-	}
 	switch check.Kind {
 	case "equals", "not_equals", "contains", "not_contains":
-		if check.Other != "" || len(check.Values) != 0 {
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || check.Other != "" || len(check.Values) != 0 {
 			return errors.New("Web expectation scalar check is invalid")
 		}
+	case "equals_any":
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || check.Value != "" || check.Other != "" || check.Integer != 0 || len(check.Values) == 0 || len(check.Values) > 16 {
+			return errors.New("Web expectation alternatives check is invalid")
+		}
+		seen := map[string]bool{}
+		for _, value := range check.Values {
+			if value == "" || seen[value] {
+				return errors.New("Web expectation alternatives check is invalid")
+			}
+			seen[value] = true
+		}
 	case "contains_normalized", "not_contains_normalized":
-		if check.Other != "" || len(check.Values) != 0 || normalizedSearchText(check.Value) == "" {
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || check.Other != "" || len(check.Values) != 0 || normalizedSearchText(check.Value) == "" {
 			return errors.New("Web expectation normalized check is invalid")
 		}
 	case "contains_any_normalized":
-		if check.Value != "" || check.Other != "" || check.Integer != 0 || len(check.Values) == 0 || len(check.Values) > 16 {
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || check.Value != "" || check.Other != "" || check.Integer != 0 || len(check.Values) == 0 || len(check.Values) > 16 {
 			return errors.New("Web expectation normalized alternatives check is invalid")
 		}
 		seen := map[string]bool{}
@@ -199,16 +208,27 @@ func validateCheck(check Check) error {
 			seen[normalized] = true
 		}
 	case "nonempty", "empty":
-		if check.Value != "" || len(check.Values) != 0 || check.Other != "" || check.Integer != 0 {
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || check.Value != "" || len(check.Values) != 0 || check.Other != "" || check.Integer != 0 {
 			return errors.New("Web expectation presence check is invalid")
 		}
 	case "same_as", "different_from":
-		if strings.TrimSpace(check.Other) == "" || check.Value != "" || len(check.Values) != 0 || check.Integer != 0 {
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || strings.TrimSpace(check.Other) == "" || check.Value != "" || len(check.Values) != 0 || check.Integer != 0 {
 			return errors.New("Web expectation comparison check is invalid")
 		}
 	case "integer_equals", "integer_at_least", "integer_at_most":
-		if check.Integer < 0 || check.Value != "" || len(check.Values) != 0 || check.Other != "" {
+		if strings.TrimSpace(check.Capture) == "" || len(check.Captures) != 0 || check.Integer < 0 || check.Value != "" || len(check.Values) != 0 || check.Other != "" {
 			return errors.New("Web expectation integer check is invalid")
+		}
+	case "integer_sum_equals":
+		if check.Capture != "" || len(check.Captures) == 0 || len(check.Captures) > 32 || check.Integer < 0 || check.Value != "" || len(check.Values) != 0 || check.Other != "" {
+			return errors.New("Web expectation integer-sum check is invalid")
+		}
+		seen := map[string]bool{}
+		for _, capture := range check.Captures {
+			if strings.TrimSpace(capture) == "" || seen[capture] {
+				return errors.New("Web expectation integer-sum check is invalid")
+			}
+			seen[capture] = true
 		}
 	default:
 		return errors.New("Web expectation check kind is invalid")
@@ -217,6 +237,19 @@ func validateCheck(check Check) error {
 }
 
 func evaluateCheck(check Check, captures map[string]string) (bool, string, string) {
+	if check.Kind == "integer_sum_equals" {
+		var sum int64
+		for _, capture := range check.Captures {
+			value, found := captures[capture]
+			parsed, err := strconv.ParseInt(value, 10, 64)
+			if !found || err != nil || parsed < 0 || parsed > check.Integer-sum {
+				return false, captureEvidenceReference(check, captures), "check integer_sum_equals failed"
+			}
+			sum += parsed
+		}
+		passed := sum == check.Integer
+		return passed, captureEvidenceReference(check, captures), map[bool]string{true: "", false: "check integer_sum_equals failed"}[passed]
+	}
 	left, found := captures[check.Capture]
 	if !found {
 		return false, "", "required capture " + check.Capture + " is missing"
@@ -227,6 +260,8 @@ func evaluateCheck(check Check, captures map[string]string) (bool, string, strin
 		passed = left == check.Value
 	case "not_equals":
 		passed = left != check.Value
+	case "equals_any":
+		passed = stringIn(check.Values, left)
 	case "contains":
 		passed = strings.Contains(left, check.Value)
 	case "not_contains":
@@ -278,11 +313,27 @@ func normalizedSearchText(value string) string {
 
 func captureEvidenceReference(check Check, captures map[string]string) string {
 	value := check.Capture + "\x00" + captures[check.Capture]
+	label := check.Capture
+	for _, capture := range check.Captures {
+		value += "\x00" + capture + "\x00" + captures[capture]
+		if label == "" {
+			label = capture
+		}
+	}
 	if check.Other != "" {
 		value += "\x00" + check.Other + "\x00" + captures[check.Other]
 	}
 	digest := sha256.Sum256([]byte(value))
-	return "capture:" + check.Capture + ":sha256:" + hex.EncodeToString(digest[:])
+	return "capture:" + label + ":sha256:" + hex.EncodeToString(digest[:])
+}
+
+func stringIn(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 func effectEvidence(specs []EffectCount, captures map[string]string) ([]string, error) {

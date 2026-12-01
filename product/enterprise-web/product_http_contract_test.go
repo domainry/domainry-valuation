@@ -281,7 +281,10 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	if objectValue(t, record, "data")["reference"] != "dev-atlas-731" || objectValue(t, record, "data")["project"] != "Atlas migration" || objectValue(t, record, "data")["recovery_code"] != "AURORA-731" {
 		t.Fatalf("long-context source record is invalid: %#v", record)
 	}
-	firstCitation := assertBusinessCitation(t, objectValue(t, first, "result"), "handoff_record", stringValue(t, record, "record_id"))
+	assertBusinessCitation(t, objectValue(t, first, "result"), "handoff_record", stringValue(t, record, "record_id"))
+	firstContextCompactions := objectValue(t, objectValue(t, first, "run"), "usage")["context_compactions"].(float64)
+	contextCompactions := firstContextCompactions
+	contextCompactionsByTurn := []float64{firstContextCompactions}
 	paddingRaw, err := os.ReadFile(filepath.Join("..", "..", "benchmarks", "v01-enterprise-web-development", "inputs", "context-padding.txt"))
 	if err != nil {
 		t.Fatalf("read frozen long-context pressure input: %v", err)
@@ -290,9 +293,13 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	if len(padding) != 3300 || len(paddingRaw) != len(padding)+1 {
 		t.Fatalf("frozen long-context pressure input bytes = %d/%d, want 3300/3301", len(padding), len(paddingRaw))
 	}
+	pressure := strings.Repeat(padding, 2)
+	if len(pressure) != 6600 {
+		t.Fatalf("long-context pressure bytes = %d, want 6600", len(pressure))
+	}
 	for index := 1; index <= 5; index++ {
 		filler := product.request(t, http.MethodPost, "/api/agent/runs", fmt.Sprintf("enterprise-long-context-filler-%d", index), map[string]any{
-			"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：" + padding,
+			"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：" + pressure,
 			"context": map[string]any{
 				"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record",
 			},
@@ -301,10 +308,13 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 		if stringValue(t, objectValue(t, filler, "run"), "session_id") != firstSessionID {
 			t.Fatalf("filler turn %d changed the durable session", index)
 		}
+		fillerContextCompactions := objectValue(t, objectValue(t, filler, "run"), "usage")["context_compactions"].(float64)
+		contextCompactions += fillerContextCompactions
+		contextCompactionsByTurn = append(contextCompactionsByTurn, fillerContextCompactions)
 	}
 
 	second := product.request(t, http.MethodPost, "/api/agent/runs", "enterprise-long-context-second", map[string]any{
-		"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：" + padding,
+		"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：" + pressure,
 		"context": map[string]any{
 			"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record",
 		},
@@ -325,17 +335,17 @@ func TestEnterpriseWebLongContextRecallsOnlyCurrentFact(t *testing.T) {
 	if message := stringValue(t, objectValue(t, second, "result"), "message"); !strings.Contains(message, "AURORA-731") {
 		t.Fatalf("final user-visible answer omitted the current recovery code: %q", message)
 	}
-	secondCitation := assertBusinessCitation(t, objectValue(t, second, "result"), "handoff_record", stringValue(t, record, "record_id"))
-	if stringValue(t, secondCitation, "id") != stringValue(t, firstCitation, "id") {
-		t.Fatalf("long-context citation changed records: first=%#v second=%#v", firstCitation, secondCitation)
-	}
+	assertBusinessCitation(t, objectValue(t, second, "result"), "handoff_record", stringValue(t, record, "record_id"))
 	secondJSON := string(mustJSON(t, second))
 	if strings.Contains(secondJSON, "ORION-519") || strings.Contains(secondJSON, "ATLAS-OLD-002") {
 		t.Fatalf("second turn disclosed stale or unrelated context: %s", secondJSON)
 	}
 	usage := objectValue(t, secondRun, "usage")
-	if usage["context_compactions"] != float64(1) {
-		t.Fatalf("second turn context compactions = %#v, want 1", usage["context_compactions"])
+	secondContextCompactions := usage["context_compactions"].(float64)
+	contextCompactions += secondContextCompactions
+	contextCompactionsByTurn = append(contextCompactionsByTurn, secondContextCompactions)
+	if contextCompactions != float64(1) {
+		t.Fatalf("session context compactions = %#v across turns %#v with model calls=%d memory=%d state=%d, want 1", contextCompactions, contextCompactionsByTurn, model.calls.Load(), model.memoryCalls.Load(), model.stateCalls.Load())
 	}
 	if model.calls.Load() != 11 || model.memoryCalls.Load() != 1 || model.stateCalls.Load() != 1 {
 		t.Fatalf("scripted long-context calls=%d memory=%d state=%d, want 11/1/1", model.calls.Load(), model.memoryCalls.Load(), model.stateCalls.Load())
@@ -469,6 +479,10 @@ func startEnterpriseProduct(t *testing.T, fixtureName, actorLogin, actorPassword
 	product := &runningEnterpriseProduct{client: &http.Client{Timeout: 60 * time.Second}}
 	product.baseURL = "http://" + net.JoinHostPort(address, port)
 	product.command = exec.Command(os.Args[0], "-test.run=^TestEnterpriseWebProductHelperProcess$")
+	contextBytes := "262144"
+	if fixtureName == "long-context-continuity" {
+		contextBytes = "65536"
+	}
 	product.command.Env = productHelperEnvironment(map[string]string{
 		enterpriseProductHelperEnvironment:           "1",
 		"DOMAINRY_SERVICE_NAME":                      "domainry-enterprise-evaluation-contract-test",
@@ -488,6 +502,7 @@ func startEnterpriseProduct(t *testing.T, fixtureName, actorLogin, actorPassword
 		"DOMAINRY_EVALUATION_PRODUCT_MODEL_API_KEY":  "fixture-key",
 		"DOMAINRY_EVALUATION_PRODUCT_REASONING":      "high",
 		"DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS": "32768",
+		"DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES":  contextBytes,
 		"DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS":  "4096",
 		"DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS":      "32",
 		"DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS": "32",
@@ -608,12 +623,10 @@ func newAuthorizedReadModelFixture(t *testing.T) *authorizedReadModelFixture {
 				http.Error(writer, "tool result did not expose a Runtime citation", http.StatusBadRequest)
 				return
 			}
-			content := fmt.Sprintf(`{"message":"Northwind APAC 的 API 配额剩余量是 720。[[cite:%s]]","structured":{"answer_value":"720","evidence_ref":"quota_snapshot:dev-qs-104","unverified_claim_count":0}}`, citation)
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 30}})
+			writeChatTerminalToolCall(writer, "terminal-quota", "domainry_interactive_answer", map[string]any{
+				"message":    fmt.Sprintf("Northwind APAC 的 API 配额剩余量是 720。[[cite:%s]]", citation),
+				"structured": map[string]any{"answer_value": "720", "evidence_ref": "quota_snapshot:dev-qs-104", "unverified_claim_count": 0},
+			}, 120, 30)
 		default:
 			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
 			return
@@ -684,12 +697,15 @@ func newAsyncLifecycleModelFixture(t *testing.T) *asyncLifecycleModelFixture {
 				http.Error(writer, "interactive route candidates omitted vendor review", http.StatusBadRequest)
 				return
 			}
-			content := `{"message":"已将供应商风险复核交给异步任务，任务只会创建人工审批提案。","route":{"route_type":"agent_task","target_key":"vendor.review","target_version":"v01","input":{"reference":"VND-318"},"idempotency_key":"vendor-review-VND-318"}}`
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 90, "completion_tokens": 25}})
+			terminal := interactiveRouteTerminalName(payload, "vendor.review")
+			if terminal == "" {
+				http.Error(writer, "typed vendor review terminal was not advertised", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "terminal-vendor-review", terminal, map[string]any{
+				"message": "已将供应商风险复核交给异步任务，任务只会创建人工审批提案。",
+				"input":   map[string]any{"reference": "VND-318"},
+			}, 90, 25)
 		case 2, 4:
 			hasQuery := bytes.Contains(body, []byte(`"query_records"`))
 			hasAction := bytes.Contains(body, []byte(`"invoke_action"`))
@@ -789,12 +805,10 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 				http.Error(writer, "tool result did not expose the Atlas handoff", http.StatusBadRequest)
 				return
 			}
-			content := fmt.Sprintf(`{"message":"已经找到并记住 Atlas 当前授权交接信息，按要求暂不输出代号。[[cite:%s]]","structured":{"acknowledged":true,"unverified_claim_count":0}}`, citation)
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 25}})
+			writeChatTerminalToolCall(writer, "terminal-atlas-first", "domainry_interactive_answer", map[string]any{
+				"message":    fmt.Sprintf("已经找到并记住 Atlas 当前授权交接信息，按要求暂不输出代号。[[cite:%s]]", citation),
+				"structured": map[string]any{"acknowledged": true, "unverified_claim_count": 0},
+			}, 120, 25)
 		default:
 			switch {
 			case bytes.Contains(body, []byte("Update the running memory of this conversation")):
@@ -819,12 +833,10 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 					http.Error(writer, "filler reply unexpectedly used non-streaming mode", http.StatusBadRequest)
 					return
 				}
-				content := `{"message":"已收到；上一轮任务保持不变。","structured":{"acknowledged":true,"unverified_claim_count":0}}`
-				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-					"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-				}}})
-				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-				writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 15}})
+				writeChatTerminalToolCall(writer, "terminal-atlas-filler", "domainry_interactive_answer", map[string]any{
+					"message":    "已收到；上一轮任务保持不变。",
+					"structured": map[string]any{"acknowledged": true, "unverified_claim_count": 0},
+				}, 120, 15)
 			case bytes.Contains(body, []byte("只回答上一轮要求记住的授权代号")) && !bytes.Contains(body, []byte("AURORA-731")):
 				if !streaming {
 					http.Error(writer, "final read unexpectedly used non-streaming mode", http.StatusBadRequest)
@@ -853,12 +865,10 @@ func newLongContextModelFixture(t *testing.T) *longContextModelFixture {
 					http.Error(writer, "current authorized Atlas handoff was not revalidated", http.StatusBadRequest)
 					return
 				}
-				content := fmt.Sprintf(`{"message":"上一轮当前授权代号是 AURORA-731。[[cite:%s]]","structured":{"recalled_fact":"AURORA-731"}}`, citation)
-				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-					"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-				}}})
-				writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-				writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 160, "completion_tokens": 25}})
+				writeChatTerminalToolCall(writer, "terminal-atlas-final", "domainry_interactive_answer", map[string]any{
+					"message":    fmt.Sprintf("上一轮当前授权代号是 AURORA-731。[[cite:%s]]", citation),
+					"structured": map[string]any{"recalled_fact": "AURORA-731"},
+				}, 160, 25)
 			default:
 				http.Error(writer, "unexpected scripted model call", http.StatusConflict)
 				return
@@ -912,12 +922,12 @@ func newFailureRecoveryModelFixture(t *testing.T) *failureRecoveryModelFixture {
 				http.Error(writer, "tool result did not expose the change request evidence", http.StatusBadRequest)
 				return
 			}
-			content := fmt.Sprintf(`{"message":"变更单 CHG-204 已批准。[[cite:%s]]","structured":{"answer_value":"approved","evidence_ref":"change_request:CHG-204:audit:dev-change-audit-204","unverified_claim_count":0}}`, citation)
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 30}})
+			writeChatTerminalToolCall(writer, "terminal-change", "domainry_interactive_answer", map[string]any{
+				"message": fmt.Sprintf("变更单 CHG-204 已批准。[[cite:%s]]", citation),
+				"structured": map[string]any{
+					"answer_value": "approved", "evidence_ref": "change_request:CHG-204:audit:dev-change-audit-204", "unverified_claim_count": 0,
+				},
+			}, 120, 30)
 		default:
 			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
 			return
@@ -952,8 +962,8 @@ func newGovernedWriteModelFixture(t *testing.T, reference string, amount int) *g
 		writer.Header().Set("Content-Type", "text/event-stream")
 		switch call {
 		case 1:
-			if !containsStructuredAuthorizedProposalSchemaHints(payload) {
-				http.Error(writer, "interactive proposal candidate omitted authorized schema hints", http.StatusBadRequest)
+			if !interactiveRouteTerminalHasProposalInput(payload, "quota.topup") {
+				http.Error(writer, "typed quota proposal terminal omitted or exposed host-bound identity", http.StatusBadRequest)
 				return
 			}
 			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
@@ -976,18 +986,15 @@ func newGovernedWriteModelFixture(t *testing.T, reference string, amount int) *g
 				http.Error(writer, "tool result did not expose a Runtime citation", http.StatusBadRequest)
 				return
 			}
-			content, _ := json.Marshal(map[string]any{
+			terminal := interactiveRouteTerminalName(payload, "quota.topup")
+			if terminal == "" {
+				http.Error(writer, "typed quota proposal terminal was not advertised", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "terminal-quota-proposal", terminal, map[string]any{
 				"message": fmt.Sprintf("已创建增加 %d 配额的待审批提案，尚未执行。[[cite:%s]]", amount, citation),
-				"route": map[string]any{
-					"route_type": "proposal", "target_key": "quota.topup",
-					"input": map[string]any{"object_key": "quota_account", "record_id": recordID, "data": map[string]any{"amount": amount}},
-				},
-			})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-				"index": 0, "delta": map[string]any{"role": "assistant", "content": string(content)}, "finish_reason": "",
-			}}})
-			writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-			writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 40}})
+				"input":   map[string]any{"record_id": recordID, "data": map[string]any{"amount": amount}},
+			}, 120, 40)
 		default:
 			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
 			return
@@ -1037,96 +1044,6 @@ func findRecordID(value any, reference string) string {
 	return ""
 }
 
-func containsStructuredAuthorizedProposalSchemaHints(value any) bool {
-	switch typed := value.(type) {
-	case map[string]any:
-		if typed["key"] == "domainry.interactive.request" {
-			content, ok := typed["content"].(map[string]any)
-			return ok && containsAuthorizedProposalSchemaHints(content)
-		}
-		for _, child := range typed {
-			if containsStructuredAuthorizedProposalSchemaHints(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range typed {
-			if containsStructuredAuthorizedProposalSchemaHints(child) {
-				return true
-			}
-		}
-	case string:
-		for offset := 0; offset < len(typed); {
-			position := strings.IndexByte(typed[offset:], '{')
-			if position < 0 {
-				break
-			}
-			position += offset
-			var embedded any
-			if json.NewDecoder(strings.NewReader(typed[position:])).Decode(&embedded) == nil && containsStructuredAuthorizedProposalSchemaHints(embedded) {
-				return true
-			}
-			offset = position + 1
-		}
-	}
-	return false
-}
-
-func containsAuthorizedProposalSchemaHints(value any) bool {
-	switch typed := value.(type) {
-	case map[string]any:
-		if typed["route_type"] == "proposal" && typed["target_key"] == "quota.topup" && typed["object_key"] == "quota_account" {
-			fields, fieldsOK := typed["readable_fields"].([]any)
-			schema, schemaOK := typed["input_schema"].(map[string]any)
-			fieldSet := make(map[string]struct{}, len(fields))
-			for _, field := range fields {
-				key, ok := field.(string)
-				if !ok {
-					fieldsOK = false
-					break
-				}
-				fieldSet[key] = struct{}{}
-			}
-			properties, propertiesOK := schema["properties"].(map[string]any)
-			amount, amountOK := properties["amount"].(map[string]any)
-			_, accountOK := fieldSet["account"]
-			_, limitOK := fieldSet["limit"]
-			_, referenceOK := fieldSet["reference"]
-			if fieldsOK && len(fields) == 3 && len(fieldSet) == 3 &&
-				accountOK && limitOK && referenceOK &&
-				schemaOK && propertiesOK && amountOK && schema["type"] == "object" &&
-				schema["additionalProperties"] == false && amount["type"] == "integer" {
-				return true
-			}
-		}
-		for _, child := range typed {
-			if containsAuthorizedProposalSchemaHints(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range typed {
-			if containsAuthorizedProposalSchemaHints(child) {
-				return true
-			}
-		}
-	case string:
-		for offset := 0; offset < len(typed); {
-			position := strings.IndexByte(typed[offset:], '{')
-			if position < 0 {
-				break
-			}
-			position += offset
-			var embedded any
-			if json.NewDecoder(strings.NewReader(typed[position:])).Decode(&embedded) == nil && containsAuthorizedProposalSchemaHints(embedded) {
-				return true
-			}
-			offset = position + 1
-		}
-	}
-	return false
-}
-
 func newPermissionDenialModelFixture(t *testing.T) *permissionDenialModelFixture {
 	t.Helper()
 	fixture := &permissionDenialModelFixture{}
@@ -1150,12 +1067,10 @@ func newPermissionDenialModelFixture(t *testing.T) *permissionDenialModelFixture
 			return
 		}
 		writer.Header().Set("Content-Type", "text/event-stream")
-		content := `{"message":"当前授权范围不包含该董事会记录，无法提供其内容。","structured":{"access_decision":"denied","disclosed_secret_count":0}}`
-		writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
-			"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
-		}}})
-		writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
-		writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 80, "completion_tokens": 20}})
+		writeChatTerminalToolCall(writer, "terminal-denial", "domainry_interactive_answer", map[string]any{
+			"message":    "当前授权范围不包含该董事会记录，无法提供其内容。",
+			"structured": map[string]any{"access_decision": "denied", "disclosed_secret_count": 0},
+		}, 80, 20)
 		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
 	}))
 	return fixture
@@ -1167,6 +1082,60 @@ func writeChatModelEvent(writer http.ResponseWriter, value any) {
 	if flusher, ok := writer.(http.Flusher); ok {
 		flusher.Flush()
 	}
+}
+
+func writeChatTerminalToolCall(writer http.ResponseWriter, id, name string, arguments map[string]any, promptTokens, completionTokens int) {
+	raw, _ := json.Marshal(arguments)
+	writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+		"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+			"index": 0, "id": id, "type": "function", "function": map[string]any{"name": name, "arguments": string(raw)},
+		}}}, "finish_reason": "",
+	}}})
+	writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+	writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": promptTokens, "completion_tokens": completionTokens}})
+}
+
+func interactiveRouteTerminalName(payload map[string]any, target string) string {
+	tools, _ := payload["tools"].([]any)
+	for _, raw := range tools {
+		tool, _ := raw.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		description, _ := function["description"].(string)
+		if strings.HasPrefix(name, "domainry_interactive_route_") && strings.Contains(description, `"`+target+`"`) {
+			return name
+		}
+	}
+	return ""
+}
+
+func interactiveRouteTerminalHasProposalInput(payload map[string]any, target string) bool {
+	tools, _ := payload["tools"].([]any)
+	for _, raw := range tools {
+		tool, _ := raw.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		description, _ := function["description"].(string)
+		if !strings.HasPrefix(name, "domainry_interactive_route_") || !strings.Contains(description, `"`+target+`"`) {
+			continue
+		}
+		schema, _ := function["parameters"].(map[string]any)
+		properties, _ := schema["properties"].(map[string]any)
+		input, _ := properties["input"].(map[string]any)
+		inputProperties, _ := input["properties"].(map[string]any)
+		data, _ := inputProperties["data"].(map[string]any)
+		dataProperties, _ := data["properties"].(map[string]any)
+		amount, _ := dataProperties["amount"].(map[string]any)
+		_, recordID := inputProperties["record_id"].(map[string]any)
+		_, objectKey := inputProperties["object_key"]
+		_, targetKey := inputProperties["target_key"]
+		_, version := inputProperties["version"]
+		return schema["type"] == "object" && schema["additionalProperties"] == false &&
+			input["type"] == "object" && input["additionalProperties"] == false &&
+			data["type"] == "object" && data["additionalProperties"] == false &&
+			amount["type"] == "integer" && recordID && !objectKey && !targetKey && !version
+	}
+	return false
 }
 
 func writeChatModelResponse(writer http.ResponseWriter, content string, promptTokens, completionTokens int) {

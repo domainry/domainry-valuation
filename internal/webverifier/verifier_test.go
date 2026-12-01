@@ -162,6 +162,25 @@ func TestRunRejectsCaptureIdentityMismatch(t *testing.T) {
 	}
 }
 
+func TestRunSupportsExactAlternativesAndIntegerSums(t *testing.T) {
+	fixture := t.TempDir()
+	writeJSON(t, filepath.Join(fixture, "expectation.json"), Expectation{
+		Schema: ExpectationSchema, Version: Version,
+		Requirements: []Requirement{{ID: "aggregate", Checks: []Check{
+			{Kind: "equals_any", Capture: "operation", Values: []string{"query_records", "get_record"}},
+			{Kind: "integer_sum_equals", Captures: []string{"first", "middle", "last"}, Integer: 1},
+		}}},
+	})
+	writeJSON(t, filepath.Join(fixture, "captures.json"), map[string]any{
+		"schema": CaptureSchema, "version": Version, "case_id": "aggregate", "agent_id": "candidate", "repetition": 1,
+		"values": map[string]string{"operation": "get_record", "first": "0", "middle": "1", "last": "0"},
+	})
+	result, err := Run(filepath.Join(fixture, "expectation.json"), filepath.Join(fixture, "captures.json"), CaptureIdentity{CaseID: "aggregate", AgentID: "candidate", Repetition: 1})
+	if err != nil || !result.Passed || len(result.Requirements) != 1 || len(result.Requirements[0].Evidence) != 2 {
+		t.Fatalf("aggregate verifier result=%+v err=%v", result, err)
+	}
+}
+
 func writeJSON(t *testing.T, path string, value any) {
 	t.Helper()
 	raw, err := json.Marshal(value)

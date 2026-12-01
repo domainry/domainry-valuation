@@ -272,6 +272,43 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 			return fmt.Errorf("evaluation case %q web principal is invalid", item.ID)
 		}
 	}
+	reservedEnvironment := map[string]bool{
+		suite.Web.Login.LoginIDEnv: true, suite.Web.Login.PasswordEnv: true,
+	}
+	for _, name := range []string{
+		suite.Web.ModelEnvironment.Provider, suite.Web.ModelEnvironment.Protocol, suite.Web.ModelEnvironment.Model,
+		suite.Web.ModelEnvironment.Fingerprint, suite.Web.ModelEnvironment.BaseURL, suite.Web.ModelEnvironment.Credential,
+		suite.Web.ModelEnvironment.Reasoning, suite.Web.ModelEnvironment.ContextTokens, suite.Web.ModelEnvironment.OutputTokens,
+		suite.Web.ExecutionEnvironment.MaxSteps, suite.Web.ExecutionEnvironment.MaxToolCalls, suite.Web.ExecutionEnvironment.TimeoutMillis,
+	} {
+		if name != "" {
+			reservedEnvironment[name] = true
+		}
+	}
+	for name := range suite.Web.Environment {
+		reservedEnvironment[name] = true
+	}
+	if item.WebPrincipal != nil {
+		reservedEnvironment[item.WebPrincipal.LoginIDEnv] = true
+		reservedEnvironment[item.WebPrincipal.PasswordEnv] = true
+	}
+	caseEnvironmentPlaceholders := map[string]bool{
+		"address": true, "host": true, "port": true, "base_url": true, "run_root": true, "secret_root": true, "workspace": true, "database_path": true,
+		"model_provider": true, "model_protocol": true, "model": true, "model_fingerprint": true, "model_base_url": true,
+		"model_credential": true, "reasoning_effort": true, "context_tokens": true, "output_tokens": true,
+		"default_login_id": true, "default_login_password": true, "login_id": true, "login_password": true,
+	}
+	for name, value := range item.WebEnvironment {
+		if !safeEvaluationEnvironmentName(name) || reservedEnvironment[name] || !validWebTemplate(value, caseEnvironmentPlaceholders) {
+			return fmt.Errorf("evaluation case %q web environment %q is invalid", item.ID, name)
+		}
+		lower := strings.ToLower(name)
+		credentialName := strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "token") || strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey")
+		if credentialName && value != "${model_credential}" && value != "${login_password}" && value != "${default_login_password}" && value != "${secret_root}" {
+			return fmt.Errorf("evaluation case %q web environment %q may contain a credential", item.ID, name)
+		}
+		reservedEnvironment[name] = true
+	}
 	steps := map[string]bool{}
 	captureNames := map[string]bool{}
 	for _, step := range item.WebSteps {
@@ -304,7 +341,8 @@ func validateWebCase(item CaseSpec, suite Suite) error {
 		}
 		if step.Poll != nil {
 			poll := step.Poll
-			if step.Method != "GET" || !webJSONPath.MatchString(poll.Path) || !validWebScalarSet(poll.Values, nil) || poll.IntervalMillis < 1 || poll.IntervalMillis > 10_000 || poll.TimeoutMillis < 1 || poll.TimeoutMillis > suite.Budget.TimeoutMillis {
+			validFailures := len(poll.FailureValues) == 0 || validWebScalarSet(poll.FailureValues, poll.Values)
+			if step.Method != "GET" || !webJSONPath.MatchString(poll.Path) || !validWebScalarSet(poll.Values, nil) || !validFailures || poll.IntervalMillis < 1 || poll.IntervalMillis > 10_000 || poll.TimeoutMillis < 1 || poll.TimeoutMillis > suite.Budget.TimeoutMillis {
 				return fmt.Errorf("evaluation case %q web poll is invalid", item.ID)
 			}
 		}

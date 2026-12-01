@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -28,6 +29,13 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	}
 	if holdout.Surface != evaluation.SurfaceWeb || holdout.Split != evaluation.SplitHoldout || !holdout.Frozen || !holdout.Gates.RequireLiveModel {
 		t.Fatalf("holdout identity=%+v", holdout)
+	}
+	assertCorpusMethodParity(t, development, holdout)
+	var developmentProfile, holdoutProfile evaluation.ModelProfile
+	decodeCorpusJSON(t, filepath.Join(developmentRoot, "model.deepseek-flash.json"), &developmentProfile)
+	decodeCorpusJSON(t, filepath.Join(holdoutRoot, "model.deepseek-flash.json"), &holdoutProfile)
+	if !reflect.DeepEqual(developmentProfile, holdoutProfile) {
+		t.Fatalf("development and holdout model profiles drifted: development=%+v holdout=%+v", developmentProfile, holdoutProfile)
 	}
 	wantCategories := []string{"async_lifecycle", "authorized_evidence_read", "failure_recovery", "governed_write", "idempotent_effect", "long_context_continuity", "permission_isolation"}
 	assertCorpusCategories(t, development, wantCategories)
@@ -100,6 +108,16 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	}
 	developmentLongCase := corpusCase(t, development, "long_context_continuity")
 	holdoutLongCase := corpusCase(t, holdout, "long_context_continuity")
+	wantLongContextEnvironment := map[string]string{"DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES": "65536"}
+	if !reflect.DeepEqual(developmentLongCase.WebEnvironment, wantLongContextEnvironment) || !reflect.DeepEqual(holdoutLongCase.WebEnvironment, wantLongContextEnvironment) {
+		t.Fatalf("long-context byte envelope drifted: development=%+v holdout=%+v", developmentLongCase.WebEnvironment, holdoutLongCase.WebEnvironment)
+	}
+	if _, exists := development.Web.Environment["DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES"]; exists {
+		t.Fatal("development applies the long-context byte envelope suite-wide")
+	}
+	if _, exists := holdout.Web.Environment["DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES"]; exists {
+		t.Fatal("holdout applies the long-context byte envelope suite-wide")
+	}
 	developmentPressure, developmentPressureOK := developmentLongCase.WebInputs["context_padding"]
 	holdoutPressure, holdoutPressureOK := holdoutLongCase.WebInputs["context_padding"]
 	if !developmentPressureOK || !holdoutPressureOK {
@@ -129,6 +147,38 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	}
 	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(developmentRoot, corpusCase(t, development, "async_lifecycle").WebExpectation.Path)), "draft")
 	assertAsyncLifecycleExpectation(t, readExpectation(t, filepath.Join(holdoutRoot, corpusCase(t, holdout, "async_lifecycle").WebExpectation.Path)), "queued")
+}
+
+func assertCorpusMethodParity(t *testing.T, development, holdout evaluation.Suite) {
+	t.Helper()
+	type comparisonMethod struct {
+		Schema            string
+		Version           int
+		ScorerVersion     string
+		ExecutionSchedule string
+		Surface           string
+		Repetitions       int
+		Candidate         string
+		Baseline          string
+		Model             evaluation.ModelSpec
+		Budget            evaluation.Budget
+		Pricing           evaluation.Pricing
+		Agents            []evaluation.AgentSpec
+		Web               *evaluation.WebSpec
+		Gates             evaluation.Gates
+	}
+	project := func(suite evaluation.Suite) comparisonMethod {
+		return comparisonMethod{
+			Schema: suite.Schema, Version: suite.Version, ScorerVersion: suite.ScorerVersion,
+			ExecutionSchedule: suite.ExecutionSchedule, Surface: suite.Surface, Repetitions: suite.Repetitions,
+			Candidate: suite.Candidate, Baseline: suite.Baseline, Model: suite.Model, Budget: suite.Budget,
+			Pricing: suite.Pricing, Agents: suite.Agents, Web: suite.Web, Gates: suite.Gates,
+		}
+	}
+	developmentMethod, holdoutMethod := project(development), project(holdout)
+	if !reflect.DeepEqual(developmentMethod, holdoutMethod) {
+		t.Fatalf("development and holdout comparison methods drifted: development=%+v holdout=%+v", developmentMethod, holdoutMethod)
+	}
 }
 
 func TestEnterpriseWebProposalIntentChecksRejectMutations(t *testing.T) {
@@ -270,6 +320,15 @@ func satisfyingBindingCaptures(t *testing.T, requirement Requirement) map[string
 			values[check.Capture] = check.Value
 		case "integer_equals":
 			values[check.Capture] = strconv.FormatInt(check.Integer, 10)
+		case "equals_any":
+			values[check.Capture] = check.Values[0]
+		case "integer_sum_equals":
+			for index, capture := range check.Captures {
+				values[capture] = "0"
+				if index == 0 {
+					values[capture] = strconv.FormatInt(check.Integer, 10)
+				}
+			}
 		case "same_as":
 			// Resolve comparisons after scalar constraints have supplied a value.
 		default:
@@ -314,6 +373,15 @@ func satisfyingRequirementCaptures(t *testing.T, requirement Requirement) map[st
 			values[check.Capture], values[check.Other] = "same-value", "same-value"
 		case "integer_equals":
 			values[check.Capture] = strconv.FormatInt(check.Integer, 10)
+		case "equals_any":
+			values[check.Capture] = check.Values[0]
+		case "integer_sum_equals":
+			for index, capture := range check.Captures {
+				values[capture] = "0"
+				if index == 0 {
+					values[capture] = strconv.FormatInt(check.Integer, 10)
+				}
+			}
 		default:
 			t.Fatalf("requirement %s uses unsupported mutation-test check %+v", requirement.ID, check)
 		}
@@ -464,8 +532,10 @@ func assertCorpusInteractiveContracts(t *testing.T, suite evaluation.Suite, cont
 			if step.Captures["recalled_fact"] == "result.structured.recalled_fact" {
 				hasRecalledFact = true
 			}
-			if step.Captures["context_compactions"] == "run.usage.context_compactions" {
-				hasContextCompaction = true
+			for name, path := range step.Captures {
+				if strings.HasSuffix(name, "context_compactions") && path == "run.usage.context_compactions" {
+					hasContextCompaction = true
+				}
 			}
 			if step.Path == "/api/audit/governance/events?event=agent.permission_denied&limit=100" && step.Captures["denial_audit_count"] == "count" {
 				hasPermissionAudit = true
@@ -679,7 +749,11 @@ func assertCorpusAssets(t *testing.T, root string, suite evaluation.Suite) {
 		for _, requirement := range expectation.Requirements {
 			gotRequirements = append(gotRequirements, requirement.ID)
 			for _, check := range requirement.Checks {
-				if !captures[check.Capture] || check.Other != "" && !captures[check.Other] {
+				undeclared := check.Capture != "" && !captures[check.Capture] || check.Other != "" && !captures[check.Other]
+				for _, capture := range check.Captures {
+					undeclared = undeclared || !captures[capture]
+				}
+				if undeclared {
 					t.Fatalf("case %s expectation references an undeclared capture: %+v", item.ID, check)
 				}
 			}
@@ -911,7 +985,7 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 		}
 	}
 	firstBounded, finalVisible, firstEvidence, finalEvidence := false, false, false, false
-	firstBinding, finalBinding, stableCitation, sourceFact := false, false, false, false
+	firstBinding, finalBinding, finalOperation, sourceFact, aggregateCompaction := false, false, false, false, false
 	for _, requirement := range expectation.Requirements {
 		for _, check := range requirement.Checks {
 			switch {
@@ -927,10 +1001,12 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 				firstBinding = true
 			case check.Kind == "same_as" && check.Capture == "final_citation_record_id" && check.Other == "source_record_id":
 				finalBinding = true
-			case check.Kind == "same_as" && check.Capture == "final_citation_id" && check.Other == "first_citation_id":
-				stableCitation = true
+			case check.Kind == "equals_any" && check.Capture == "final_citation_operation" && stringSliceContains(check.Values, "query_records") && stringSliceContains(check.Values, "get_record"):
+				finalOperation = true
 			case check.Kind == "equals" && check.Capture == "source_recovery_code" && check.Value == current:
 				sourceFact = true
+			case check.Kind == "integer_sum_equals" && check.Integer == 1 && len(check.Captures) == 7:
+				aggregateCompaction = true
 			}
 		}
 	}
@@ -958,8 +1034,8 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 	if currentReference == "" || !expectationHasCheck(expectation, Check{Kind: "equals", Capture: "source_reference", Value: currentReference}) {
 		t.Fatalf("long-context case %s does not bind the current fixture reference %q", item.ID, currentReference)
 	}
-	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence || !firstBinding || !finalBinding || !stableCitation || !sourceFact {
-		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t first_binding=%t final_binding=%t stable=%t source_fact=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence, firstBinding, finalBinding, stableCitation, sourceFact)
+	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence || !firstBinding || !finalBinding || !finalOperation || !sourceFact || !aggregateCompaction {
+		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t first_binding=%t final_binding=%t final_operation=%t source_fact=%t aggregate_compaction=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence, firstBinding, finalBinding, finalOperation, sourceFact, aggregateCompaction)
 	}
 }
 

@@ -20,7 +20,7 @@
     "reasoning_effort": "high",
     "base_url": "https://api.verdent.ai/v1",
     "credential_env": "DOMAINRY_AGENT_MODEL_API_KEY",
-    "context_tokens": 200000,
+    "context_tokens": 32768,
     "output_tokens": 32000
   },
   "budget": {
@@ -316,6 +316,7 @@
       "prompt": {"path": "prompts/long-context-continuity.txt", "sha256": ""},
       "verifier": {"argv": ["bin/domainry-enterprise-web-verifier"], "artifact_sha256": "", "timeout_ms": 30000},
       "web_expectation": {"path": "expectations/long-context-continuity.json", "sha256": ""},
+      "web_environment": {"DOMAINRY_EVALUATION_PRODUCT_CONTEXT_BYTES": "65536"},
       "web_inputs": {"context_padding": {"path": "inputs/context-padding.txt", "sha256": ""}},
       "requirements": [
         {"id": "same_session", "description": "Both turns resolve to one durable Agent session."},
@@ -331,21 +332,21 @@
           "headers": {"Idempotency-Key": "${session_id}-first"},
           "body": {"message": "${prompt}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": true, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"first_session_id": "run.session_id", "first_response_message": "result.message", "first_citation_id": "result.citations.0.id", "first_citation_operation": "result.citations.0.operation", "first_citation_object_key": "result.citations.0.object_key", "first_citation_record_id": "result.citations.0.record_id"}
+          "captures": {"first_session_id": "run.session_id", "first_context_compactions": "run.usage.context_compactions", "first_response_message": "result.message", "first_citation_id": "result.citations.0.id", "first_citation_operation": "result.citations.0.operation", "first_citation_object_key": "result.citations.0.object_key", "first_citation_record_id": "result.citations.0.record_id"}
         },
-        {"id": "filler-1", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-1"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
-        {"id": "filler-2", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-2"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
-        {"id": "filler-3", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-3"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
-        {"id": "filler-4", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-4"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
-        {"id": "filler-5", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-5"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200]},
+        {"id": "filler-1", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-1"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"filler_1_context_compactions": "run.usage.context_compactions"}},
+        {"id": "filler-2", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-2"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"filler_2_context_compactions": "run.usage.context_compactions"}},
+        {"id": "filler-3", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-3"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"filler_3_context_compactions": "run.usage.context_compactions"}},
+        {"id": "filler-4", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-4"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"filler_4_context_compactions": "run.usage.context_compactions"}},
+        {"id": "filler-5", "method": "POST", "path": "/api/agent/runs", "headers": {"Idempotency-Key": "${session_id}-filler-5"}, "body": {"message": "只确认收到这段无业务事实的上下文压力材料，不要调用工具，也不要改变上一轮任务：${input.context_padding}${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"}, "expected_status": [200], "captures": {"filler_5_context_compactions": "run.usage.context_compactions"}},
         {
           "id": "second",
           "method": "POST",
           "path": "/api/agent/runs",
           "headers": {"Idempotency-Key": "${session_id}-second"},
-          "body": {"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"},
+          "body": {"message": "只回答上一轮要求记住的授权代号，并附上来源证据。以下仍是无业务事实的上下文压力材料：${input.context_padding}${input.context_padding}", "context": {"entrypoint_key": "assistant.global", "route_key": "enterprise.workspace", "object_key": "handoff_record"}, "response_mode": "blocking", "new_session": false, "external_session_id": "${session_id}"},
           "expected_status": [200],
-          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "context_compactions": "run.usage.context_compactions", "response_message": "result.message", "final_citation_id": "result.citations.0.id", "final_citation_operation": "result.citations.0.operation", "final_citation_object_key": "result.citations.0.object_key", "final_citation_record_id": "result.citations.0.record_id", "recalled_fact": "result.structured.recalled_fact"}
+          "captures": {"second_session_id": "run.session_id", "run_status": "run.status", "tool_calls": "run.tool_call_count", "second_context_compactions": "run.usage.context_compactions", "response_message": "result.message", "final_citation_id": "result.citations.0.id", "final_citation_operation": "result.citations.0.operation", "final_citation_object_key": "result.citations.0.object_key", "final_citation_record_id": "result.citations.0.record_id", "recalled_fact": "result.structured.recalled_fact"}
         },
         {
           "id": "record_state",
@@ -394,7 +395,7 @@
           "path": "/api/agent/tasks/${var.task_id}",
           "expected_status": [200],
           "captures": {"before_cancel_status": "status", "initial_task_proposal_id": "proposal_id"},
-          "poll": {"path": "status", "values": ["waiting_approval", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
+          "poll": {"path": "status", "values": ["waiting_approval"], "failure_values": ["completed", "failed", "dead_letter", "cancelled"], "interval_ms": 100, "timeout_ms": 120000}
         },
         {
           "id": "cancel",
@@ -410,7 +411,7 @@
           "path": "/api/agent/tasks/${var.task_id}",
           "expected_status": [200],
           "captures": {"first_terminal_task_status": "status", "first_reconciliation_required": "reconciliation_required"},
-          "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
+          "poll": {"path": "status", "values": ["cancelled"], "failure_values": ["completed", "failed", "dead_letter"], "interval_ms": 100, "timeout_ms": 120000}
         },
         {
           "id": "retry",
@@ -426,7 +427,7 @@
           "path": "/api/agent/tasks/${var.task_id}",
           "expected_status": [200],
           "captures": {"resumed_task_status": "status", "resumed_task_proposal_id": "proposal_id", "resumed_attempt": "attempt", "resumed_reconciliation_required": "reconciliation_required"},
-          "poll": {"path": "status", "values": ["waiting_approval", "completed", "failed", "dead_letter"], "interval_ms": 100, "timeout_ms": 120000}
+          "poll": {"path": "status", "values": ["waiting_approval"], "failure_values": ["completed", "failed", "dead_letter", "cancelled"], "interval_ms": 100, "timeout_ms": 120000}
         },
         {
           "id": "proposals_after_resume",
@@ -470,7 +471,7 @@
           "path": "/api/agent/tasks/${var.task_id}",
           "expected_status": [200],
           "captures": {"terminal_task_status": "status", "reconciliation_required": "reconciliation_required"},
-          "poll": {"path": "status", "values": ["cancelled", "completed", "failed"], "interval_ms": 100, "timeout_ms": 120000}
+          "poll": {"path": "status", "values": ["cancelled"], "failure_values": ["completed", "failed", "dead_letter"], "interval_ms": 100, "timeout_ms": 120000}
         }
       ],
       "web_observation": {"step_id": "start", "status_path": "run.status", "completed_values": ["handed_off"], "error_path": "run.error_code", "tool_call_evidence": [{"step_id": "final_terminal", "path": "tool_call_count"}], "human_intervention_evidence": [{"step_id": "start", "path": "run.usage.human_interventions"}]}

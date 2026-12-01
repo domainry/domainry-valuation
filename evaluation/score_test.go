@@ -924,6 +924,20 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			want: "may contain a credential",
 		},
 		{
+			name: "case environment collides with suite environment",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebEnvironment = map[string]string{"APP_ADDRESS": "127.0.0.1"}
+			},
+			want: "web environment",
+		},
+		{
+			name: "case environment embeds a credential",
+			change: func(suite *Suite) {
+				suite.Cases[0].WebEnvironment = map[string]string{"APP_CASE_PASSWORD": "literal-secret"}
+			},
+			want: "may contain a credential",
+		},
+		{
 			name: "credential alias from login identity",
 			change: func(suite *Suite) {
 				suite.Web.Environment["APP_ACCESS_TOKEN"] = "${login_id}"

@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -852,6 +853,45 @@ func TestModelResponseUsageNormalizesDeepSeekCacheTokens(t *testing.T) {
 		if _, err = modelResponseUsage([]byte(raw), "chat_completions"); err == nil {
 			t.Fatalf("inconsistent DeepSeek cache usage was accepted: %s", raw)
 		}
+	}
+}
+
+func TestDecodedModelResponseBodySupportsGzipJSONUsage(t *testing.T) {
+	raw := []byte(`{"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":20}}`)
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	if _, err := writer.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodedModelResponseBody(compressed.Bytes(), map[string][]string{"content-encoding": {"GZip"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, err := modelResponseUsage(decoded, "chat_completions")
+	if err != nil || usage.InputTokens != 50 || usage.OutputTokens != 4 || usage.CacheReadTokens != 30 {
+		t.Fatalf("gzip response usage was not decoded: usage=%+v err=%v", usage, err)
+	}
+}
+
+func TestDecodedModelResponseBodyRejectsInvalidEncodings(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    []byte
+		headers map[string][]string
+	}{
+		{name: "unsupported", body: []byte(`{}`), headers: map[string][]string{"Content-Encoding": {"br"}}},
+		{name: "stacked", body: []byte(`{}`), headers: map[string][]string{"Content-Encoding": {"br, gzip"}}},
+		{name: "malformed gzip", body: []byte(`not-gzip`), headers: map[string][]string{"Content-Encoding": {"gzip"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := decodedModelResponseBody(test.body, test.headers); err == nil {
+				t.Fatal("invalid provider encoding was accepted")
+			}
+		})
 	}
 }
 

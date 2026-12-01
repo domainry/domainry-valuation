@@ -63,6 +63,9 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 	if os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MAX_STEPS") != "8" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MAX_TOOL_CALLS") != "8" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_TIMEOUT_MS") != "10000" {
 		t.Fatal("frozen execution budget was not projected into the product")
 	}
+	if os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_CASE_CONTEXT_BYTES") != "65536" {
+		t.Fatal("sealed case environment was not projected into the product")
+	}
 	modelBaseURL, modelCredential := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_BASE_URL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL_CREDENTIAL")
 	modelName, modelReasoning := os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_MODEL"), os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_REASONING")
 	if modelName != "fixture" || modelReasoning != "high" || os.Getenv("DOMAINRY_EVALUATION_WEB_TEST_OUTPUT_TOKENS") != "8192" {
@@ -538,6 +541,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			FailureInjections: []FailureInjectionSpec{{ID: "transient-429", Kind: FailureModelHTTP, RequestIndex: 1, StatusCode: 429}},
 			WebPrincipal:      &WebPrincipalSpec{LoginIDEnv: "DOMAINRY_EVALUATION_WEB_CASE_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_CASE_PASSWORD"},
 			WebInputs:         map[string]FileEvidence{"context": {Path: "inputs/context.txt", SHA256: inputHash}},
+			WebEnvironment:    map[string]string{"DOMAINRY_EVALUATION_WEB_TEST_CASE_CONTEXT_BYTES": "65536"},
 			WebExpectation:    &FileEvidence{Path: "expectations/web.json", SHA256: expectationHash},
 			WebCapabilityChecks: []WebCapabilityCheck{{
 				ID: "agent-tasks", Path: "/capabilities", ExpectedStatus: []int{200},
@@ -793,6 +797,25 @@ func TestExecuteWebStepBoundsExpandedBody(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "expanded body exceeds 1 MiB") {
 		t.Fatalf("expanded Web body bound error=%v", err)
+	}
+}
+
+func TestExecuteWebStepStopsImmediatelyOnTerminalFailure(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		response.Header().Set("Content-Type", "application/json")
+		_, _ = response.Write([]byte(`{"status":"dead_letter"}`))
+	}))
+	defer server.Close()
+	step := WebStep{
+		ID: "terminal", Method: http.MethodGet, Path: "/task", ExpectedStatus: []int{200},
+		Poll: &WebPollSpec{Path: "status", Values: []string{"waiting_approval"}, FailureValues: []string{"failed", "dead_letter"}, IntervalMillis: 10, TimeoutMillis: 10_000},
+	}
+	started := time.Now()
+	_, trace, err := executeWebStep(t.Context(), webSession{client: server.Client(), baseURL: server.URL}, step, nil)
+	if err == nil || !strings.Contains(err.Error(), "terminal failure value dead_letter") || calls.Load() != 1 || trace.Attempts != 1 || time.Since(started) > time.Second {
+		t.Fatalf("terminal failure poll calls=%d trace=%+v duration=%s err=%v", calls.Load(), trace, time.Since(started), err)
 	}
 }
 

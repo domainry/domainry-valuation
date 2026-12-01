@@ -1,14 +1,59 @@
 {
   "schema": "domainry_evaluation_pricing_evidence",
   "version": 2,
-  "model": "deepseek-flash",
-  "model_fingerprint": "api.deepseek.com/chat/completions:deepseek-flash:DeepSeek-V4.1-Flash-1017:2026-12-01",
+  "model": "deepseek-v4.1-flash",
+  "model_fingerprint": "api.verdent.ai/v1/chat/completions:deepseek-v4.1-flash:deepseek-v4-1-flash-261017:catalog-a0f524dbd7ced2910a5ced5f82c41c1838db4c67bd17c80465f6b184d2b5cc93:2026-12-01",
   "currency": "USD",
   "unit": "per_1m_tokens",
   "effective_date": "2026-12-01",
   "retrieved_date": "2026-12-01",
   "rate_basis": "published_maximum",
   "sources": [
+    {
+      "url": "https://www.verdent.ai/docs/account-billing/model-pricing",
+      "claim": {
+        "gateway_billing": "per token",
+        "published_rates": "provider-side USD prices per 1M tokens",
+        "price_dimensions": "input, output, cache_write, cache_read"
+      }
+    },
+    {
+      "url": "https://www.verdent.ai/changelog?app_source=deck",
+      "claim": {
+        "verdent_model": "DeepSeek V4.1 Flash",
+        "availability": "supported by Verdent",
+        "supersedes": "DeepSeek V4 Flash"
+      }
+    },
+    {
+      "url": "https://api.verdent.ai/v1/models",
+      "claim": {
+        "retrieved_date": "2026-12-01",
+        "model_id": "deepseek-v4.1-flash",
+        "owned_by": "deepseek",
+        "supports_images": "true",
+        "canonical_entry_sha256": "a0f524dbd7ced2910a5ced5f82c41c1838db4c67bd17c80465f6b184d2b5cc93"
+      }
+    },
+    {
+      "url": "https://api.verdent.ai/v1/chat/completions",
+      "claim": {
+        "retrieved_date": "2026-12-01",
+        "http_status": "200",
+        "request_model": "deepseek-v4.1-flash",
+        "response_model": "deepseek-v4-1-flash-261017",
+        "output_limit_field": "max_completion_tokens",
+        "cache_usage_field": "prompt_tokens_details.cached_tokens"
+      }
+    },
+    {
+      "url": "https://github.com/codeck-backend/verdent-api/blob/d419a2d340b80ccb47d754141621f2077a65e4c2/internal/gateway/handler.go",
+      "claim": {
+        "gateway_endpoint": "POST /v1/chat/completions",
+        "authentication_header": "x-api-key",
+        "catalog_endpoint": "GET /v1/models"
+      }
+    },
     {
       "url": "https://api-docs.deepseek.com/quick_start/pricing/",
       "claim": {
@@ -39,7 +84,7 @@
     }
   ],
   "derivation": {
-    "formula": "DeepSeek published peak cache-hit, cache-miss, and output rates frozen as a deterministic upper bound; cache write has no separately billed dimension",
+    "formula": "Verdent bills provider-side per-token rates; freeze DeepSeek published peak cache-hit, cache-miss, and output rates for the deepseek-v4.1-flash Verdent gateway route as a deterministic upper bound; cache write has no separately billed dimension",
     "input": "0.30 USD peak cache-miss",
     "cache_read": "0.006 USD peak cache-hit",
     "cache_write": "0.00 USD; no separately billed cache-write dimension",

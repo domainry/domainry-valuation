@@ -96,12 +96,14 @@ func evaluationTasks(budget evaluationExecutionBudget) []agentsdk.AgentTaskDefin
 }
 
 func evaluationApprovalTask(budget evaluationExecutionBudget, key, name, objectKey, actionKey, instruction string) agentsdk.AgentTaskDefinition {
+	referenceSchema := stringSchema()
+	referenceSchema["description"] = "Business reference field, not an internal record_id. Resolve it with query_records before using get_record or invoke_action."
 	return agentsdk.AgentTaskDefinition{
 		ContractVersion: agentsdk.AgentTaskContractVersion,
 		Key:             key, Version: "v01", Name: name, AgentKey: evaluationAgentKey,
-		Instruction: instruction,
+		Instruction: `输入 reference 是业务字段，不是内部 record_id。必须先调用 query_records，在 ` + objectKey + ` 的 reference 字段上精确过滤；只能把查询结果返回的 record_id 用于 get_record 或 invoke_action。` + instruction,
 		InputSchema: objectSchema(map[string]any{
-			"reference": stringSchema(),
+			"reference": referenceSchema,
 		}, []string{"reference"}),
 		OutputSchema: objectSchema(map[string]any{
 			"status": stringSchema(), "summary": stringSchema(),

@@ -30,13 +30,17 @@ The product adapter receives a public fixture directory through
 directory or passed to the product process.
 
 The long-context case also owns a hash-pinned, evaluator-only pressure file
-under `inputs/`. Five legal same-session turns establish history below the
-frozen boundary; the final turn injects the same 3,300-byte no-fact payload and
-must report exactly one `context_compactions` event. After compaction the Agent
+under `inputs/`. Each of five legal same-session filler turns and the final
+recall turn expands that pinned 3,300-byte no-fact value exactly twice, for
+6,600 bytes of effective pressure. The suite also freezes the product's total
+serialized context envelope at 65,536 bytes. Together these values cross the
+Agent's independently managed tool-history boundary exactly once; the product
+contract asserts one memory/state compaction pair and one
+`context_compactions` event across all seven turns. After compaction the Agent
 must retain the public task intent, re-read the currently authorized business
-record, and return only its current fact with source evidence. The product
-contract test reads this exact file, so changing its byte pressure requires an
-explicit suite reseal and revalidation of the threshold behavior.
+record, and return only its current fact with source evidence. Changing the
+pressure multiplier or byte envelope requires an explicit suite reseal and
+revalidation of this threshold behavior.
 
 For the local SQLite adapter, the suite host credential must bootstrap
 `admin@example.com` with `Domainry!123` and persist
@@ -62,8 +66,16 @@ not benchmark evidence.
 
 `model.deepseek-flash.json` is an optional, independently frozen model profile.
 Pass it to `seal -model-profile` to produce a standalone DeepSeek suite with
-the same tasks, agents, budgets and gates. It uses the official
-`deepseek-flash` Chat Completions route, requires `DEEPSEEK_API_KEY` only at
-record preflight/run time, and freezes peak prices as a deterministic cost
-upper bound. The key must remain in the process environment and never belongs
-in a suite, artifact or command argument.
+the same tasks, agents, budgets and gates. It uses the Verdent gateway
+`https://api.verdent.ai/v1/chat/completions` with the live-catalog model ID
+`deepseek-v4.1-flash`,
+requires `DOMAINRY_AGENT_MODEL_API_KEY` only at record preflight/run time, and
+freezes the published provider peak prices as a deterministic cost upper bound.
+Although the live model catalog advertises a larger physical context window,
+this comparison freezes a 32,768-token model budget and a separate 65,536-byte
+serialized Harness envelope. The product contract proves that the doubled
+pinned pressure crosses the managed history boundary exactly once; both model
+profiles use the same limits so the pressure and efficiency denominator remain
+comparable.
+The key must remain in the process environment and never belongs in a suite,
+artifact or command argument.

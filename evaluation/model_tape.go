@@ -3,6 +3,7 @@ package evaluation
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -985,7 +986,11 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 		if exchange.ResponseStatus < 200 || exchange.ResponseStatus >= 300 {
 			continue
 		}
-		observed, err := modelResponseUsage(exchange.ResponseBody, protocol)
+		responseBody, err := decodedModelResponseBody(exchange.ResponseBody, exchange.ResponseHeaders)
+		if err != nil {
+			return Usage{}, fmt.Errorf("evaluation model response %d encoding is invalid: %w", exchange.Sequence, err)
+		}
+		observed, err := modelResponseUsage(responseBody, protocol)
 		if err != nil {
 			return Usage{}, fmt.Errorf("evaluation model response %d usage is invalid: %w", exchange.Sequence, err)
 		}
@@ -998,6 +1003,44 @@ func (controller *modelTapeController) ObservedUsage() (Usage, error) {
 	usage.Steps = len(stepOperations)
 	usage.ModelOperations = len(operations)
 	return usage, nil
+}
+
+func decodedModelResponseBody(raw []byte, headers map[string][]string) ([]byte, error) {
+	encodings := []string{}
+	for name, values := range headers {
+		if !strings.EqualFold(name, "Content-Encoding") {
+			continue
+		}
+		for _, value := range values {
+			for _, encoding := range strings.Split(value, ",") {
+				if trimmed := strings.TrimSpace(strings.ToLower(encoding)); trimmed != "" {
+					encodings = append(encodings, trimmed)
+				}
+			}
+		}
+	}
+	if len(encodings) == 0 {
+		return raw, nil
+	}
+	if len(encodings) != 1 || encodings[0] != "gzip" {
+		return nil, fmt.Errorf("unsupported provider content encoding %q", strings.Join(encodings, ", "))
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("open provider gzip response: %w", err)
+	}
+	decoded, readErr := io.ReadAll(io.LimitReader(reader, maxModelTapeBody+1))
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("decode provider gzip response: %w", readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close provider gzip response: %w", closeErr)
+	}
+	if len(decoded) > maxModelTapeBody {
+		return nil, fmt.Errorf("decoded evaluation model traffic exceeds %d bytes", maxModelTapeBody)
+	}
+	return decoded, nil
 }
 
 func modelResponseUsage(raw []byte, protocol string) (Usage, error) {

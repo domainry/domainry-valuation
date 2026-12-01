@@ -17,11 +17,13 @@ citation transport. The previous arm differs only by pinning Runtime
 otherwise the verifier interface would bias the comparison instead of measuring
 the Runtime Harness change.
 
-The long-context category uses a distinct hash-pinned 3,300-byte no-fact input
-over five same-session setup turns and the final recall turn. Its verifier
-requires the final run to report exactly one history compaction and still
-revalidate the current authorized fact. The input remains evaluator-owned and
-is never mounted into the product fixture.
+The long-context category uses a distinct hash-pinned 3,300-byte no-fact input.
+Each of five same-session filler turns and the final recall turn expands it
+exactly twice, for 6,600 bytes of effective pressure, while the suite freezes
+the product's total serialized context envelope at 65,536 bytes. Its verifier
+requires exactly one memory/state history compaction across all seven turns and
+still requires the final run to revalidate the current authorized fact. The
+input remains evaluator-owned and is never mounted into the product fixture.
 
 Before any holdout execution, the method freezes the same joint-success
 efficiency policy as development: 5% aggregate call/token/cost headroom, 10%
@@ -37,6 +39,14 @@ zero-regression gates still apply.
 
 `model.deepseek-flash.json` retargets this already frozen task split through
 `seal -model-profile` without changing tasks, agents, budgets or gates. It
-requires `DEEPSEEK_API_KEY` only for record preflight/run and freezes the
-official peak tariff as a deterministic cost upper bound. Creating the sealed
-variant does not authorize a Holdout run; execute it only at the release gate.
+uses the Verdent gateway `https://api.verdent.ai/v1/chat/completions` with the
+live-catalog model ID `deepseek-v4.1-flash`, requires
+`DOMAINRY_AGENT_MODEL_API_KEY` only for record
+preflight/run, and freezes the published provider peak tariff as a deterministic
+cost upper bound. Its model budget remains frozen at 32,768 tokens, rather than
+the provider's larger physical limit, and the serialized Harness envelope
+remains frozen separately at 65,536 bytes. The contract-tested doubled pressure
+crosses the managed history boundary exactly once, and both limits remain
+identical across model profiles.
+Creating the sealed variant does not authorize a Holdout run;
+execute it only at the release gate.
