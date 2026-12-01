@@ -225,6 +225,9 @@ go run ./cmd/domainry-evaluation seal \
 go run ./cmd/domainry-evaluation preflight \
   -suite suite.json -model-mode record
 
+go run ./cmd/domainry-evaluation preflight \
+  -suite suite.json -model-mode record -probe-model
+
 go run ./cmd/domainry-evaluation run \
   -suite suite.json \
   -output-root /new/evaluation-artifacts \
@@ -268,8 +271,12 @@ applied to an already sealed suite.
 `preflight` is read-only. It validates the sealed method and every pinned input
 asset, rejects placeholder live/record routing, and reports all missing model,
 pricing and Web login environment configuration before any run directory,
-product process or billable model request exists. On success it prints the
-exact suite SHA-256 that is ready to run. Credential values are never printed.
+product process or billable model request exists. Add `-probe-model` to make an
+explicit, non-generation `GET /models` readiness check that verifies the live
+credential and exact frozen model ID before starting the matrix. Redirects are
+rejected so an authorization header cannot cross origins. On success it prints
+the exact suite SHA-256 that is ready to run. Credential values are never
+printed.
 
 Record mode is the CLI default. The evaluated process cannot use the upstream
 model credential to bypass recording, budgets or failure injection. Model tapes

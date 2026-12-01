@@ -58,7 +58,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "run":
 		return runCommand(ctx, args[1:], stdout, stderr)
 	case "preflight":
-		return preflightCommand(args[1:], stdout, stderr)
+		return preflightCommand(ctx, args[1:], stdout, stderr)
 	case "score":
 		return scoreCommand(args[1:], stdout, stderr, false)
 	case "gate":
@@ -71,11 +71,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func preflightCommand(args []string, stdout, stderr io.Writer) int {
+func preflightCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("preflight", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	suitePath := flags.String("suite", "", "sealed suite JSON")
 	modelMode := flags.String("model-mode", evaluation.ModelModeRecord, "model traffic mode: live, record, or replay")
+	probeModel := flags.Bool("probe-model", false, "verify the credential and frozen model through the read-only model catalog")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *suitePath == "" {
 		return 2
 	}
@@ -92,6 +93,16 @@ func preflightCommand(args []string, stdout, stderr io.Writer) int {
 	if err = evaluation.PreflightSuite(suite, filepath.Dir(absSuite), *modelMode); err != nil {
 		fmt.Fprintln(stderr, "preflight suite:", err)
 		return 2
+	}
+	if *probeModel {
+		if *modelMode == evaluation.ModelModeReplay {
+			fmt.Fprintln(stderr, "preflight model catalog: replay mode does not use a live model credential")
+			return 2
+		}
+		if err = evaluation.ProbeModelCatalog(ctx, suite.Model); err != nil {
+			fmt.Fprintln(stderr, "preflight model catalog:", err)
+			return 2
+		}
 	}
 	suiteSHA256, err := evaluation.SuiteSHA256(suite)
 	if err != nil {

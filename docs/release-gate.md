@@ -34,9 +34,12 @@ The gate sequence is:
 4. Seal the package once; asset drift after sealing is an error.
    The method digest binds the scorer and every evaluation-evidence contract
    version, including the model tape, so format changes require a reseal.
-5. Run `domainry-evaluation preflight -suite <sealed-suite> -model-mode record`.
-   It must print the sealed suite hash without any missing routing, pricing,
-   model credential, login credential or asset issue.
+5. Run `domainry-evaluation preflight -suite <sealed-suite> -model-mode record
+   -probe-model`. It must print the sealed suite hash without any missing
+   routing, pricing, login credential or asset issue, and only after a read-only
+   model-catalog request proves that the model credential is accepted and the
+   exact frozen model ID is available. Redirects and non-2xx catalog responses
+   fail closed before the matrix starts.
 6. Run the full matrix with `-model-mode record` and retain its `0600` tapes.
    The method-bound counterbalanced schedule keeps each case/repetition arm
    block adjacent and rotates which frozen Agent runs first; do not split the
