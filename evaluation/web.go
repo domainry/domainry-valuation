@@ -637,7 +637,11 @@ func executeWebSteps(ctx context.Context, session webSession, suite Suite, item 
 			if value == nil || text == "" {
 				return responses, captures, trace, fmt.Errorf("web step %s capture %s is missing or not scalar", step.ID, name)
 			}
-			values["var."+name] = text
+			// Keep the decoded JSON scalar for exact body placeholders. Paths,
+			// headers and embedded string placeholders still stringify through
+			// expandWebString, while revision and other typed request fields retain
+			// the number or boolean required by the public HTTP contract.
+			values["var."+name] = value
 			captures[name] = text
 		}
 	}

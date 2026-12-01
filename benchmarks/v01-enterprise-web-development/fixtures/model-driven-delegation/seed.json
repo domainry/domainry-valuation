@@ -1,0 +1,7 @@
+{
+  "schema": "domainry_enterprise_web_fixture",
+  "version": 1,
+  "case_id": "model-driven-delegation",
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "records": [{"type": "quota_snapshot", "id": "dev-delegation-42", "account": "SAFE-42 isolated checklist", "limit": 1, "used": 0, "unit": "checklist", "visible_to": ["workspace_admin"]}]
+}

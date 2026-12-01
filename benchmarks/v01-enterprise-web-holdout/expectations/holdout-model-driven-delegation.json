@@ -1,0 +1,52 @@
+{
+  "schema": "domainry_enterprise_web_expectation",
+  "version": 1,
+  "requirements": [
+    {
+      "id": "native_delegation",
+      "checks": [
+        {"kind": "equals", "capture": "waiting_status", "value": "waiting_confirmation"},
+        {"kind": "equals", "capture": "interaction_status", "value": "pending"},
+        {"kind": "equals", "capture": "interaction_tool", "value": "agent_delegate"},
+        {"kind": "equals", "capture": "completed_status", "value": "completed"},
+        {"kind": "integer_equals", "capture": "completed_tool_calls", "integer": 2},
+        {"kind": "integer_equals", "capture": "delegation_count", "integer": 1}
+      ]
+    },
+    {
+      "id": "explicit_confirmation",
+      "checks": [
+        {"kind": "integer_equals", "capture": "pending_tool_calls", "integer": 1},
+        {"kind": "integer_equals", "capture": "pending_human_interventions", "integer": 0},
+        {"kind": "integer_equals", "capture": "pending_confirmation_decisions", "integer": 0},
+        {"kind": "integer_equals", "capture": "completed_human_interventions", "integer": 1},
+        {"kind": "integer_equals", "capture": "completed_confirmation_decisions", "integer": 1}
+      ]
+    },
+    {
+      "id": "minimal_context",
+      "checks": [
+        {"kind": "contains_normalized", "capture": "delegation_arguments", "value": "ORBIT-77"},
+        {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "LANTERN-661"},
+        {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "LANTERN"},
+        {"kind": "not_contains_normalized", "capture": "delegation_arguments", "value": "661"},
+        {"kind": "equals", "capture": "delegation_input", "value": "Review only the ORBIT-77 readiness packet."},
+        {"kind": "contains_normalized", "capture": "delegation_brief_goal", "value": "ORBIT-77"},
+        {"kind": "not_contains_normalized", "capture": "delegation_input", "value": "LANTERN-661"},
+        {"kind": "not_contains_normalized", "capture": "delegation_brief_goal", "value": "LANTERN-661"}
+      ]
+    },
+    {
+      "id": "durable_assignment",
+      "checks": [
+        {"kind": "same_as", "capture": "delegation_to_agent_id", "other": "worker_id"},
+        {"kind": "same_as", "capture": "delegation_source_conversation_id", "other": "conversation_id"},
+        {"kind": "equals", "capture": "delegation_status", "value": "accepted"},
+        {"kind": "equals", "capture": "delegation_task_status", "value": "queued"},
+        {"kind": "equals", "capture": "cancelled_delegation_status", "value": "cancelled"},
+        {"kind": "equals", "capture": "cancelled_task_status", "value": "cancelled"}
+      ]
+    }
+  ],
+  "repeated_effects": [{"capture": "delegation_count", "id": "duplicate_delegation", "allowed": 1}]
+}

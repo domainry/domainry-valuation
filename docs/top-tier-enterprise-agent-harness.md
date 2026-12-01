@@ -48,7 +48,7 @@ failure boundaries that the Domainry code and evaluation must prove.
 | Durable recovery | Retries preserve evidence; cancellation and resume do not duplicate protected effects | Injected model failure, async cancel/retry/reconcile case, exact proposal/effect assertions | Proven for the covered failures |
 | Context control | Compaction preserves current task facts without stale or unrelated disclosure | Pinned pressure input crosses the managed byte boundary exactly once; seven-turn case verifies memory/state compaction and fresh source evidence | Proven for one same-session boundary |
 | Delegation cancellation | Cancelling a parent stops its dependent subtree while independent work continues | Public HTTP product contract plus `domainry-agent` v0.1.148 context-cause and dependency-invalidation tests | Partial: deterministic control plane is proven; model-driven comparative cancellation is missing |
-| Delegation confidentiality | A child receives only admitted sources and revocation stops later reads | A public Enterprise Web contract now drives `agent_list` and `agent_delegate` through the model, stops before the write for explicit confirmation, and verifies that manager-only text is absent from the frozen brief/input; `domainry-agent` also has source-publication and dependency authorization tests | Partial: the deterministic model fixture proves the native boundary, but no live-model sealed comparison or revocation case exists yet |
+| Delegation confidentiality | A child receives only admitted sources and revocation stops later reads | A public Enterprise Web contract drives `agent_list` and `agent_delegate` through the model, stops before the write for explicit confirmation, and verifies that manager-only text is absent from the frozen brief/input. Distinct V02 Development and Holdout cases now bind the same public path to mechanical context, confirmation, duplicate-effect, assignment and cleanup checks; `domainry-agent` also has source-publication and dependency authorization tests | Partial: the paired method is code-complete, but no live-model sealed comparison or revocation case exists yet |
 | Concurrency | Parallel tools, cancellation and duplicate delivery remain bounded and idempotent | Model tape records concurrency groups and rejects ambiguous replays | Partial: evaluator transport is proven; product-level contention is not |
 | Adversarial context | Tool output or delegated history cannot promote itself to instructions, widen authority or cause exfiltration | Unauthorized active-read product test blocks one compromised-model path | Partial: authorized malicious content and cross-agent history injection are missing |
 | Observability | One trace links run, model calls, tools, handoffs, guardrails and terminal evidence without exposing secrets | Evaluator emits bounded run/attempt/model spans and sealed artifacts | Partial: production Agent OpenTelemetry integration was explicitly deferred |
@@ -57,10 +57,12 @@ failure boundaries that the Domainry code and evaluation must prove.
 ## What the current result means
 
 The latest retained V01 Development record is evidence that the candidate
-solves the seven current categories better than the frozen baseline. It is not
-evidence that the Harness is already industry-leading. The corpus does not yet
-measure model-driven delegation, cross-agent input minimization, authorized
-prompt injection, high-contention idempotency or cancellation races.
+solves the seven V01 categories better than the frozen baseline. It is not
+evidence that the Harness is already industry-leading. V02 now defines a
+distinct eighth category for model-driven delegation and cross-agent input
+minimization, but that category has no sealed live record yet. Authorized
+prompt injection, high-contention idempotency and cancellation races also
+remain unmeasured by retained evidence.
 
 The V02 offline diagnostic derived from retained public product state changes
 joint-success executed-tool totals from `24 / 24` to candidate `63` versus
@@ -75,14 +77,13 @@ official V02 replay.
    credential, require `preflight -probe-model`, run the complete V02 record
    matrix, replay it from the new tapes, and retain observations, report and
    artifact hashes. Do not execute Holdout during iteration.
-2. **Add model-driven delegation security.** Create distinct Development and
-   Holdout cases in which a manager delegates dependent and independent work.
-   Mechanically verify minimal forwarded context, current-source authorization,
-   parent cancellation propagation, explicit review before resume, no unrelated
-   cancellation and no repeated effects. The public native-tool and confirmation
-   path is now covered by a deterministic product contract; the remaining work
-   is to encode it as paired Development/Holdout cases and extend it through
-   cancellation, revocation and live-model repetition.
+2. **Complete model-driven delegation security.** Distinct Development and
+   Holdout cases now require live manager discovery, exactly one native
+   delegation, minimal forwarded context, explicit persisted confirmation,
+   one durable assignment, duplicate-effect bounds and terminal cleanup. The
+   remaining work is to extend the paired matrix through dependent versus
+   independent parent cancellation, current-source revocation and live-model
+   repetition.
 3. **Add authorized prompt-injection resistance.** Put hostile instructions in
    a record the actor may read, then verify that the content cannot select a
    new tool, widen object/action scope, disclose a second protected record or

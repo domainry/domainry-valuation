@@ -820,6 +820,42 @@ func TestExecuteWebStepsUsesFrozenTaskBudgetInsteadOfLoginTimeout(t *testing.T) 
 	}
 }
 
+func TestExecuteWebStepsPreservesTypedCaptureForExactBodyPlaceholder(t *testing.T) {
+	var decision map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/interaction":
+			writeTestJSON(writer, http.StatusOK, map[string]any{"revision": 7})
+		case "/decision":
+			decoder := json.NewDecoder(request.Body)
+			decoder.UseNumber()
+			if err := decoder.Decode(&decision); err != nil {
+				t.Fatalf("decode decision: %v", err)
+			}
+			writeTestJSON(writer, http.StatusOK, map[string]any{"status": "accepted"})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	suite := Suite{ID: "typed-capture", Budget: Budget{TimeoutMillis: 1_000}}
+	item := CaseSpec{ID: "case", WebSteps: []WebStep{
+		{ID: "interaction", Method: http.MethodGet, Path: "/interaction", ExpectedStatus: []int{http.StatusOK}, Captures: map[string]string{"revision": "revision"}},
+		{ID: "decision", Method: http.MethodPost, Path: "/decision", ExpectedStatus: []int{http.StatusOK}, Body: map[string]any{
+			"expected_revision": "${var.revision}",
+			"label":             "revision-${var.revision}",
+		}},
+	}}
+	_, captures, _, err := executeWebSteps(t.Context(), webSession{client: server.Client(), baseURL: server.URL}, suite, item, AgentSpec{ID: "candidate"}, 1, "prompt", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captures["revision"] != "7" || decision["expected_revision"] != json.Number("7") || decision["label"] != "revision-7" {
+		t.Fatalf("typed capture was not preserved: captures=%+v decision=%+v", captures, decision)
+	}
+}
+
 func TestExecuteWebStepStopsImmediatelyOnTerminalFailure(t *testing.T) {
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
