@@ -511,7 +511,7 @@ func validateModelAndBudget(suite Suite) error {
 	budget := suite.Budget
 	pricing := suite.Pricing
 	invalidPrice := func(value int64) bool { return value < 0 || value > math.MaxInt64/1_000_000 }
-	if budget.MaxSteps < 1 || budget.MaxModelCalls < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.MaxCostMicros < 0 || invalidPrice(pricing.InputMicrosPerMillion) || invalidPrice(pricing.CacheReadMicrosPerMillion) || invalidPrice(pricing.CacheWriteMicrosPerMillion) || invalidPrice(pricing.OutputMicrosPerMillion) {
+	if budget.MaxSteps < 1 || budget.MaxModelCalls < 1 || budget.MaxToolCalls < 1 || budget.MaxInputTokens < 1 || budget.MaxOutputTokens < 1 || budget.TimeoutMillis < 1 || budget.TimeoutMillis > 3_600_000 || budget.MaxCostMicros < 0 || invalidPrice(pricing.InputMicrosPerMillion) || invalidPrice(pricing.CacheReadMicrosPerMillion) || invalidPrice(pricing.CacheWriteMicrosPerMillion) || invalidPrice(pricing.OutputMicrosPerMillion) {
 		return fmt.Errorf("evaluation budget or pricing is invalid")
 	}
 	if !pricingUnconfigured(pricing) && !pricingReady(pricing) {

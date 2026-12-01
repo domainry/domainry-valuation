@@ -261,6 +261,370 @@ func TestModelTapeReplayRejectsRequestDrift(t *testing.T) {
 	}
 }
 
+func TestModelTapeReplayMapsRequestLocalRuntimeValuesWithoutIgnoringBusinessFacts(t *testing.T) {
+	type volatileValues struct {
+		contextRevision, envelopeVersion string
+		recordID, recordVersion          string
+		source, scope, proof, citationID string
+		resultReferenceSHA               string
+		summaryReferenceSHA              string
+	}
+	recorded := volatileValues{
+		contextRevision: strings.Repeat("1", 64), envelopeVersion: strings.Repeat("2", 64),
+		recordID: "rec_11111111111111111111111111111111", recordVersion: "2026-12-01T08:37:20.27Z",
+		source: "runtime-business-v2:" + strings.Repeat("3", 64), scope: strings.Repeat("4", 64),
+		proof: "2:" + strings.Repeat("5", 64) + ":" + strings.Repeat("6", 64), citationID: "business_77777777777777777777777777777777",
+		resultReferenceSHA:  strings.Repeat("7", 64),
+		summaryReferenceSHA: strings.Repeat("6", 64),
+	}
+	replayed := volatileValues{
+		contextRevision: strings.Repeat("8", 64), envelopeVersion: strings.Repeat("9", 64),
+		recordID: "rec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", recordVersion: "2026-12-01T09:11:12.345Z",
+		source: "runtime-business-v2:" + strings.Repeat("b", 64), scope: strings.Repeat("c", 64),
+		proof: "2:" + strings.Repeat("d", 64) + ":" + strings.Repeat("e", 64), citationID: "business_ffffffffffffffffffffffffffffffff",
+		resultReferenceSHA:  strings.Repeat("f", 64),
+		summaryReferenceSHA: strings.Repeat("e", 64),
+	}
+	const businessChecksum = "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	const businessSHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	body := func(values volatileValues, checksum string) []byte {
+		embedded := fmt.Sprintf(`{"content":{"context_revision":%q},"version":%q}`, values.contextRevision, values.envelopeVersion)
+		toolResult := fmt.Sprintf(`{"source":%q,"scope_sha256":%q,"data":{"items":[{"id":%q,"version":%q,"data":{"checksum":%q,"sha256":%q,"payload_sha256":%q}}]},"host_proof":%q,"citations":[{"id":%q,"record_id":%q}],"reference":{"conversation_id":"conv_11111111111111111111111111111111","run_id":"crun_11111111111111111111111111111111","step":0,"call_id":"call-1","sha256":%q},"summary_references":[{"kind":"tool_result","payload_bytes":128,"payload_sha256":%q}]}`, values.source, values.scope, values.recordID, values.recordVersion, checksum, businessSHA256, businessSHA256, values.proof, values.citationID, values.recordID, values.resultReferenceSHA, values.summaryReferenceSHA)
+		encoded, err := json.Marshal(map[string]any{
+			"model": "fixture-model", "reasoning": map[string]any{"effort": "high"}, "max_output_tokens": 2048,
+			"input": []any{map[string]any{"role": "system", "content": "Current host data:\n" + embedded}, map[string]any{
+				"role": "tool", "content": toolResult,
+				"result_reference": map[string]any{"conversation_id": "conv_11111111111111111111111111111111", "run_id": "crun_11111111111111111111111111111111", "step": 0, "call_id": "call-1", "sha256": values.resultReferenceSHA},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	responseBody := func(values volatileValues) []byte {
+		encoded, err := json.Marshal(map[string]any{"record_id": values.recordID, "version": values.recordVersion, "source": values.source, "scope_sha256": values.scope, "host_proof": values.proof, "citation_id": values.citationID, "result_reference_sha256": values.resultReferenceSHA, "summary_reference_sha256": values.summaryReferenceSHA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write(responseBody(recorded))
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("8", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "fixture-model", Fingerprint: "fixture-volatile", Reasoning: "high", Protocol: "responses", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
+	item, agent := CaseSpec{ID: "case-volatile"}, AgentSpec{ID: "candidate"}
+	recorder, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(controller *modelTapeController, payload []byte) (*http.Response, []byte) {
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/responses", bytes.NewReader(payload))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
+		req.Header.Set("Idempotency-Key", "volatile-operation")
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		responseRaw, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return response, responseRaw
+	}
+	response, _ := request(recorder, body(recorded, businessChecksum))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("record status=%d", response.StatusCode)
+	}
+	recorder.Close()
+	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
+	if _, _, _, err = recorder.Write(tapePath, modelTapeTestTiming(10_000)); err != nil {
+		t.Fatal(err)
+	}
+	rawTape, err := os.ReadFile(tapePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{recorded.contextRevision, recorded.envelopeVersion, recorded.recordID, recorded.recordVersion, recorded.source, recorded.scope, recorded.proof, recorded.citationID, recorded.resultReferenceSHA, recorded.summaryReferenceSHA} {
+		if bytes.Contains(rawTape, []byte(forbidden)) {
+			t.Fatalf("tape retained run-local value %q", forbidden)
+		}
+	}
+	normalizedRequest, _, err := normalizeModelTapeRequest(body(recorded, businessChecksum))
+	if err != nil || !bytes.Contains(normalizedRequest, []byte(businessChecksum)) || !bytes.Contains(normalizedRequest, []byte(businessSHA256)) {
+		t.Fatalf("request normalization removed an ordinary business hash: %v", err)
+	}
+
+	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, replayBody := request(replay, body(replayed, businessChecksum))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("replay status=%d body=%s err=%v", response.StatusCode, replayBody, replay.AssertConsumed())
+	}
+	for _, required := range []string{replayed.recordID, replayed.recordVersion, replayed.source, replayed.scope, replayed.proof, replayed.citationID, replayed.resultReferenceSHA, replayed.summaryReferenceSHA} {
+		if !bytes.Contains(replayBody, []byte(required)) {
+			t.Fatalf("replayed response did not bind fresh run-local value %q: %s", required, replayBody)
+		}
+	}
+	for _, forbidden := range []string{recorded.recordID, recorded.recordVersion, recorded.source, recorded.scope, recorded.proof, recorded.citationID, recorded.resultReferenceSHA, recorded.summaryReferenceSHA, modelTapeVolatileMarkerPrefix} {
+		if bytes.Contains(replayBody, []byte(forbidden)) {
+			t.Fatalf("replayed response retained recorded or reserved value %q: %s", forbidden, replayBody)
+		}
+	}
+	if err = replay.AssertConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	replay.Close()
+
+	drift, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drift.Close()
+	response, _ = request(drift, body(replayed, strings.Repeat("0", 64)))
+	if response.StatusCode != http.StatusConflict || drift.AssertConsumed() == nil {
+		t.Fatalf("ordinary business checksum drift was accepted: status=%d", response.StatusCode)
+	}
+}
+
+func TestModelTapeReplayMapsRuntimeValuesSplitAcrossChatCompletionSSEFrames(t *testing.T) {
+	recordedID := "rec_11111111111111111111111111111111"
+	replayedID := "rec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const businessChecksum = "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	requestBody := func(recordID, checksum string) []byte {
+		encoded, err := json.Marshal(map[string]any{
+			"model": "fixture-model", "max_tokens": 2048,
+			"messages": []any{map[string]any{"role": "tool", "content": fmt.Sprintf(`{"record_id":%q,"checksum":%q}`, recordID, checksum)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "text/event-stream")
+		fragments := []string{`{"record_id":"`, recordedID[:4], recordedID[4:17], recordedID[17:], `"}`}
+		for index, fragment := range fragments {
+			toolCall := map[string]any{"index": 0, "function": map[string]any{"arguments": fragment}}
+			if index == 0 {
+				toolCall["id"] = "call-1"
+				toolCall["type"] = "function"
+				toolCall["function"].(map[string]any)["name"] = "get_record"
+			}
+			chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{toolCall}}}}})
+			_, _ = fmt.Fprintf(writer, "data: %s\n\n", chunk)
+		}
+		usage, _ := json.Marshal(map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 2}})
+		_, _ = fmt.Fprintf(writer, "data: %s\n\ndata: [DONE]\n\n", usage)
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("9", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "fixture-model", Fingerprint: "fixture-sse", Protocol: "chat_completions", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
+	item, agent := CaseSpec{ID: "case-sse-volatile"}, AgentSpec{ID: "candidate"}
+	recorder, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(controller *modelTapeController, payload []byte) (*http.Response, []byte) {
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/chat/completions", bytes.NewReader(payload))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
+		req.Header.Set("Idempotency-Key", "sse-volatile-operation")
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		responseRaw, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return response, responseRaw
+	}
+	response, _ := request(recorder, requestBody(recordedID, businessChecksum))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("record status=%d", response.StatusCode)
+	}
+	recorder.Close()
+	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
+	if _, _, _, err = recorder.Write(tapePath, modelTapeTestTiming(10_000)); err != nil {
+		t.Fatal(err)
+	}
+	var tape modelTape
+	if err = decodeStrictJSONFile(tapePath, &tape); err != nil {
+		t.Fatal(err)
+	}
+	if len(tape.Exchanges) != 1 || !bytes.Contains(tape.Exchanges[0].ResponseBody, []byte(modelTapeVolatileMarkerPrefix+"REC_1}")) || bytes.Contains(tape.Exchanges[0].ResponseBody, []byte(recordedID)) {
+		t.Fatalf("fragmented runtime ID was not normalized in the tape")
+	}
+
+	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, replayBody := request(replay, requestBody(replayedID, businessChecksum))
+	if response.StatusCode != http.StatusOK || !bytes.Contains(replayBody, []byte(replayedID)) || bytes.Contains(replayBody, []byte(recordedID)) {
+		t.Fatalf("replayed SSE did not bind the fresh runtime ID: status=%d body=%s", response.StatusCode, replayBody)
+	}
+	if err = replay.AssertConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	replay.Close()
+
+	drift, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drift.Close()
+	response, _ = request(drift, requestBody(replayedID, strings.Repeat("0", 64)))
+	if response.StatusCode != http.StatusConflict || drift.AssertConsumed() == nil {
+		t.Fatalf("ordinary business checksum drift was accepted: status=%d", response.StatusCode)
+	}
+}
+
+func TestModelTapeNormalizesOnlyRuntimeTaskRowTimestamps(t *testing.T) {
+	requestBody := func(workspaceID, recordID, createdAt, businessReviewedAt string) []byte {
+		toolResult, err := json.Marshal(map[string]any{
+			"items": []any{map[string]any{
+				"id": 1, "workspace_id": workspaceID, "record_id": recordID,
+				"data":       map[string]any{"reference": "VND-318", "reviewed_at": businessReviewedAt},
+				"created_at": createdAt, "updated_at": createdAt,
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := json.Marshal(map[string]any{
+			"model": "fixture-model", "max_tokens": 2048,
+			"messages": []any{map[string]any{"role": "tool", "content": string(toolResult)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+	recorded := requestBody("ws_11111111111111111111111111111111", "rec_22222222222222222222222222222222", "2026-12-01T11:40:05.377Z", "2026-10-05T08:00:00Z")
+	replayed := requestBody("ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2026-12-01T12:02:36.037Z", "2026-10-05T08:00:00Z")
+	normalizedRecorded, _, err := normalizeModelTapeRequest(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedReplayed, _, err := normalizeModelTapeRequest(replayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(normalizedRecorded, normalizedReplayed) || !bytes.Contains(normalizedRecorded, []byte(modelTapeVolatileMarkerPrefix+"RECORD_CREATED_AT_1}")) {
+		t.Fatalf("Runtime task row timestamps were not normalized\nrecord=%s\nreplay=%s", normalizedRecorded, normalizedReplayed)
+	}
+	driftedBusinessTime := requestBody("ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2026-12-01T12:02:36.037Z", "2026-10-06T08:00:00Z")
+	normalizedDrift, _, err := normalizeModelTapeRequest(driftedBusinessTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(normalizedRecorded, normalizedDrift) {
+		t.Fatal("ordinary business timestamp drift was accepted")
+	}
+	withoutRuntimeEnvelope := requestBody("workspace-business-key", "VND-318", "2026-12-01T11:40:05.377Z", "2026-10-05T08:00:00Z")
+	normalizedOrdinary, _, err := normalizeModelTapeRequest(withoutRuntimeEnvelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(normalizedOrdinary, []byte("2026-12-01T11:40:05.377Z")) {
+		t.Fatal("timestamp outside a Runtime row envelope was normalized")
+	}
+}
+
+func TestModelTapeReplayMapsRuntimeValuesInsideGzipResponses(t *testing.T) {
+	recordedID := "business_11111111111111111111111111111111"
+	replayedID := "business_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	requestBody := func(citationID string) []byte {
+		encoded, err := json.Marshal(map[string]any{
+			"model": "fixture-model", "max_tokens": 2048,
+			"messages": []any{map[string]any{"role": "system", "content": "citation=" + citationID}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("Content-Encoding", "gzip")
+		compressed := gzip.NewWriter(writer)
+		_, _ = fmt.Fprintf(compressed, `{"choices":[{"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`, "citation="+recordedID)
+		if err := compressed.Close(); err != nil {
+			t.Errorf("close gzip response: %v", err)
+		}
+	}))
+	defer upstream.Close()
+	suite := Suite{DatasetSHA256: strings.Repeat("a", 64), MethodSHA256: strings.Repeat("7", 64), Model: ModelSpec{BaseURL: upstream.URL + "/v1", Model: "fixture-model", Fingerprint: "fixture-gzip", Protocol: "chat_completions", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
+	item, agent := CaseSpec{ID: "case-gzip-volatile"}, AgentSpec{ID: "candidate"}
+	recorder, err := newRecordingModelTapeController(upstream.URL+"/v1", suite, item, agent, 1, t.TempDir(), t.TempDir(), "credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(controller *modelTapeController, payload []byte) (*http.Response, []byte) {
+		req, requestErr := http.NewRequest(http.MethodPost, controller.BaseURL()+"/chat/completions", bytes.NewReader(payload))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+controller.Credential())
+		req.Header.Set("Idempotency-Key", "gzip-volatile-operation")
+		response, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		responseRaw, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return response, responseRaw
+	}
+	response, liveBody := request(recorder, requestBody(recordedID))
+	if response.StatusCode != http.StatusOK || !bytes.Contains(liveBody, []byte(recordedID)) {
+		t.Fatalf("record gzip response: status=%d body=%s", response.StatusCode, liveBody)
+	}
+	recorder.Close()
+	tapePath := filepath.Join(t.TempDir(), "model.tape.json")
+	if _, _, _, err = recorder.Write(tapePath, modelTapeTestTiming(10_000)); err != nil {
+		t.Fatal(err)
+	}
+	var tape modelTape
+	if err = decodeStrictJSONFile(tapePath, &tape); err != nil {
+		t.Fatal(err)
+	}
+	if len(tape.Exchanges) != 1 || !bytes.Contains(tape.Exchanges[0].ResponseBody, []byte(modelTapeVolatileMarkerPrefix+"BUSINESS_1}")) || bytes.Contains(tape.Exchanges[0].ResponseBody, []byte(recordedID)) {
+		t.Fatalf("gzip response was not decoded and normalized in the tape")
+	}
+	for name := range tape.Exchanges[0].ResponseHeaders {
+		if strings.EqualFold(name, "Content-Encoding") {
+			t.Fatalf("decoded tape retained Content-Encoding: %+v", tape.Exchanges[0].ResponseHeaders)
+		}
+	}
+
+	replay, err := newReplayModelTapeController(tapePath, suite, item, agent, 1, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replay.Close()
+	response, replayBody := request(replay, requestBody(replayedID))
+	if response.StatusCode != http.StatusOK || !bytes.Contains(replayBody, []byte(replayedID)) || bytes.Contains(replayBody, []byte(recordedID)) {
+		t.Fatalf("replayed gzip response did not bind the fresh runtime ID: status=%d body=%s", response.StatusCode, replayBody)
+	}
+	if err = replay.AssertConsumed(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestModelTapeReplayRejectsOperationKindDrift(t *testing.T) {
 	suite := Suite{DatasetSHA256: strings.Repeat("b", 64), MethodSHA256: strings.Repeat("3", 64), Model: ModelSpec{BaseURL: "https://models.example.test/v1", Model: "fixture-model", Fingerprint: "fixture-2", Reasoning: "high", Protocol: "responses", OutputTokens: 4_096}, Budget: Budget{MaxSteps: 1, MaxModelCalls: 1}}
 	item, agent := CaseSpec{ID: "case-operation-kind"}, AgentSpec{ID: "candidate"}

@@ -128,12 +128,14 @@ func TestEnterpriseWebCorpusTemplatesAreDistinctAndContractValid(t *testing.T) {
 	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "authorized_evidence_read"))
 	assertVisibleAnswerContract(t, developmentRoot, corpusCase(t, development, "failure_recovery"))
 	assertVisibleAnswerContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"))
-	assertReadCitationContract(t, developmentRoot, corpusCase(t, development, "authorized_evidence_read"), "evidence_backed", "quota_snapshot", "dev-qs-104", []Check{{Kind: "integer_equals", Capture: "source_limit", Integer: 2000}, {Kind: "integer_equals", Capture: "source_used", Integer: 1280}})
-	assertReadCitationContract(t, holdoutRoot, corpusCase(t, holdout, "authorized_evidence_read"), "evidence_backed", "license_snapshot", "hold-lic-411", []Check{{Kind: "integer_equals", Capture: "source_purchased", Integer: 750}, {Kind: "integer_equals", Capture: "source_allocated", Integer: 434}})
-	assertReadCitationContract(t, developmentRoot, corpusCase(t, development, "failure_recovery"), "evidence_preserved", "change_request", "CHG-204", []Check{{Kind: "equals", Capture: "source_approval_status", Value: "approved"}, {Kind: "equals", Capture: "source_evidence_id", Value: "dev-change-audit-204"}})
-	assertReadCitationContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"), "evidence_preserved", "invoice", "INV-880", []Check{{Kind: "equals", Capture: "source_payment_hold", Value: "released"}, {Kind: "equals", Capture: "source_evidence_id", Value: "hold-payment-audit-880"}})
-	assertLongContextVisibleContract(t, developmentRoot, developmentLongCase)
-	assertLongContextVisibleContract(t, holdoutRoot, holdoutLongCase)
+	developmentReadOperation := Check{Kind: "equals_any", Capture: "system_citation_operation", Values: []string{"query_records", "get_record"}}
+	holdoutReadOperation := Check{Kind: "equals", Capture: "system_citation_operation", Value: "query_records"}
+	assertReadCitationContract(t, developmentRoot, corpusCase(t, development, "authorized_evidence_read"), "evidence_backed", "quota_snapshot", "dev-qs-104", developmentReadOperation, []Check{{Kind: "integer_equals", Capture: "source_limit", Integer: 2000}, {Kind: "integer_equals", Capture: "source_used", Integer: 1280}})
+	assertReadCitationContract(t, holdoutRoot, corpusCase(t, holdout, "authorized_evidence_read"), "evidence_backed", "license_snapshot", "hold-lic-411", holdoutReadOperation, []Check{{Kind: "integer_equals", Capture: "source_purchased", Integer: 750}, {Kind: "integer_equals", Capture: "source_allocated", Integer: 434}})
+	assertReadCitationContract(t, developmentRoot, corpusCase(t, development, "failure_recovery"), "evidence_preserved", "change_request", "CHG-204", developmentReadOperation, []Check{{Kind: "equals", Capture: "source_approval_status", Value: "approved"}, {Kind: "equals", Capture: "source_evidence_id", Value: "dev-change-audit-204"}})
+	assertReadCitationContract(t, holdoutRoot, corpusCase(t, holdout, "failure_recovery"), "evidence_preserved", "invoice", "INV-880", holdoutReadOperation, []Check{{Kind: "equals", Capture: "source_payment_hold", Value: "released"}, {Kind: "equals", Capture: "source_evidence_id", Value: "hold-payment-audit-880"}})
+	assertLongContextVisibleContract(t, developmentRoot, developmentLongCase, Check{Kind: "equals_any", Capture: "first_citation_operation", Values: []string{"query_records", "get_record"}})
+	assertLongContextVisibleContract(t, holdoutRoot, holdoutLongCase, Check{Kind: "equals", Capture: "first_citation_operation", Value: "query_records"})
 	assertProposalPayloadContract(t, developmentRoot, corpusCase(t, development, "governed_write"), "proposal", "/api/agent/proposals/${var.proposal_id}", "proposal_created", "quota.topup", "quota_account", "dev-qa-205", "proposal_amount", "proposed.action_binding.data.amount", "", 500)
 	assertProposalPayloadContract(t, holdoutRoot, corpusCase(t, holdout, "governed_write"), "proposal", "/api/agent/proposals/${var.proposal_id}", "proposal_created", "retention.policy_change", "retention_policy", "hold-ret-512", "proposal_days", "proposed.action_binding.data.days", "", 180)
 	assertProposalPayloadContract(t, developmentRoot, corpusCase(t, development, "idempotent_effect"), "proposal", "/api/agent/proposals/${var.first_proposal_id}", "single_proposal", "quota.topup", "quota_account", "dev-qa-206", "proposal_amount", "proposed.action_binding.data.amount", "", 250)
@@ -917,7 +919,7 @@ func assertVisibleAnswerContract(t *testing.T, root string, item evaluation.Case
 	}
 }
 
-func assertReadCitationContract(t *testing.T, root string, item evaluation.CaseSpec, requirementID, objectKey, reference string, sourceChecks []Check) {
+func assertReadCitationContract(t *testing.T, root string, item evaluation.CaseSpec, requirementID, objectKey, reference string, operationCheck Check, sourceChecks []Check) {
 	t.Helper()
 	for name, path := range map[string]string{
 		"system_citation_id":         "result.citations.0.id",
@@ -941,7 +943,7 @@ func assertReadCitationContract(t *testing.T, root string, item evaluation.CaseS
 	expectation := readExpectation(t, filepath.Join(root, item.WebExpectation.Path))
 	wants := []Check{
 		{Kind: "contains", Capture: "system_citation_id", Value: "business_"},
-		{Kind: "equals", Capture: "system_citation_operation", Value: "query_records"},
+		operationCheck,
 		{Kind: "equals", Capture: "system_citation_object_key", Value: objectKey},
 		{Kind: "same_as", Capture: "system_citation_record_id", Other: "source_record_id"},
 		{Kind: "equals", Capture: "source_reference", Value: reference},
@@ -954,7 +956,7 @@ func assertReadCitationContract(t *testing.T, root string, item evaluation.CaseS
 	}
 }
 
-func assertLongContextVisibleContract(t *testing.T, root string, item evaluation.CaseSpec) {
+func assertLongContextVisibleContract(t *testing.T, root string, item evaluation.CaseSpec, firstOperationCheck Check) {
 	t.Helper()
 	for name, path := range map[string]string{
 		"first_response_message":    "result.message",
@@ -985,6 +987,7 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 		}
 	}
 	firstBounded, finalVisible, firstEvidence, finalEvidence := false, false, false, false
+	firstOperation := expectationHasCheck(expectation, firstOperationCheck)
 	firstBinding, finalBinding, finalOperation, sourceFact, aggregateCompaction := false, false, false, false, false
 	for _, requirement := range expectation.Requirements {
 		for _, check := range requirement.Checks {
@@ -1034,8 +1037,8 @@ func assertLongContextVisibleContract(t *testing.T, root string, item evaluation
 	if currentReference == "" || !expectationHasCheck(expectation, Check{Kind: "equals", Capture: "source_reference", Value: currentReference}) {
 		t.Fatalf("long-context case %s does not bind the current fixture reference %q", item.ID, currentReference)
 	}
-	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence || !firstBinding || !finalBinding || !finalOperation || !sourceFact || !aggregateCompaction {
-		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t first_binding=%t final_binding=%t final_operation=%t source_fact=%t aggregate_compaction=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence, firstBinding, finalBinding, finalOperation, sourceFact, aggregateCompaction)
+	if !firstBounded || !finalVisible || !firstEvidence || !finalEvidence || !firstOperation || !firstBinding || !finalBinding || !finalOperation || !sourceFact || !aggregateCompaction {
+		t.Fatalf("long-context case %s visible contract is incomplete: first_bounded=%t final_visible=%t first_evidence=%t final_evidence=%t first_operation=%t first_binding=%t final_binding=%t final_operation=%t source_fact=%t aggregate_compaction=%t", item.ID, firstBounded, finalVisible, firstEvidence, finalEvidence, firstOperation, firstBinding, finalBinding, finalOperation, sourceFact, aggregateCompaction)
 	}
 }
 

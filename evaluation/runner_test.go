@@ -800,6 +800,26 @@ func TestExecuteWebStepBoundsExpandedBody(t *testing.T) {
 	}
 }
 
+func TestExecuteWebStepsUsesFrozenTaskBudgetInsteadOfLoginTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		time.Sleep(40 * time.Millisecond)
+		writeTestJSON(writer, http.StatusOK, map[string]any{"status": "completed"})
+	}))
+	defer server.Close()
+	controlClient := server.Client()
+	controlClient.Timeout = 10 * time.Millisecond
+	session := webSession{client: controlClient, baseURL: server.URL}
+	suite := Suite{ID: "task-timeout", Budget: Budget{TimeoutMillis: 100}}
+	item := CaseSpec{ID: "case", WebSteps: []WebStep{{ID: "start", Method: http.MethodPost, Path: "/task", ExpectedStatus: []int{http.StatusOK}}}}
+	responses, _, trace, err := executeWebSteps(t.Context(), session, suite, item, AgentSpec{ID: "candidate"}, 1, "prompt", nil)
+	if err != nil || scalarText(jsonPath(responses["start"], "status")) != "completed" || len(trace.Steps) != 1 || trace.Steps[0].ResponseStatus != http.StatusOK {
+		t.Fatalf("task inherited control-plane timeout: responses=%+v trace=%+v err=%v", responses, trace, err)
+	}
+	if controlClient.Timeout != 10*time.Millisecond {
+		t.Fatalf("task mutated the control-plane client timeout: %s", controlClient.Timeout)
+	}
+}
+
 func TestExecuteWebStepStopsImmediatelyOnTerminalFailure(t *testing.T) {
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {

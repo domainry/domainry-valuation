@@ -26,10 +26,10 @@ func DatasetSHA256(suite Suite) (string, error) {
 }
 
 func MethodSHA256(suite Suite) (string, error) {
-	return methodSHA256(suite, modelTapeVersion)
+	return methodSHA256(suite, RunnerContractVersion, modelTapeVersion)
 }
 
-func methodSHA256(suite Suite, tapeVersion int) (string, error) {
+func methodSHA256(suite Suite, runnerVersion, tapeVersion int) (string, error) {
 	type agentMethod struct {
 		ID, Kind, ArtifactSHA256, ProfileVersion, AdapterVersion string
 		PublicArguments                                          []string
@@ -48,6 +48,7 @@ func methodSHA256(suite Suite, tapeVersion int) (string, error) {
 		ObservationContractVersion int
 		ReportContractVersion      int
 		RunEvidenceContractVersion int
+		RunnerContractVersion      int
 		ModelTapeVersion           int
 		ExecutionSchedule          string
 		Surface                    string
@@ -61,7 +62,7 @@ func methodSHA256(suite Suite, tapeVersion int) (string, error) {
 		Gates                      Gates
 	}{
 		ScorerVersion: suite.ScorerVersion, SuiteContractVersion: SuiteContractVersion, ObservationContractVersion: ObservationContractVersion,
-		ReportContractVersion: ReportContractVersion, RunEvidenceContractVersion: RunEvidenceContractVersion, ModelTapeVersion: tapeVersion,
+		ReportContractVersion: ReportContractVersion, RunEvidenceContractVersion: RunEvidenceContractVersion, RunnerContractVersion: runnerVersion, ModelTapeVersion: tapeVersion,
 		ExecutionSchedule: suite.ExecutionSchedule, Surface: suite.Surface,
 		Repetitions: suite.Repetitions, Candidate: suite.Candidate, Baseline: suite.Baseline,
 		Model: suite.Model, Budget: suite.Budget, Pricing: suite.Pricing, Agents: agents, Web: suite.Web, Gates: suite.Gates,

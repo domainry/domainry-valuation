@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maxWebResponseBytes = 16 * 1024 * 1024
-	maxWebLogBytes      = 16 * 1024 * 1024
+	maxWebResponseBytes        = 16 * 1024 * 1024
+	maxWebLogBytes             = 16 * 1024 * 1024
+	webTaskRequestTimeoutGrace = 5 * time.Second
 )
 
 type webTrace struct {
@@ -604,6 +605,15 @@ func webCapabilityAssertionPassed(response any, assertion WebCapabilityAssertion
 }
 
 func executeWebSteps(ctx context.Context, session webSession, suite Suite, item CaseSpec, agent AgentSpec, repetition int, prompt string, inputs map[string]string) (map[string]any, map[string]string, webTrace, error) {
+	// Login and capability probes deliberately use a short control-plane timeout.
+	// A blocking Agent task owns the suite's much larger frozen execution budget,
+	// so it must not inherit the login client's 30-second deadline.
+	session.client = &http.Client{
+		Transport:     session.client.Transport,
+		CheckRedirect: session.client.CheckRedirect,
+		Jar:           session.client.Jar,
+		Timeout:       time.Duration(suite.Budget.TimeoutMillis)*time.Millisecond + webTaskRequestTimeoutGrace,
+	}
 	values := map[string]any{
 		"prompt": prompt, "case_id": item.ID, "agent_id": agent.ID, "repetition": repetition,
 		"session_id": fmt.Sprintf("%s-%s-%s-repetition-%03d", suite.ID, item.ID, agent.ID, repetition),

@@ -8,12 +8,27 @@ func TestMethodSHA256BindsModelTapeContractVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	different, err := methodSHA256(suite, modelTapeVersion+1)
+	different, err := methodSHA256(suite, RunnerContractVersion, modelTapeVersion+1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if current == different {
 		t.Fatal("evaluation method hash does not bind the model tape contract version")
+	}
+}
+
+func TestMethodSHA256BindsRunnerContractVersion(t *testing.T) {
+	suite := fixtureSuite(t)
+	current, err := MethodSHA256(suite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	different, err := methodSHA256(suite, RunnerContractVersion+1, modelTapeVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current == different {
+		t.Fatal("evaluation method hash does not bind the runner contract version")
 	}
 }
 

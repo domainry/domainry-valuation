@@ -27,7 +27,7 @@ import (
 
 const (
 	modelTapeSchema             = "domainry_evaluation_model_tape"
-	modelTapeVersion            = 13
+	modelTapeVersion            = 19
 	maxModelTapeBody            = 16 * 1024 * 1024
 	maxOperationKeyBytes        = 512
 	failureHeader               = "X-Domainry-Evaluation-Failure-ID"
@@ -335,7 +335,12 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 		return
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
-	requestSHA256 := digestBytes(controller.normalize(body))
+	normalizedRequest, volatileBindings, err := controller.normalizeRequest(body)
+	if err != nil {
+		controller.fail(writer, http.StatusBadRequest, err)
+		return
+	}
+	requestSHA256 := digestBytes(normalizedRequest)
 	sequence, concurrencyGroup, requestOperation, err := controller.reserveSequence(identity.OperationKey, requestSHA256)
 	if err != nil {
 		status := http.StatusTooManyRequests
@@ -354,8 +359,8 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 			exchange := modelTapeExchange{
 				Sequence: sequence, ConcurrencyGroup: concurrencyGroup, Method: request.Method, Path: request.URL.RequestURI(),
 				RequestModel: identity.Model, RequestReasoning: identity.Reasoning, RequestMaxOutput: identity.MaxOutputTokens, RequestOperation: requestOperation, RequestKind: identity.OperationKind,
-				RequestSHA256: requestSHA256, ResponseStatus: status, ResponseHeaders: controller.normalizeHeaders(responseHeaders),
-				ResponseBody: controller.normalize(rawResponse), RejectionCode: rejectionCode,
+				RequestSHA256: requestSHA256, ResponseStatus: status, ResponseHeaders: controller.normalizeHeaders(responseHeaders, volatileBindings),
+				ResponseBody: controller.normalizeResponse(rawResponse, volatileBindings), RejectionCode: rejectionCode,
 			}
 			exchange.ResponseSHA256 = digestBytes(exchange.ResponseBody)
 			controller.addExchange(exchange)
@@ -409,8 +414,24 @@ func (controller *modelTapeController) record(writer http.ResponseWriter, reques
 	}
 	exchange.ModelWaitDurationMicros = time.Since(modelWaitStarted).Microseconds()
 	rawResponse := append([]byte(nil), exchange.ResponseBody...)
-	exchange.ResponseHeaders = controller.normalizeHeaders(responseHeaders)
-	exchange.ResponseBody = controller.normalize(exchange.ResponseBody)
+	// Canonical tapes store decoded provider bodies. Otherwise a gzip envelope
+	// hides request-local IDs from volatility normalization and replay can leak
+	// a recorded citation or record ID into a fresh product run.
+	exchange.ResponseBody, err = decodedModelResponseBody(exchange.ResponseBody, responseHeaders)
+	if err != nil {
+		modelTraceErr = err
+		controller.setError(err)
+		controller.fail(writer, http.StatusBadGateway, err)
+		return
+	}
+	exchange.ResponseHeaders = controller.normalizeHeaders(decodedModelResponseHeaders(responseHeaders), volatileBindings)
+	exchange.ResponseBody, err = controller.normalizeResponseBody(exchange.ResponseBody, volatileBindings)
+	if err != nil {
+		modelTraceErr = err
+		controller.setError(err)
+		controller.fail(writer, http.StatusBadGateway, err)
+		return
+	}
 	exchange.ResponseSHA256 = digestBytes(exchange.ResponseBody)
 	controller.addExchange(exchange)
 	writeProxyResponse(writer, exchange.ResponseStatus, mapHeaderValues(responseHeaders, controller.redactCredentials), controller.redactCredentials(rawResponse))
@@ -434,7 +455,13 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 		controller.fail(writer, http.StatusConflict, errors.New("model replay exhausted"))
 		return
 	}
-	actualDigest := digestBytes(controller.normalize(body))
+	normalizedRequest, volatileBindings, err := controller.normalizeRequest(body)
+	if err != nil {
+		controller.mu.Unlock()
+		controller.fail(writer, http.StatusBadRequest, err)
+		return
+	}
+	actualDigest := digestBytes(normalizedRequest)
 	activeGroup := 0
 	for index, exchange := range controller.tape.Exchanges {
 		if !controller.consumed[index] {
@@ -453,7 +480,13 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 		}
 	}
 	if matched < 0 {
-		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from concurrency group %d", controller.next+1, activeGroup))
+		expected := make([]string, 0)
+		for index, exchange := range controller.tape.Exchanges {
+			if !controller.consumed[index] && exchange.ConcurrencyGroup == activeGroup {
+				expected = append(expected, exchange.RequestSHA256)
+			}
+		}
+		controller.firstErrorLocked(fmt.Errorf("evaluation model replay request %d drifted from concurrency group %d: actual=%s expected=%s", controller.next+1, activeGroup, actualDigest, strings.Join(expected, ",")))
 		controller.mu.Unlock()
 		controller.fail(writer, http.StatusConflict, errors.New("model replay request drift"))
 		return
@@ -467,7 +500,7 @@ func (controller *modelTapeController) replay(writer http.ResponseWriter, reques
 	controller.mu.Unlock()
 	modelSpan := startModelTrace(controller.traceContext, controller.traceProvider, identity.Model, exchange.Sequence)
 	defer finishModelTrace(modelSpan, exchange.ResponseStatus, nil)
-	writeProxyResponse(writer, exchange.ResponseStatus, controller.denormalizeHeaders(exchange.ResponseHeaders), controller.denormalize(exchange.ResponseBody))
+	writeProxyResponse(writer, exchange.ResponseStatus, controller.denormalizeHeaders(exchange.ResponseHeaders, volatileBindings), controller.denormalizeResponse(exchange.ResponseBody, volatileBindings))
 }
 
 type modelRequestIdentity struct {
@@ -1043,6 +1076,20 @@ func decodedModelResponseBody(raw []byte, headers map[string][]string) ([]byte, 
 	return decoded, nil
 }
 
+// decodedModelResponseHeaders matches decodedModelResponseBody: replay serves
+// the canonical decoded bytes, so retaining Content-Encoding would make the
+// client try to decompress bytes that are no longer compressed.
+func decodedModelResponseHeaders(headers map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(headers))
+	for name, values := range headers {
+		if strings.EqualFold(name, "Content-Encoding") {
+			continue
+		}
+		out[name] = append([]string(nil), values...)
+	}
+	return out
+}
+
 func modelResponseUsage(raw []byte, protocol string) (Usage, error) {
 	frames, err := modelResponseFrames(raw)
 	if err != nil {
@@ -1521,9 +1568,25 @@ func isHopHeader(name string) bool {
 	}
 }
 
-func (controller *modelTapeController) normalize(value []byte) []byte {
+func (controller *modelTapeController) normalizeBase(value []byte) []byte {
 	out := replaceTapePaths(value, [][2]string{{controller.workspace, workspaceMarker}, {controller.runRoot, runRootMarker}}, true)
 	return controller.redactCredentials(out)
+}
+
+func (controller *modelTapeController) normalizeRequest(value []byte) ([]byte, modelTapeVolatileBindings, error) {
+	return normalizeModelTapeRequest(controller.normalizeBase(value))
+}
+
+func (controller *modelTapeController) normalizeResponse(value []byte, bindings modelTapeVolatileBindings) []byte {
+	return bindings.normalizeKnown(controller.normalizeBase(value))
+}
+
+func (controller *modelTapeController) normalizeResponseBody(value []byte, bindings modelTapeVolatileBindings) ([]byte, error) {
+	normalized := controller.normalizeResponse(value, bindings)
+	if controller.tape.Protocol != "chat_completions" || !bytes.Contains(normalized, []byte("data:")) {
+		return normalized, nil
+	}
+	return normalizeChatCompletionSSE(normalized, bindings)
 }
 
 func (controller *modelTapeController) redactCredentials(value []byte) []byte {
@@ -1536,16 +1599,20 @@ func (controller *modelTapeController) redactCredentials(value []byte) []byte {
 	return out
 }
 
-func (controller *modelTapeController) denormalize(value []byte) []byte {
+func (controller *modelTapeController) denormalizeBase(value []byte) []byte {
 	return replaceTapePaths(value, [][2]string{{workspaceMarker, controller.workspace}, {runRootMarker, controller.runRoot}}, false)
 }
 
-func (controller *modelTapeController) normalizeHeaders(headers map[string][]string) map[string][]string {
-	return mapHeaderValues(headers, controller.normalize)
+func (controller *modelTapeController) denormalizeResponse(value []byte, bindings modelTapeVolatileBindings) []byte {
+	return controller.denormalizeBase(bindings.denormalize(value))
 }
 
-func (controller *modelTapeController) denormalizeHeaders(headers map[string][]string) map[string][]string {
-	return mapHeaderValues(headers, controller.denormalize)
+func (controller *modelTapeController) normalizeHeaders(headers map[string][]string, bindings modelTapeVolatileBindings) map[string][]string {
+	return mapHeaderValues(headers, func(value []byte) []byte { return controller.normalizeResponse(value, bindings) })
+}
+
+func (controller *modelTapeController) denormalizeHeaders(headers map[string][]string, bindings modelTapeVolatileBindings) map[string][]string {
+	return mapHeaderValues(headers, func(value []byte) []byte { return controller.denormalizeResponse(value, bindings) })
 }
 
 func mapHeaderValues(headers map[string][]string, transform func([]byte) []byte) map[string][]string {

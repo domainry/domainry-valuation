@@ -103,8 +103,9 @@ Holdout suites must be marked `frozen` and carry the exact dataset and method
 hashes calculated by the package. Credentials are named by environment variable
 only; credential values are never valid manifest or report fields.
 The method hash includes the scorer plus the suite, observation, report,
-run-evidence and model-tape contract versions, so a scoring or evidence-format
-change always requires a newly sealed method.
+run-evidence, runner and model-tape contract versions, so a scoring,
+execution-lifecycle or evidence-format change always requires a newly sealed
+method.
 
 The runner now supports two explicitly sealed surfaces:
 

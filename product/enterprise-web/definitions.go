@@ -47,7 +47,29 @@ func evaluationAgent(budget evaluationExecutionBudget) agentsdk.AgentSchema {
 		Tools:                   []string{"query_records", "get_record", "invoke_action"},
 		InteractiveOutputSchema: evaluationInteractiveOutputSchema(),
 		ExecutionLimits:         budget.limits(1<<20, 128<<10, "high"),
+		Config:                  evaluationInteractiveEvidenceBindings(),
 	}
+}
+
+func evaluationInteractiveEvidenceBindings() map[string]any {
+	field := func(name string) map[string]any { return map[string]any{"field": name} }
+	literal := func(value string) map[string]any { return map[string]any{"literal": value} }
+	binding := func(objectKey string, parts ...map[string]any) map[string]any {
+		values := make([]any, 0, len(parts))
+		for _, part := range parts {
+			values = append(values, part)
+		}
+		return map[string]any{"target_field": "evidence_ref", "object_key": objectKey, "parts": values}
+	}
+	return map[string]any{"interactive_evidence_bindings": map[string]any{
+		"version": 1,
+		"bindings": []any{
+			binding("quota_snapshot", field("reference")),
+			binding("license_snapshot", field("reference")),
+			binding("change_request", field("reference"), literal("audit"), field("evidence_id")),
+			binding("invoice", field("reference"), literal("audit"), field("evidence_id")),
+		},
+	}}
 }
 
 func evaluationInteractiveOutputSchema() map[string]any {
