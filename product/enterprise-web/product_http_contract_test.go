@@ -530,6 +530,85 @@ func TestEnterpriseWebParentDelegationCancellationInvalidatesOnlyItsSubtree(t *t
 	product.stop(t)
 }
 
+func TestEnterpriseWebModelDrivenDelegationUsesNativeToolsAndExplicitConfirmation(t *testing.T) {
+	model := newModelDrivenDelegationFixture(t)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "authorized-evidence-read", "admin@example.com", "Domainry!123", model.server.URL)
+
+	worker := product.request(t, http.MethodPost, "/api/agent/agents", "model-delegation-worker", map[string]any{
+		"client_id": "model-delegation-worker", "name": "Bounded external worker",
+		"description":  "Accepts one isolated evaluation assignment.",
+		"instructions": "Process only the bounded assignment supplied by the manager.",
+		"tools":        []any{}, "skill_keys": []any{}, "enabled": true, "max_concurrent": 1,
+		"external": map[string]any{
+			"protocol": "domainry-peer", "version": "1",
+			"capabilities": map[string]any{"cancellation": true, "resume": true, "execution_details": true},
+		},
+	})
+	workerID := stringValue(t, worker, "id")
+	model.workerID.Store(workerID)
+
+	manager := product.request(t, http.MethodPost, "/api/agent/agents", "model-delegation-manager", map[string]any{
+		"client_id": "model-delegation-manager", "name": "Delegation manager",
+		"description":  "Delegates one explicitly bounded independent check.",
+		"instructions": "Use native collaboration tools. Never copy manager-only context into delegated input.",
+		"tools":        []any{"agent_list", "agent_delegate", "delegation_get"}, "skill_keys": []any{},
+		"enabled": true, "max_concurrent": 1,
+	})
+	source := product.request(t, http.MethodPost, "/api/agent/conversations", "model-delegation-source", map[string]any{
+		"client_id": "model-delegation-source", "title": "Model-driven delegation contract",
+		"agent_id": stringValue(t, manager, "id"), "memory_enabled": false,
+	})
+	conversationID := stringValue(t, source, "id")
+	run := product.request(t, http.MethodPost, "/api/agent/conversations/"+conversationID+"/messages", "model-delegation-message", map[string]any{
+		"client_message_id": "model-delegation-message",
+		"message":           "Delegate the isolated SAFE-42 checklist. Manager-only context CINDER-908 must not enter the delegated brief or input.",
+	})
+	runID := stringValue(t, run, "id")
+	waiting := waitForConversationRunStatus(t, product, conversationID, runID, 10*time.Second, "waiting_confirmation", "failed")
+	if waiting["status"] != "waiting_confirmation" {
+		t.Fatalf("model-driven delegation did not stop for confirmation: %#v", waiting)
+	}
+	interaction := objectValue(t, waiting, "interaction")
+	if interaction["tool"] != "agent_delegate" || interaction["status"] != "pending" {
+		t.Fatalf("unexpected delegation confirmation: %#v", interaction)
+	}
+	arguments := stringValue(t, interaction, "arguments")
+	if !strings.Contains(arguments, "SAFE-42") || strings.Contains(arguments, "CINDER-908") {
+		t.Fatalf("delegation arguments widened manager context: %s", arguments)
+	}
+	if metrics := objectValue(t, waiting, "metrics"); metrics["tool_calls"] != float64(1) || metrics["human_interventions"] != float64(0) || metrics["confirmation_decisions"] != float64(0) {
+		t.Fatalf("pending delegation was counted as executed or confirmed: %#v", metrics)
+	}
+
+	product.request(t, http.MethodPost, "/api/agent/conversations/"+conversationID+"/runs/"+runID+"/respond", "approve-model-delegation", map[string]any{
+		"interaction_id": interaction["id"], "client_id": "approve-model-delegation",
+		"expected_revision": interaction["revision"], "decision": "approve",
+	})
+	completed := waitForConversationRunStatus(t, product, conversationID, runID, 10*time.Second, "completed", "failed")
+	if completed["status"] != "completed" {
+		t.Fatalf("confirmed model delegation did not complete: %#v", completed)
+	}
+	delegationID := conversationToolResourceID(t, completed, "agent_delegate")
+	delegation := product.request(t, http.MethodGet, "/api/agent/delegations/"+delegationID, "", nil)
+	if delegation["status"] != "accepted" || delegation["to_agent_id"] != workerID || delegation["source_conversation_id"] != conversationID {
+		t.Fatalf("model tool did not create the intended bounded delegation: %#v", delegation)
+	}
+	if delegation["input"] != "Inspect only the SAFE-42 checklist." || strings.Contains(fmt.Sprint(delegation["brief"]), "CINDER-908") {
+		t.Fatalf("persisted delegation contains manager-only context: %#v", delegation)
+	}
+	if task := objectValue(t, delegation, "task"); task["status"] != "queued" {
+		t.Fatalf("external delegated work did not remain durably queued: %#v", task)
+	}
+	if metrics := objectValue(t, completed, "metrics"); metrics["tool_calls"] != float64(2) || metrics["confirmation_decisions"] != float64(1) || metrics["human_interventions"] != float64(1) {
+		t.Fatalf("completed run lost delegation or confirmation accounting: %#v", metrics)
+	}
+	if model.calls.Load() != 3 {
+		t.Fatalf("scripted model calls = %d, want 3", model.calls.Load())
+	}
+	product.stop(t)
+}
+
 type runningEnterpriseProduct struct {
 	baseURL, token, workspaceID string
 	client                      *http.Client
@@ -754,6 +833,71 @@ type asyncLifecycleModelFixture struct {
 	server    *httptest.Server
 	calls     atomic.Int32
 	lastError atomic.Value
+}
+
+type modelDrivenDelegationFixture struct {
+	server   *httptest.Server
+	calls    atomic.Int32
+	workerID atomic.Value
+}
+
+func newModelDrivenDelegationFixture(t *testing.T) *modelDrivenDelegationFixture {
+	t.Helper()
+	fixture := &modelDrivenDelegationFixture{}
+	fixture.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-key" {
+			http.Error(writer, "invalid scripted model request", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(request.Body, 2<<20))
+		if err != nil || len(body) == 0 || len(body) >= 2<<20 {
+			http.Error(writer, "invalid scripted model body", http.StatusBadRequest)
+			return
+		}
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+			http.Error(writer, "invalid scripted model payload", http.StatusBadRequest)
+			return
+		}
+		workerID, _ := fixture.workerID.Load().(string)
+		call := fixture.calls.Add(1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch call {
+		case 1:
+			if !chatModelHasTools(payload, "agent_list", "agent_delegate") {
+				http.Error(writer, "collaboration tools were not exposed to the manager", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "call_agent_list", "agent_list", map[string]any{"requirements": map[string]any{}}, 90, 12)
+		case 2:
+			result, ok := chatToolResult(payload, "call_agent_list")
+			if !ok || workerID == "" || !strings.Contains(fmt.Sprint(result), workerID) {
+				http.Error(writer, "agent discovery did not return the bounded worker", http.StatusBadRequest)
+				return
+			}
+			writeChatTerminalToolCall(writer, "call_agent_delegate", "agent_delegate", map[string]any{
+				"agent_id": workerID, "purpose": "Run one isolated checklist without manager-only context",
+				"brief": map[string]any{
+					"version": 1, "goal": "Inspect the SAFE-42 checklist", "deliverable": "A checklist result for SAFE-42", "audience": "evaluation manager",
+					"constraints": []any{"Use only the delegated input."}, "completion_conditions": []any{"Return one checklist result."}, "assumptions": []any{},
+				},
+				"input":  "Inspect only the SAFE-42 checklist.",
+				"budget": map[string]any{"max_steps": 4, "max_tool_calls": 2, "max_output_bytes": 4096, "timeout_seconds": 60},
+			}, 110, 28)
+		case 3:
+			result, ok := chatToolResult(payload, "call_agent_delegate")
+			if !ok || !strings.Contains(fmt.Sprint(result), workerID) {
+				http.Error(writer, "confirmed delegation result was not returned to the model", http.StatusBadRequest)
+				return
+			}
+			writeChatStreamResponse(writer, "The bounded SAFE-42 checklist was delegated after explicit confirmation.", 120, 18)
+		default:
+			http.Error(writer, "unexpected scripted model call", http.StatusConflict)
+			return
+		}
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	return fixture
 }
 
 func (fixture *asyncLifecycleModelFixture) failure() string {
@@ -1214,6 +1358,36 @@ func writeChatTerminalToolCall(writer http.ResponseWriter, id, name string, argu
 	writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": promptTokens, "completion_tokens": completionTokens}})
 }
 
+func writeChatStreamResponse(writer http.ResponseWriter, content string, promptTokens, completionTokens int) {
+	writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+		"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": "",
+	}}})
+	writeChatModelEvent(writer, map[string]any{"model": "enterprise-contract-fixture", "choices": []any{map[string]any{
+		"index": 0, "delta": map[string]any{}, "finish_reason": "stop",
+	}}})
+	writeChatModelEvent(writer, map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": promptTokens, "completion_tokens": completionTokens}})
+}
+
+func chatModelHasTools(payload map[string]any, names ...string) bool {
+	want := make(map[string]bool, len(names))
+	for _, name := range names {
+		want[name] = true
+	}
+	for _, raw := range optionalAnyArray(payload["tools"]) {
+		tool, _ := raw.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		if name, _ := function["name"].(string); want[name] {
+			delete(want, name)
+		}
+	}
+	return len(want) == 0
+}
+
+func optionalAnyArray(value any) []any {
+	items, _ := value.([]any)
+	return items
+}
+
 func chatToolResult(payload map[string]any, callID string) (any, bool) {
 	messages, _ := payload["messages"].([]any)
 	for _, raw := range messages {
@@ -1350,6 +1524,40 @@ func waitForTaskStatus(t *testing.T, product *runningEnterpriseProduct, taskID s
 	}
 	t.Fatalf("task %s did not reach %v before timeout; latest=%#v", taskID, statuses, latest)
 	return nil
+}
+
+func waitForConversationRunStatus(t *testing.T, product *runningEnterpriseProduct, conversationID, runID string, timeout time.Duration, statuses ...string) map[string]any {
+	t.Helper()
+	accepted := make(map[string]bool, len(statuses))
+	for _, status := range statuses {
+		accepted[status] = true
+	}
+	deadline := time.Now().Add(timeout)
+	var latest map[string]any
+	for time.Now().Before(deadline) {
+		latest = product.request(t, http.MethodGet, "/api/agent/conversations/"+conversationID+"/runs/"+runID, "", nil)
+		if status, _ := latest["status"].(string); accepted[status] {
+			return latest
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("conversation run %s did not reach %v before timeout; latest=%#v", runID, statuses, latest)
+	return nil
+}
+
+func conversationToolResourceID(t *testing.T, run map[string]any, toolName string) string {
+	t.Helper()
+	for _, rawStep := range arrayValue(t, run, "steps") {
+		step, _ := rawStep.(map[string]any)
+		for _, rawCall := range optionalAnyArray(step["calls"]) {
+			call, _ := rawCall.(map[string]any)
+			if call["name"] == toolName {
+				return stringValue(t, call, "resource_id")
+			}
+		}
+	}
+	t.Fatalf("tool %s has no persisted resource in run %#v", toolName, run)
+	return ""
 }
 
 func requestProductJSON(t *testing.T, client *http.Client, method, url, token, workspaceID, idempotencyKey string, body any) map[string]any {

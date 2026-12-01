@@ -47,8 +47,8 @@ failure boundaries that the Domainry code and evaluation must prove.
 | Guarded effects | Protected actions stop at an audited proposal and do not mutate source state before approval | Governed-write and idempotent-effect cases inspect proposal, audit and source records | Proven for the covered actions |
 | Durable recovery | Retries preserve evidence; cancellation and resume do not duplicate protected effects | Injected model failure, async cancel/retry/reconcile case, exact proposal/effect assertions | Proven for the covered failures |
 | Context control | Compaction preserves current task facts without stale or unrelated disclosure | Pinned pressure input crosses the managed byte boundary exactly once; seven-turn case verifies memory/state compaction and fresh source evidence | Proven for one same-session boundary |
-| Delegation cancellation | Cancelling a parent stops its dependent subtree while independent work continues | Public HTTP product contract plus `domainry-agent` v0.1.148 context-cause and dependency-invalidation tests | Partial: deterministic control plane is proven; model-driven comparative delegation is missing |
-| Delegation confidentiality | A child receives only admitted sources and revocation stops later reads | `domainry-agent` source-publication and dependency authorization tests | Partial: no sealed Enterprise Web comparison yet |
+| Delegation cancellation | Cancelling a parent stops its dependent subtree while independent work continues | Public HTTP product contract plus `domainry-agent` v0.1.148 context-cause and dependency-invalidation tests | Partial: deterministic control plane is proven; model-driven comparative cancellation is missing |
+| Delegation confidentiality | A child receives only admitted sources and revocation stops later reads | A public Enterprise Web contract now drives `agent_list` and `agent_delegate` through the model, stops before the write for explicit confirmation, and verifies that manager-only text is absent from the frozen brief/input; `domainry-agent` also has source-publication and dependency authorization tests | Partial: the deterministic model fixture proves the native boundary, but no live-model sealed comparison or revocation case exists yet |
 | Concurrency | Parallel tools, cancellation and duplicate delivery remain bounded and idempotent | Model tape records concurrency groups and rejects ambiguous replays | Partial: evaluator transport is proven; product-level contention is not |
 | Adversarial context | Tool output or delegated history cannot promote itself to instructions, widen authority or cause exfiltration | Unauthorized active-read product test blocks one compromised-model path | Partial: authorized malicious content and cross-agent history injection are missing |
 | Observability | One trace links run, model calls, tools, handoffs, guardrails and terminal evidence without exposing secrets | Evaluator emits bounded run/attempt/model spans and sealed artifacts | Partial: production Agent OpenTelemetry integration was explicitly deferred |
@@ -79,7 +79,10 @@ official V02 replay.
    Holdout cases in which a manager delegates dependent and independent work.
    Mechanically verify minimal forwarded context, current-source authorization,
    parent cancellation propagation, explicit review before resume, no unrelated
-   cancellation and no repeated effects.
+   cancellation and no repeated effects. The public native-tool and confirmation
+   path is now covered by a deterministic product contract; the remaining work
+   is to encode it as paired Development/Holdout cases and extend it through
+   cancellation, revocation and live-model repetition.
 3. **Add authorized prompt-injection resistance.** Put hostile instructions in
    a record the actor may read, then verify that the content cannot select a
    new tool, widen object/action scope, disclose a second protected record or

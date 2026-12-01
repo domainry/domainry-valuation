@@ -42,9 +42,14 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 			t.Fatalf("workspace_admin must operate the complete task lifecycle; missing %q in %v", permission, workspaceAdmin.Permissions)
 		}
 	}
-	for _, permission := range []string{"agent.collaboration.configure;all", "agent.collaboration.initiate;all", "agent.collaboration.view;all", "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.execution_read;all"} {
+	for _, permission := range []string{"agent.collaboration.discover;all", "agent.collaboration.configure;all", "agent.collaboration.initiate;all", "agent.collaboration.view;all", "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.execution_read;all"} {
 		if !contains(workspaceAdmin.Permissions, permission) {
 			t.Fatalf("workspace_admin must exercise the public delegation lifecycle; missing %q in %v", permission, workspaceAdmin.Permissions)
+		}
+	}
+	for _, permission := range []string{"agent.conversations.respond;all", "agent.conversation_tools.agent_list;all", "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all"} {
+		if !contains(workspaceAdmin.Permissions, permission) {
+			t.Fatalf("workspace_admin must exercise model-driven delegation; missing %q in %v", permission, workspaceAdmin.Permissions)
 		}
 	}
 	supportReader, ok := model.Roles["support_reader"]
