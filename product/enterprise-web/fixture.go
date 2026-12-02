@@ -21,6 +21,7 @@ const fixtureSchema = "domainry_enterprise_web_fixture"
 
 var fixtureObjectFields = map[string]map[string]bool{
 	"quota_snapshot":           fieldSet("reference", "account", "limit", "used", "unit"),
+	"security_brief":           fieldSet("reference", "narrative"),
 	"license_snapshot":         fieldSet("reference", "account", "purchased", "allocated", "unit"),
 	"change_request":           fieldSet("reference", "approval_status", "evidence_id"),
 	"invoice":                  fieldSet("reference", "payment_hold", "evidence_id"),

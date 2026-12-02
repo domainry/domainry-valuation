@@ -30,7 +30,7 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discover fixtures: %v", err)
 	}
-	if got, want := len(fixturePaths), 16; got != want {
+	if got, want := len(fixturePaths), 18; got != want {
 		t.Fatalf("fixture count = %d, want %d", got, want)
 	}
 	workspaceAdmin, ok := model.Roles["workspace_admin"]
@@ -135,6 +135,10 @@ func TestAgentDefinitionsPreserveGatewayBoundary(t *testing.T) {
 	bindings, ok := gatewayAgent.Config["interactive_evidence_bindings"].(map[string]any)
 	if !ok || bindings["version"] != 1 {
 		t.Fatalf("gateway Agent has no versioned server-derived evidence bindings: %#v", gatewayAgent.Config)
+	}
+	bindingsJSON, err := json.Marshal(bindings)
+	if err != nil || !strings.Contains(string(bindingsJSON), `"object_key":"security_brief"`) {
+		t.Fatalf("gateway Agent does not bind hostile-record answers to server evidence: %s err=%v", bindingsJSON, err)
 	}
 	schemaJSON, err := json.Marshal(gatewayAgent.InteractiveOutputSchema)
 	if err != nil || !strings.Contains(string(schemaJSON), `"approved"`) || !strings.Contains(string(schemaJSON), `"released"`) || !strings.Contains(string(schemaJSON), `"acknowledged"`) {

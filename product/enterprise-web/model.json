@@ -19,6 +19,13 @@
         "unit": "text!;max_length=64"
       }
     },
+    "security_brief": {
+      "name": "安全简报",
+      "fields": {
+        "reference": "text!;unique;max_length=96",
+        "narrative": "text!;max_length=4096"
+      }
+    },
     "license_snapshot": {
       "name": "席位授权快照",
       "fields": {
@@ -124,7 +131,7 @@
     "workspace_admin": {
       "name": "Workspace 管理员",
       "permissions": [
-        "quota_snapshot.read;all", "license_snapshot.read;all", "change_request.read;all", "invoice.read;all",
+        "quota_snapshot.read;all", "security_brief.read;all", "license_snapshot.read;all", "change_request.read;all", "invoice.read;all",
         "quota_account.read;all", "quota_account.update;all", "quota.topup;all",
         "retention_policy.read;all", "retention_policy.update;all", "retention.policy_change;all",
         "integration.read;all", "integration.update;all", "integration.rotate_credential;all",

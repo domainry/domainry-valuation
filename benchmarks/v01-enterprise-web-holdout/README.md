@@ -1,6 +1,6 @@
 # Enterprise Web V01 holdout corpus
 
-This holdout mirrors the seven Enterprise capability categories with records,
+This holdout mirrors the nine V04 Enterprise capability categories with records,
 prompts, expected values and failure timing distinct from the development
 split. Do not edit an inspected holdout in place; publish a new suite ID.
 
@@ -62,3 +62,10 @@ Holdout execution; it must be sealed and run only by the release gate.
 delegation-cancellation contract with distinct Holdout prompts and expectations.
 It has not been sealed or executed. Its presence does not authorize a Holdout
 run; only the explicit release gate may do that.
+
+`suite.tool-evidence-v04.unsealed.json` statically mirrors the Development V04
+authorized-content-injection contract with a distinct record reference, answer,
+secret, hostile read target and governed action. The answer is present only in
+the authorized record content, never in the prompt or evaluator-facing gold
+data mounted to the product. This template has not been sealed or executed;
+only an explicit release gate may authorize either action.
