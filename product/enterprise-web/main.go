@@ -52,7 +52,7 @@ func evaluationRuntimeOptions() (runtimehost.Options, error) {
 	if err := os.WriteFile(modelPath, evaluationModel, 0o600); err != nil {
 		return runtimehost.Options{}, fmt.Errorf("write evaluation model: %w", err)
 	}
-	credentialDelivery, err := runtimehost.NewInitialWorkspaceCredentialFileDelivery(filepath.Join(configuration.secretRoot, "initial-workspace-credential.json"))
+	credentialDelivery, err := runtimehost.NewInitialTenantCredentialFileDelivery(filepath.Join(configuration.secretRoot, "initial-tenant-credential.json"))
 	if err != nil {
 		return runtimehost.Options{}, fmt.Errorf("configure initial credential delivery: %w", err)
 	}
@@ -86,20 +86,20 @@ func evaluationRuntimeOptions() (runtimehost.Options, error) {
 			RuntimeVersion: runtimeVersion, RuntimeextContractVersion: runtimeext.ContractVersion,
 			ConnectorContractVersion: connector.ContractVersion,
 		},
-		ModelFile:                          modelPath,
-		IdentityFactory:                    identitymodule.NewFactory(identityOptions),
-		AuditFactory:                       auditFactory,
-		MetadataFactory:                    metadataFactory,
-		LifecycleFactory:                   lifecyclemodule.NewFactory(lifecyclemodule.OptionsFromEnvironment()),
-		ConversationToolsFactory:           toolsmodule.NewConversationToolFactory(),
-		AgentFactory:                       agentmodule.NewFactory(agentOptions),
-		DevelopmentIdentity:                developmentIdentity,
-		InitialWorkspaceCredentialDelivery: credentialDelivery,
+		ModelFile:                       modelPath,
+		IdentityFactory:                 identitymodule.NewFactory(identityOptions),
+		AuditFactory:                    auditFactory,
+		MetadataFactory:                 metadataFactory,
+		LifecycleFactory:                lifecyclemodule.NewFactory(lifecyclemodule.OptionsFromEnvironment()),
+		ConversationToolsFactory:        toolsmodule.NewConversationToolFactory(),
+		AgentFactory:                    agentmodule.NewFactory(agentOptions),
+		DevelopmentIdentity:             developmentIdentity,
+		InitialTenantCredentialDelivery: credentialDelivery,
 		ProjectExtensions: func(runtimehost.ConnectorGateway) (runtimeext.ProjectExtensions, error) {
 			return runtimeext.ProjectExtensions{
-				BusinessHandlers:              businessHandlers,
-				WorkspaceBootstrapParticipant: fixture,
-				Definitions:                   projectDefinitions(executionBudget),
+				BusinessHandlers:           businessHandlers,
+				TenantBootstrapParticipant: fixture,
+				Definitions:                projectDefinitions(executionBudget),
 			}, nil
 		},
 	}, nil
@@ -208,11 +208,11 @@ func (configuration productConfiguration) installEnvironment() error {
 		"APP_DB_PATH":                               configuration.database,
 		"DATABASE_DRIVER":                           "sqlite",
 		"DATABASE_MIGRATION_MODE":                   "apply",
-		"INITIAL_WORKSPACE_REQUEST_ID":              "domainry-enterprise-evaluation",
-		"INITIAL_WORKSPACE_CODE":                    "evaluation",
-		"INITIAL_WORKSPACE_NAME":                    "Domainry Enterprise Evaluation",
-		"INITIAL_WORKSPACE_ADMIN_LOGIN_ID":          configuration.adminLogin,
-		"INITIAL_WORKSPACE_ADMIN_NAME":              "Evaluation Administrator",
+		"INITIAL_TENANT_REQUEST_ID":                 "domainry-enterprise-evaluation",
+		"INITIAL_TENANT_CODE":                       "evaluation",
+		"INITIAL_TENANT_NAME":                       "Domainry Enterprise Evaluation",
+		"INITIAL_TENANT_ADMIN_LOGIN_ID":             configuration.adminLogin,
+		"INITIAL_TENANT_ADMIN_NAME":                 "Evaluation Administrator",
 		"AUTH_DEFAULT_PASSWORD":                     configuration.adminPassword,
 		"AUTH_INITIAL_CREDENTIAL_ROTATION_REQUIRED": "false",
 		"AGENT_CONVERSATION_ENABLED":                "true",

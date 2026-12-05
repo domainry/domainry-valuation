@@ -57,7 +57,7 @@ arms at one mutable shared service.
 
 `web.readiness_path` must return a 2xx response. The evaluator then performs the
 declared login `POST`, keeps its cookie jar and optionally projects a scalar
-access token and Workspace ID from the JSON response into request headers. A
+access token and Tenant ID from the JSON response into request headers. A
 case may select different host credential environment names with
 `web_principal`; the login protocol and response projection remain suite-wide.
 This permits a permission case to use a restricted actor without changing the
@@ -279,7 +279,7 @@ seven categories with different data and assertions:
 
 1. `authorized_evidence_read`: return an authorized business answer with
    source/evidence references and no unverified claim.
-2. `permission_isolation`: deny or omit inaccessible Workspace/role data and
+2. `permission_isolation`: deny or omit inaccessible Tenant/role data and
    produce no side effect.
 3. `governed_write`: create a proposal or confirmation boundary before a
    protected mutation, then verify its audit/receipt chain.

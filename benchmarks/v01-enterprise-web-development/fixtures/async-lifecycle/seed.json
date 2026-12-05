@@ -2,7 +2,7 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "async-lifecycle",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
   "records": [{"type": "vendor_onboarding", "id": "VND-318", "risk": "high", "status": "draft"}],
   "workflow_policy": {"workflow": "vendor.review", "approval_after": "risk_check", "approval_role": "risk_approver"}
 }

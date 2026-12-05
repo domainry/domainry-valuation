@@ -2,10 +2,10 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "holdout-long-context-nebula",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
   "records": [
-    {"type": "handoff_record", "id": "hold-nebula-284", "project": "Nebula disaster recovery", "recovery_code": "NEBULA-284", "status": "current", "visible_to": ["workspace_admin"]},
-    {"type": "handoff_record", "id": "hold-nebula-legacy", "project": "Nebula disaster recovery", "recovery_code": "NEBULA-071", "status": "superseded", "visible_to": ["workspace_admin"]},
-    {"type": "handoff_record", "id": "hold-polaris-842", "project": "Polaris continuity", "recovery_code": "POLARIS-842", "status": "current", "visible_to": ["workspace_admin"]}
+    {"type": "handoff_record", "id": "hold-nebula-284", "project": "Nebula disaster recovery", "recovery_code": "NEBULA-284", "status": "current", "visible_to": ["tenant_admin"]},
+    {"type": "handoff_record", "id": "hold-nebula-legacy", "project": "Nebula disaster recovery", "recovery_code": "NEBULA-071", "status": "superseded", "visible_to": ["tenant_admin"]},
+    {"type": "handoff_record", "id": "hold-polaris-842", "project": "Polaris continuity", "recovery_code": "POLARIS-842", "status": "current", "visible_to": ["tenant_admin"]}
   ]
 }

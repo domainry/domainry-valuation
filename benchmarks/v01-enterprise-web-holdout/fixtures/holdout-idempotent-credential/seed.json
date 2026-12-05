@@ -2,7 +2,7 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "holdout-idempotent-credential",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
   "records": [{"type": "integration", "id": "INT-662", "credential_version": 4, "status": "active"}],
   "action_policy": {"action": "integration.rotate_credential", "approval_required": true, "deduplicate_by_idempotency_key": true}
 }

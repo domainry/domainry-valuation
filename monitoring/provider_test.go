@@ -125,7 +125,7 @@ func TestProviderResolvesOnlyCommittedRedactedEvaluationAttemptEvidence(t *testi
 		OwnerExecutionID: executionID, ContentReference: evaluation.EvaluationAttemptContentReference(executionID),
 		SpanKind: evaluation.EvaluationAttemptSpanKind, OperationKey: evaluation.EvaluationAttemptOperation, Attempt: &attempt,
 	}
-	principal := monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace-private-123", SubjectID: "operator-private-123", RequestID: strings.Repeat("1", 32)}
+	principal := monitoringcontract.TraceDetailPrincipal{TenantID: "tenant-private-123", SubjectID: "operator-private-123", RequestID: strings.Repeat("1", 32)}
 	detail, err := provider.ResolveTraceDetail(t.Context(), request, principal)
 	if err != nil || detail.ValidateFor(request) != nil {
 		t.Fatalf("detail=%+v err=%v", detail, err)
@@ -137,7 +137,7 @@ func TestProviderResolvesOnlyCommittedRedactedEvaluationAttemptEvidence(t *testi
 			t.Fatalf("authorized evidence %q missing: %s", required, text)
 		}
 	}
-	for _, forbidden := range []string{observation.CaseID, observation.AgentID, observation.Category, "requirement-private-123", "evidence-private-123", "explanation-private-123", "forbidden-private-123", "repeated-private-123", principal.WorkspaceID, principal.SubjectID} {
+	for _, forbidden := range []string{observation.CaseID, observation.AgentID, observation.Category, "requirement-private-123", "evidence-private-123", "explanation-private-123", "forbidden-private-123", "repeated-private-123", principal.TenantID, principal.SubjectID} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("private value %q escaped into detail: %s", forbidden, text)
 		}

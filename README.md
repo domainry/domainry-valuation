@@ -41,7 +41,7 @@ embedding host retains the source-owned `monitoring.State`, its Provider can
 resolve the selector to a bounded summary of outcome, counts, usage, cost, and
 timing. Case, Agent, suite, requirement/effect identities, prompts, responses,
 credentials, paths, verifier explanations, and model-tape content are always
-redacted. This is installation-scoped evaluator evidence, not Workspace data;
+redacted. This is installation-scoped evaluator evidence, not Tenant data;
 the Monitor host still enforces permission, all-scope authorization, and Audit
 before it returns the detail.
 

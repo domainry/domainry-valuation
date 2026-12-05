@@ -53,7 +53,7 @@ func TestEvaluationRunMonitorPublishesRealStateAndResolvesCommittedAttempt(t *te
 		ContentReference: evaluation.EvaluationAttemptContentReference(executionID), SpanKind: evaluation.EvaluationAttemptSpanKind,
 		OperationKey: evaluation.EvaluationAttemptOperation, Attempt: &attempt,
 	}
-	detail, err := client.ResolveTraceDetail(t.Context(), request, monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace", SubjectID: "operator", RequestID: strings.Repeat("1", 32)})
+	detail, err := client.ResolveTraceDetail(t.Context(), request, monitoringcontract.TraceDetailPrincipal{TenantID: "tenant", SubjectID: "operator", RequestID: strings.Repeat("1", 32)})
 	if err != nil || detail.ValidateFor(request) != nil || !detail.Redacted {
 		t.Fatalf("detail=%+v err=%v", detail, err)
 	}

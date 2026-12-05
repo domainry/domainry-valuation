@@ -2348,8 +2348,8 @@
       "token_path": "access_token",
       "token_header": "Authorization",
       "token_prefix": "Bearer ",
-      "workspace_header": "X-Workspace-ID",
-      "workspace_path": "workspace_id"
+      "tenant_header": "X-Tenant-ID",
+      "tenant_path": "tenant_id"
     }
   },
   "gates": {

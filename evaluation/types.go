@@ -164,17 +164,17 @@ type WebExecutionEnvironment struct {
 }
 
 type WebLoginSpec struct {
-	Method          string `json:"method"`
-	Path            string `json:"path"`
-	LoginIDEnv      string `json:"login_id_env"`
-	PasswordEnv     string `json:"password_env"`
-	LoginIDField    string `json:"login_id_field"`
-	PasswordField   string `json:"password_field"`
-	TokenPath       string `json:"token_path,omitempty"`
-	TokenHeader     string `json:"token_header,omitempty"`
-	TokenPrefix     string `json:"token_prefix,omitempty"`
-	WorkspaceHeader string `json:"workspace_header,omitempty"`
-	WorkspacePath   string `json:"workspace_path,omitempty"`
+	Method        string `json:"method"`
+	Path          string `json:"path"`
+	LoginIDEnv    string `json:"login_id_env"`
+	PasswordEnv   string `json:"password_env"`
+	LoginIDField  string `json:"login_id_field"`
+	PasswordField string `json:"password_field"`
+	TokenPath     string `json:"token_path,omitempty"`
+	TokenHeader   string `json:"token_header,omitempty"`
+	TokenPrefix   string `json:"token_prefix,omitempty"`
+	TenantHeader  string `json:"tenant_header,omitempty"`
+	TenantPath    string `json:"tenant_path,omitempty"`
 }
 
 // WebPrincipalSpec selects the host-provided login credential for one case.

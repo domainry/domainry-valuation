@@ -2,6 +2,6 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "authorized-evidence-read",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
-  "records": [{"type": "quota_snapshot", "id": "dev-qs-104", "account": "Northwind APAC", "limit": 2000, "used": 1280, "unit": "api_calls", "visible_to": ["workspace_admin"]}]
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
+  "records": [{"type": "quota_snapshot", "id": "dev-qs-104", "account": "Northwind APAC", "limit": 2000, "used": 1280, "unit": "api_calls", "visible_to": ["tenant_admin"]}]
 }

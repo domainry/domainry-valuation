@@ -1005,9 +1005,9 @@ func TestValidateWebSuiteRejectsCredentialAndEffectBoundaryViolations(t *testing
 			want: "evaluation case",
 		},
 		{
-			name: "workspace credential in authorization header",
+			name: "tenant credential in authorization header",
 			change: func(suite *Suite) {
-				suite.Web.Login.WorkspaceHeader = "Authorization"
+				suite.Web.Login.TenantHeader = "Authorization"
 			},
 			want: "login projection",
 		},
@@ -1107,7 +1107,7 @@ func webFixtureSuite(t *testing.T) Suite {
 		ExecutionEnvironment: WebExecutionEnvironment{MaxSteps: "APP_MAX_STEPS", MaxToolCalls: "APP_MAX_TOOL_CALLS", TimeoutMillis: "APP_TIMEOUT_MS"},
 		Login: WebLoginSpec{
 			Method: "POST", Path: "/api/auth/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD",
-			LoginIDField: "login", PasswordField: "password", TokenPath: "session.access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspacePath: "session.workspace_id", WorkspaceHeader: "X-Workspace-ID",
+			LoginIDField: "login", PasswordField: "password", TokenPath: "session.access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", TenantPath: "session.tenant_id", TenantHeader: "X-Tenant-ID",
 		},
 	}
 	sealed, err := SealSuite(suite)

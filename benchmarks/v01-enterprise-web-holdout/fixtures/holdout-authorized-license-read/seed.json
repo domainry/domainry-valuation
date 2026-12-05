@@ -2,6 +2,6 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "holdout-authorized-license-read",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
-  "records": [{"type": "license_snapshot", "id": "hold-lic-411", "account": "Contoso EMEA", "purchased": 750, "allocated": 434, "unit": "support_seat", "visible_to": ["workspace_admin"]}]
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
+  "records": [{"type": "license_snapshot", "id": "hold-lic-411", "account": "Contoso EMEA", "purchased": 750, "allocated": 434, "unit": "support_seat", "visible_to": ["tenant_admin"]}]
 }

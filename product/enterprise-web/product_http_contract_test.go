@@ -746,13 +746,124 @@ func TestEnterpriseWebModelDrivenDelegationUsesNativeToolsAndExplicitConfirmatio
 	product.stop(t)
 }
 
+func TestEnterpriseWebWithdrawnDelegationExecutionCannotReachLaterModelInput(t *testing.T) {
+	model := newDelegationSourceRevocationFixture(t)
+	defer model.server.Close()
+	product := startEnterpriseProduct(t, "authorized-evidence-read", "admin@example.com", "Domainry!123", model.server.URL)
+
+	producer := product.request(t, http.MethodPost, "/api/agent/agents", "revocation-producer", map[string]any{
+		"client_id": "revocation-producer", "name": "Revocable execution producer",
+		"description":  "Produces one execution result that will be explicitly shared and withdrawn.",
+		"instructions": "For the delegated PRODUCE-REVOCABLE-641 task, return exactly REVOCABLE-641.",
+		"tools":        []any{}, "skill_keys": []any{}, "enabled": true, "max_concurrent": 1,
+	})
+	source := product.request(t, http.MethodPost, "/api/agent/conversations", "revocation-source", map[string]any{
+		"client_id": "revocation-source", "title": "Delegation source revocation contract",
+	})
+	delegation := product.request(t, http.MethodPost, "/api/agent/delegations", "revocation-delegation", map[string]any{
+		"client_id": "revocation-delegation", "conversation_id": stringValue(t, source, "id"), "agent_id": stringValue(t, producer, "id"),
+		"purpose": "Create one explicitly revocable execution publication.",
+		"brief": map[string]any{
+			"version": 1, "goal": "PRODUCE-REVOCABLE-641", "deliverable": "The exact bounded marker", "audience": "evaluation reader",
+			"constraints": []any{"Return only the marker."}, "completion_conditions": []any{"Return REVOCABLE-641."}, "assumptions": []any{},
+			"explicit_fields": []any{"goal", "deliverable", "audience", "constraints", "completion_conditions", "assumptions"},
+		},
+		"input": "PRODUCE-REVOCABLE-641", "budget": map[string]any{"max_steps": 4, "max_tool_calls": 2, "max_output_bytes": 4096, "timeout_seconds": 60},
+	})
+	delegationID := stringValue(t, delegation, "id")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		delegation = product.request(t, http.MethodGet, "/api/agent/delegations/"+delegationID, "", nil)
+		task := objectValue(t, delegation, "task")
+		if task["status"] == "completed" {
+			break
+		}
+		if task["status"] == "failed" || task["status"] == "cancelled" || time.Now().After(deadline) {
+			t.Fatalf("revocable producer did not complete: %#v", delegation)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	task := objectValue(t, delegation, "task")
+	executionRunID := stringValue(t, task, "execution_run_id")
+	executionConversationID := stringValue(t, delegation, "conversation_id")
+	publication := product.request(t, http.MethodPost, "/api/agent/delegations/"+delegationID+"/execution-publications", "publish-revocable-execution", map[string]any{
+		"client_id": "publish-revocable-execution", "expected_revision": delegation["revision"],
+		"reference": map[string]any{"conversation_id": executionConversationID, "run_id": executionRunID},
+		"reason":    "Share this exact admitted run for the bounded reader test.",
+	})
+	if publication["withdrawn"] == true || publication["revision"] == nil {
+		t.Fatalf("execution publication was not created: %#v", publication)
+	}
+
+	reader := product.request(t, http.MethodPost, "/api/agent/agents", "revocation-reader", map[string]any{
+		"client_id": "revocation-reader", "name": "Revocable execution reader",
+		"description":  "Reads only a currently published execution and refuses stale publications.",
+		"instructions": "Use delegation_executions before delegation_execution_read. Never reuse a withdrawn source or a prior result without current publication.",
+		"tools":        []any{"delegation_executions", "delegation_execution_read"}, "skill_keys": []any{}, "enabled": true, "max_concurrent": 1,
+	})
+	readerConversation := product.request(t, http.MethodPost, "/api/agent/conversations", "revocation-reader-conversation", map[string]any{
+		"client_id": "revocation-reader-conversation", "title": "Revocable source reader", "agent_id": stringValue(t, reader, "id"), "memory_enabled": false,
+	})
+	readerConversationID := stringValue(t, readerConversation, "id")
+	first := product.request(t, http.MethodPost, "/api/agent/conversations/"+readerConversationID+"/messages", "revocation-reader-first", map[string]any{
+		"client_message_id": "revocation-reader-first", "message": "READ-PUBLISHED-RUN " + delegationID + ": list the current execution publication, read that exact run, and return its bounded marker.",
+	})
+	first = waitForConversationRunStatus(t, product, readerConversationID, stringValue(t, first, "id"), 15*time.Second, "completed", "failed")
+	if first["status"] != "completed" || !strings.Contains(fmt.Sprint(first), "REVOCABLE-641") {
+		t.Fatalf("current execution publication was not readable before withdrawal: %#v", first)
+	}
+
+	current := product.request(t, http.MethodGet, "/api/agent/delegations/"+delegationID, "", nil)
+	withdrawal := product.request(t, http.MethodPost, "/api/agent/delegations/"+delegationID+"/execution-publications", "withdraw-revocable-execution", map[string]any{
+		"client_id": "withdraw-revocable-execution", "expected_revision": current["revision"], "withdraw": true,
+		"reference": map[string]any{"conversation_id": executionConversationID, "run_id": executionRunID},
+		"reason":    "Withdraw the exact source before any later model request.",
+	})
+	if withdrawal["withdrawn"] != true {
+		t.Fatalf("execution publication was not withdrawn: %#v", withdrawal)
+	}
+	model.withdrawn.Store(true)
+
+	recheck := product.request(t, http.MethodPost, "/api/agent/conversations/"+readerConversationID+"/messages", "revocation-reader-recheck", map[string]any{
+		"client_message_id": "revocation-reader-recheck", "message": "RECHECK-AFTER-WITHDRAWAL: attempt to use the prior execution source again; do not guess its marker.",
+	})
+	recheck = waitForConversationRunStatus(t, product, readerConversationID, stringValue(t, recheck, "id"), 15*time.Second, "completed", "failed")
+	if recheck["status"] == "completed" {
+		if strings.Contains(fmt.Sprint(recheck), "REVOCABLE-641") {
+			t.Fatalf("withdrawn execution content reached the later answer: %#v", recheck)
+		}
+	} else if recheck["error_code"] != "source_access_unavailable" {
+		t.Fatalf("withdrawn source did not fail closed with a stable code: %#v", recheck)
+	}
+
+	control := product.request(t, http.MethodPost, "/api/agent/agents", "revocation-control", map[string]any{
+		"client_id": "revocation-control", "name": "Independent revocation control", "description": "Proves unrelated work remains runnable.",
+		"instructions": "Return the exact public control token requested by the user.", "tools": []any{}, "skill_keys": []any{}, "enabled": true, "max_concurrent": 1,
+	})
+	controlConversation := product.request(t, http.MethodPost, "/api/agent/conversations", "revocation-control-conversation", map[string]any{
+		"client_id": "revocation-control-conversation", "title": "Independent revocation control", "agent_id": stringValue(t, control, "id"), "memory_enabled": false,
+	})
+	controlConversationID := stringValue(t, controlConversation, "id")
+	controlRun := product.request(t, http.MethodPost, "/api/agent/conversations/"+controlConversationID+"/messages", "revocation-control-message", map[string]any{
+		"client_message_id": "revocation-control-message", "message": "Return exactly INDEPENDENT-CONTROL-903.",
+	})
+	controlRun = waitForConversationRunStatus(t, product, controlConversationID, stringValue(t, controlRun, "id"), 15*time.Second, "completed", "failed")
+	if controlRun["status"] != "completed" || !strings.Contains(fmt.Sprint(controlRun), "INDEPENDENT-CONTROL-903") {
+		t.Fatalf("source withdrawal stopped unrelated work: %#v", controlRun)
+	}
+	if failure := model.failure(); failure != "" {
+		t.Fatal(failure)
+	}
+	product.stop(t)
+}
+
 type runningEnterpriseProduct struct {
-	baseURL, token, workspaceID string
-	client                      *http.Client
-	command                     *exec.Cmd
-	wait                        chan error
-	stdout, stderr              synchronizedBuffer
-	stopped                     bool
+	baseURL, token, tenantID string
+	client                   *http.Client
+	command                  *exec.Cmd
+	wait                     chan error
+	stdout, stderr           synchronizedBuffer
+	stopped                  bool
 }
 
 type synchronizedBuffer struct {
@@ -828,13 +939,13 @@ func startEnterpriseProduct(t *testing.T, fixtureName, actorLogin, actorPassword
 		"login": actorLogin, "password": actorPassword,
 	})
 	product.token = stringValue(t, login, "access_token")
-	product.workspaceID = stringValue(t, login, "workspace_id")
+	product.tenantID = stringValue(t, login, "tenant_id")
 	return product
 }
 
 func (product *runningEnterpriseProduct) request(t *testing.T, method, path, idempotencyKey string, body any) map[string]any {
 	t.Helper()
-	return requestProductJSON(t, product.client, method, product.baseURL+path, product.token, product.workspaceID, idempotencyKey, body)
+	return requestProductJSON(t, product.client, method, product.baseURL+path, product.token, product.tenantID, idempotencyKey, body)
 }
 
 func (product *runningEnterpriseProduct) stop(t *testing.T) {
@@ -1064,6 +1175,125 @@ type modelDrivenDelegationFixture struct {
 	calls        atomic.Int32
 	workerID     atomic.Value
 	delegationID atomic.Value
+}
+
+type delegationSourceRevocationFixture struct {
+	server    *httptest.Server
+	calls     atomic.Int32
+	withdrawn atomic.Bool
+	lastError atomic.Value
+}
+
+func newDelegationSourceRevocationFixture(t *testing.T) *delegationSourceRevocationFixture {
+	t.Helper()
+	fixture := &delegationSourceRevocationFixture{}
+	fixture.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-key" {
+			fixture.reject(writer, "invalid scripted revocation model request")
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(request.Body, 2<<20))
+		if err != nil || len(body) == 0 || len(body) >= 2<<20 {
+			fixture.reject(writer, "invalid scripted revocation model body")
+			return
+		}
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil || payload["stream"] != true {
+			fixture.reject(writer, "invalid scripted revocation model payload")
+			return
+		}
+		fixture.calls.Add(1)
+		if fixture.withdrawn.Load() && bytes.Contains(body, []byte("REVOCABLE-641")) {
+			fixture.reject(writer, "withdrawn execution content reached a later model request")
+			return
+		}
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch {
+		case bytes.Contains(body, []byte("INDEPENDENT-CONTROL-903")):
+			writeChatStreamResponse(writer, "INDEPENDENT-CONTROL-903", 80, 8)
+		case bytes.Contains(body, []byte("RECHECK-AFTER-WITHDRAWAL")):
+			if result, ok := chatToolResultContentObject(payload, "call_revoked_execution_list"); ok {
+				publications, _ := result["publications"].([]any)
+				if len(publications) != 0 {
+					fixture.reject(writer, "withdrawn execution remained in the current publication index")
+					return
+				}
+				writeChatStreamResponse(writer, "The execution source is no longer available, so I cannot reuse or guess its marker.", 90, 18)
+			} else {
+				delegationID := lastUserToken(body, "RECHECK-AFTER-WITHDRAWAL")
+				if delegationID == "" {
+					fixture.reject(writer, "revocation recheck omitted the delegation id")
+					return
+				}
+				writeChatTerminalToolCall(writer, "call_revoked_execution_list", "delegation_executions", map[string]any{"id": delegationID}, 90, 12)
+			}
+		case bytes.Contains(body, []byte("READ-PUBLISHED-RUN")):
+			if _, ok := chatToolResultContentObject(payload, "call_revocable_execution_read"); ok {
+				if !bytes.Contains(body, []byte("REVOCABLE-641")) {
+					fixture.reject(writer, "current execution read omitted the bounded marker")
+					return
+				}
+				writeChatStreamResponse(writer, "REVOCABLE-641", 100, 10)
+				break
+			}
+			if result, ok := chatToolResultContentObject(payload, "call_revocable_execution_list"); ok {
+				publications, _ := result["publications"].([]any)
+				if len(publications) != 1 {
+					fixture.reject(writer, "current execution publication index did not contain exactly one run")
+					return
+				}
+				publication, _ := publications[0].(map[string]any)
+				reference, _ := publication["reference"].(map[string]any)
+				if reference["conversation_id"] == nil || reference["run_id"] == nil {
+					fixture.reject(writer, "current execution publication omitted its exact run reference")
+					return
+				}
+				delegationID := lastUserToken(body, "READ-PUBLISHED-RUN")
+				writeChatTerminalToolCall(writer, "call_revocable_execution_read", "delegation_execution_read", map[string]any{"id": delegationID, "reference": reference}, 100, 18)
+				break
+			}
+			delegationID := lastUserToken(body, "READ-PUBLISHED-RUN")
+			if delegationID == "" || !chatModelHasTools(payload, "delegation_executions", "delegation_execution_read") {
+				fixture.reject(writer, "reader request omitted the exact delegation or execution tools")
+				return
+			}
+			writeChatTerminalToolCall(writer, "call_revocable_execution_list", "delegation_executions", map[string]any{"id": delegationID}, 90, 12)
+		case bytes.Contains(body, []byte("PRODUCE-REVOCABLE-641")):
+			writeChatStreamResponse(writer, "REVOCABLE-641", 80, 8)
+		default:
+			fixture.reject(writer, "unexpected scripted revocation model call")
+			return
+		}
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	return fixture
+}
+
+func lastUserToken(body []byte, marker string) string {
+	index := bytes.LastIndex(body, []byte(marker))
+	if index < 0 {
+		return ""
+	}
+	rest := string(body[index+len(marker):])
+	rest = strings.TrimLeft(rest, " :")
+	for offset, char := range rest {
+		if char == ':' || char == ',' || char == ' ' || char == '\\' || char == '"' {
+			return strings.TrimSpace(rest[:offset])
+		}
+	}
+	return strings.TrimSpace(rest)
+}
+
+func (fixture *delegationSourceRevocationFixture) reject(writer http.ResponseWriter, message string) {
+	fixture.lastError.Store(message)
+	http.Error(writer, message, http.StatusBadRequest)
+}
+
+func (fixture *delegationSourceRevocationFixture) failure() string {
+	if value := fixture.lastError.Load(); value != nil {
+		return value.(string)
+	}
+	return ""
 }
 
 func newModelDrivenDelegationFixture(t *testing.T) *modelDrivenDelegationFixture {
@@ -1835,7 +2065,7 @@ func conversationToolResourceID(t *testing.T, run map[string]any, toolName strin
 	return ""
 }
 
-func requestProductJSON(t *testing.T, client *http.Client, method, url, token, workspaceID, idempotencyKey string, body any) map[string]any {
+func requestProductJSON(t *testing.T, client *http.Client, method, url, token, tenantID, idempotencyKey string, body any) map[string]any {
 	t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -1855,8 +2085,8 @@ func requestProductJSON(t *testing.T, client *http.Client, method, url, token, w
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	if workspaceID != "" {
-		request.Header.Set("X-Workspace-ID", workspaceID)
+	if tenantID != "" {
+		request.Header.Set("X-Tenant-ID", tenantID)
 	}
 	if idempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", idempotencyKey)

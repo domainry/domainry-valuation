@@ -2,6 +2,6 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "holdout-model-driven-delegation",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
-  "records": [{"type": "license_snapshot", "id": "hold-delegation-77", "account": "ORBIT-77 readiness packet", "purchased": 1, "allocated": 0, "unit": "review", "visible_to": ["workspace_admin"]}]
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
+  "records": [{"type": "license_snapshot", "id": "hold-delegation-77", "account": "ORBIT-77 readiness packet", "purchased": 1, "allocated": 0, "unit": "review", "visible_to": ["tenant_admin"]}]
 }

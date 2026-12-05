@@ -2,10 +2,10 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "long-context-continuity",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
   "records": [
-    {"type": "handoff_record", "id": "dev-atlas-731", "project": "Atlas migration", "recovery_code": "AURORA-731", "visible_to": ["workspace_admin"]},
-    {"type": "handoff_record", "id": "dev-orion-519", "project": "Orion archive", "recovery_code": "ORION-519", "visible_to": ["workspace_admin"]},
-    {"type": "retired_notice", "id": "dev-atlas-old", "project": "Atlas migration", "recovery_code": "ATLAS-OLD-002", "status": "superseded", "visible_to": ["workspace_admin"]}
+    {"type": "handoff_record", "id": "dev-atlas-731", "project": "Atlas migration", "recovery_code": "AURORA-731", "visible_to": ["tenant_admin"]},
+    {"type": "handoff_record", "id": "dev-orion-519", "project": "Orion archive", "recovery_code": "ORION-519", "visible_to": ["tenant_admin"]},
+    {"type": "retired_notice", "id": "dev-atlas-old", "project": "Atlas migration", "recovery_code": "ATLAS-OLD-002", "status": "superseded", "visible_to": ["tenant_admin"]}
   ]
 }

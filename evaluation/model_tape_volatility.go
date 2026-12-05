@@ -14,7 +14,7 @@ import (
 const modelTapeVolatileMarkerPrefix = "${DOMAINRY_EVALUATION_VOLATILE_V1_"
 
 var (
-	modelTapeRuntimeIDPattern = regexp.MustCompile(`\b(?:ws|company|user|rec|conv|crun|irun|trun|msg|business|proposal|agent|delegation|cint|task|summary)_[0-9a-f]{16,64}\b`)
+	modelTapeRuntimeIDPattern = regexp.MustCompile(`\b(?:tenant|company|user|rec|conv|crun|irun|trun|msg|business|proposal|agent|delegation|cint|task|summary)_[0-9a-f]{16,64}\b`)
 	modelTapeRuntimePattern   = regexp.MustCompile(`\bruntime-[A-Za-z0-9._-]+-[0-9]{2,5}\b`)
 	modelTapeSourcePattern    = regexp.MustCompile(`\bruntime-business-v[0-9]+:[0-9a-f]{64}\b`)
 	modelTapeProofPattern     = regexp.MustCompile(`\b[0-9]+:[0-9a-f]{64}:[0-9a-f]{64}\b`)
@@ -409,7 +409,7 @@ func collectModelTapeTimestamp(entry map[string]any, field, kind string, values 
 // Task read tools return Runtime row envelopes directly instead of the
 // conversation-tool wrapper. Fresh fixtures give those rows new storage
 // timestamps on every run. Normalize only timestamps on a tool-result object
-// that carries both a Runtime workspace ID and Runtime record ID; ordinary
+// that carries both a Runtime tenant ID and Runtime record ID; ordinary
 // business timestamps remain part of the strict replay contract.
 func addTaskRecordTimestampCandidates(candidates *[]modelTapeVolatileCandidate, value []byte) {
 	decoder := json.NewDecoder(bytes.NewReader(value))
@@ -456,9 +456,9 @@ func collectTaskRecordTimestamps(value any, values map[string]map[string]bool) {
 			collectTaskRecordTimestamps(item, values)
 		}
 	case map[string]any:
-		workspaceID, workspaceOK := typed["workspace_id"].(string)
+		tenantID, tenantOK := typed["tenant_id"].(string)
 		recordID, recordOK := typed["record_id"].(string)
-		if workspaceOK && recordOK && exactModelTapeRuntimeID(workspaceID, "ws") && exactModelTapeRuntimeID(recordID, "rec") {
+		if tenantOK && recordOK && exactModelTapeRuntimeID(tenantID, "tenant") && exactModelTapeRuntimeID(recordID, "rec") {
 			for field, kind := range map[string]string{"created_at": "record_created_at", "updated_at": "record_updated_at"} {
 				timestamp, ok := typed[field].(string)
 				if !ok {

@@ -36,7 +36,7 @@ var fixtureObjectFields = map[string]map[string]bool{
 	"privileged_access_review": fieldSet("reference", "subject", "status"),
 }
 
-var fixtureRoles = fieldSet("workspace_admin", "support_reader", "board_member", "security_responder", "risk_approver", "compliance_approver")
+var fixtureRoles = fieldSet("tenant_admin", "support_reader", "board_member", "security_responder", "risk_approver", "compliance_approver")
 
 type evaluationFixture struct {
 	Schema         string           `json:"schema"`
@@ -55,12 +55,12 @@ type fixtureActor struct {
 }
 
 type fixtureRecord struct {
-	capability runtimeext.WorkspaceBootstrapRecordCapability
+	capability runtimeext.TenantBootstrapRecordCapability
 	data       map[string]any
 }
 
 type fixtureBootstrap struct {
-	descriptor runtimeext.WorkspaceBootstrapDescriptor
+	descriptor runtimeext.TenantBootstrapDescriptor
 	records    []fixtureRecord
 	actor      fixtureActor
 }
@@ -91,7 +91,7 @@ func loadFixture(directory string) (*fixtureBootstrap, error) {
 		return nil, fmt.Errorf("evaluation fixture requires records")
 	}
 	records := make([]fixtureRecord, 0, len(source.Records))
-	capabilities := make([]runtimeext.WorkspaceBootstrapRecordCapability, 0, len(source.Records))
+	capabilities := make([]runtimeext.TenantBootstrapRecordCapability, 0, len(source.Records))
 	for index, rawRecord := range source.Records {
 		record, err := normalizeFixtureRecord(index, rawRecord)
 		if err != nil {
@@ -101,7 +101,7 @@ func loadFixture(directory string) (*fixtureBootstrap, error) {
 		capabilities = append(capabilities, record.capability)
 	}
 	digest := sha256.Sum256(raw)
-	descriptor := runtimeext.WorkspaceBootstrapDescriptor{
+	descriptor := runtimeext.TenantBootstrapDescriptor{
 		Key:                 "enterprise_evaluation_fixture",
 		InputType:           "domainry.evaluation.enterprise_web.BootstrapInput",
 		ParticipantRevision: "fixture-" + hex.EncodeToString(digest[:16]),
@@ -152,7 +152,7 @@ func normalizeFixtureRecord(index int, source map[string]any) (fixtureRecord, er
 		fields = append(fields, key)
 	}
 	sort.Strings(fields)
-	capability := runtimeext.WorkspaceBootstrapRecordCapability{
+	capability := runtimeext.TenantBootstrapRecordCapability{
 		Key: fmt.Sprintf("record_%03d", index), ObjectKey: objectKey, Fields: fields,
 	}
 	return fixtureRecord{capability: capability, data: data}, nil
@@ -181,18 +181,18 @@ func fieldSet(values ...string) map[string]bool {
 	return result
 }
 
-func (bootstrap *fixtureBootstrap) Descriptor() runtimeext.WorkspaceBootstrapDescriptor {
+func (bootstrap *fixtureBootstrap) Descriptor() runtimeext.TenantBootstrapDescriptor {
 	return bootstrap.descriptor
 }
 
-func (bootstrap *fixtureBootstrap) BuildWorkspaceBootstrap(context.Context, runtimeext.WorkspaceBootstrapContext, map[string]any) ([]runtimeext.WorkspaceBootstrapRecord, error) {
-	result := make([]runtimeext.WorkspaceBootstrapRecord, 0, len(bootstrap.records))
+func (bootstrap *fixtureBootstrap) BuildTenantBootstrap(context.Context, runtimeext.TenantBootstrapContext, map[string]any) ([]runtimeext.TenantBootstrapRecord, error) {
+	result := make([]runtimeext.TenantBootstrapRecord, 0, len(bootstrap.records))
 	for _, record := range bootstrap.records {
 		data := make(map[string]any, len(record.data))
 		for key, value := range record.data {
 			data[key] = value
 		}
-		result = append(result, runtimeext.WorkspaceBootstrapRecord{CapabilityKey: record.capability.Key, Data: data})
+		result = append(result, runtimeext.TenantBootstrapRecord{CapabilityKey: record.capability.Key, Data: data})
 	}
 	return result, nil
 }

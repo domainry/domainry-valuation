@@ -1,3 +1,3 @@
 package subjects
 
-type Subject struct{ WorkspaceID, UserID string }
+type Subject struct{ TenantID, UserID string }

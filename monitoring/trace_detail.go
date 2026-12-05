@@ -162,7 +162,7 @@ func evaluationTraceDetailSection(key, label string, value any) (monitoringcontr
 	return monitoringcontract.TraceDetailSection{
 		Key: key, Label: label, MediaType: monitoringcontract.TraceDetailMediaTypeJSON, Content: payload,
 		PayloadSHA256: hex.EncodeToString(digest[:]), OriginalBytes: originalBytes, Truncated: truncated,
-		RedactionLabels: []string{"workspace_identity", "case_identity", "agent_identity", "suite_identity", "prompt", "response", "credential", "workspace_path", "requirement_identity", "requirement_evidence", "verifier_explanation", "effect_identity", "model_tape"},
+		RedactionLabels: []string{"tenant_identity", "case_identity", "agent_identity", "suite_identity", "prompt", "response", "credential", "workspace_path", "requirement_identity", "requirement_evidence", "verifier_explanation", "effect_identity", "model_tape"},
 	}, nil
 }
 

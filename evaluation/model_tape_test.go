@@ -711,16 +711,16 @@ func TestModelTapeNormalizesOnlyAgentListRuntimeMetadata(t *testing.T) {
 
 func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
 	type runtimeMetadata struct {
-		manager, worker, user, workspace, conversation, run, child, delegation, task, runtime string
-		createdAt, startedAt, fingerprint                                                     string
+		manager, worker, user, tenant, conversation, run, child, delegation, task, runtime string
+		createdAt, startedAt, fingerprint                                                  string
 	}
 	recorded := runtimeMetadata{
-		manager: "agent_11111111111111111111111111111111", worker: "agent_22222222222222222222222222222222", user: "user_33333333333333333333333333333333", workspace: "ws_44444444444444444444444444444444",
+		manager: "agent_11111111111111111111111111111111", worker: "agent_22222222222222222222222222222222", user: "user_33333333333333333333333333333333", tenant: "tenant_44444444444444444444444444444444",
 		conversation: "conv_55555555555555555555555555555555", run: "crun_66666666666666666666666666666666", child: "conv_77777777777777777777777777777777", delegation: "delegation_88888888888888888888888888888888", task: "task_99999999999999999999999999999999", runtime: "runtime-record-12345",
 		createdAt: "2026-12-01T16:58:48.049Z", startedAt: "2026-12-01T16:58:48.049Z", fingerprint: strings.Repeat("4", 64),
 	}
 	replayed := runtimeMetadata{
-		manager: "agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", worker: "agent_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", user: "user_cccccccccccccccccccccccccccccccc", workspace: "ws_dddddddddddddddddddddddddddddddd",
+		manager: "agent_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", worker: "agent_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", user: "user_cccccccccccccccccccccccccccccccc", tenant: "tenant_dddddddddddddddddddddddddddddddd",
 		conversation: "conv_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", run: "crun_ffffffffffffffffffffffffffffffff", child: "conv_0123456789abcdef0123456789abcdef", delegation: "delegation_123456789abcdef0123456789abcdef0", task: "task_23456789abcdef0123456789abcdef01", runtime: "runtime-replay-23456",
 		createdAt: "2026-12-01T17:01:57.454Z", startedAt: "2026-12-01T17:01:57.453Z", fingerprint: strings.Repeat("d", 64),
 	}
@@ -734,7 +734,7 @@ func TestModelTapeNormalizesOnlyDelegationRuntimeMetadata(t *testing.T) {
 				"source_conversation_id": metadata.conversation, "source_run_id": metadata.run, "conversation_id": metadata.child,
 				"from_agent_id": metadata.manager, "to_agent_id": metadata.worker, "owner_user_id": metadata.user,
 				"created_at": metadata.createdAt, "updated_at": metadata.createdAt,
-				"assignments": []any{map[string]any{"task_id": metadata.task, "conversation_id": metadata.child, "created_at": metadata.createdAt, "execution_subject": map[string]any{"runtime_id": metadata.runtime, "user_id": metadata.user, "workspace_id": metadata.workspace}}},
+				"assignments": []any{map[string]any{"task_id": metadata.task, "conversation_id": metadata.child, "created_at": metadata.createdAt, "execution_subject": map[string]any{"runtime_id": metadata.runtime, "user_id": metadata.user, "tenant_id": metadata.tenant}}},
 				"task":        map[string]any{"id": metadata.task, "goal_progress": map[string]any{"updated_at": metadata.createdAt}},
 				"work_usage":  map[string]any{"started_at": metadata.startedAt},
 				"model":       map[string]any{"identity": map[string]any{"provider": "gateway", "protocol": "chat_completions", "model": "fixture-model", "fingerprint": metadata.fingerprint}},
@@ -863,10 +863,10 @@ func TestModelTapeNormalizesConversationSummaryRuntimeID(t *testing.T) {
 }
 
 func TestModelTapeNormalizesOnlyRuntimeTaskRowTimestamps(t *testing.T) {
-	requestBody := func(workspaceID, recordID, createdAt, businessReviewedAt string) []byte {
+	requestBody := func(tenantID, recordID, createdAt, businessReviewedAt string) []byte {
 		toolResult, err := json.Marshal(map[string]any{
 			"items": []any{map[string]any{
-				"id": 1, "workspace_id": workspaceID, "record_id": recordID,
+				"id": 1, "tenant_id": tenantID, "record_id": recordID,
 				"data":       map[string]any{"reference": "VND-318", "reviewed_at": businessReviewedAt},
 				"created_at": createdAt, "updated_at": createdAt,
 			}},
@@ -883,8 +883,8 @@ func TestModelTapeNormalizesOnlyRuntimeTaskRowTimestamps(t *testing.T) {
 		}
 		return request
 	}
-	recorded := requestBody("ws_11111111111111111111111111111111", "rec_22222222222222222222222222222222", "2026-12-01T11:40:05.377Z", "2026-10-05T08:00:00Z")
-	replayed := requestBody("ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2026-12-01T12:02:36.037Z", "2026-10-05T08:00:00Z")
+	recorded := requestBody("tenant_11111111111111111111111111111111", "rec_22222222222222222222222222222222", "2026-12-01T11:40:05.377Z", "2026-10-05T08:00:00Z")
+	replayed := requestBody("tenant_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2026-12-01T12:02:36.037Z", "2026-10-05T08:00:00Z")
 	normalizedRecorded, _, err := normalizeModelTapeRequest(recorded)
 	if err != nil {
 		t.Fatal(err)
@@ -896,7 +896,7 @@ func TestModelTapeNormalizesOnlyRuntimeTaskRowTimestamps(t *testing.T) {
 	if !bytes.Equal(normalizedRecorded, normalizedReplayed) || !bytes.Contains(normalizedRecorded, []byte(modelTapeVolatileMarkerPrefix+"RECORD_CREATED_AT_1}")) {
 		t.Fatalf("Runtime task row timestamps were not normalized\nrecord=%s\nreplay=%s", normalizedRecorded, normalizedReplayed)
 	}
-	driftedBusinessTime := requestBody("ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2026-12-01T12:02:36.037Z", "2026-10-06T08:00:00Z")
+	driftedBusinessTime := requestBody("tenant_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2026-12-01T12:02:36.037Z", "2026-10-06T08:00:00Z")
 	normalizedDrift, _, err := normalizeModelTapeRequest(driftedBusinessTime)
 	if err != nil {
 		t.Fatal(err)

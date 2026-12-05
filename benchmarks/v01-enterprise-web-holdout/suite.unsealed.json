@@ -206,7 +206,7 @@
     },
     "model_environment": {"provider": "DOMAINRY_EVALUATION_PRODUCT_MODEL_PROVIDER", "protocol": "DOMAINRY_EVALUATION_PRODUCT_MODEL_PROTOCOL", "model": "DOMAINRY_EVALUATION_PRODUCT_MODEL", "fingerprint": "DOMAINRY_EVALUATION_PRODUCT_MODEL_FINGERPRINT", "base_url": "DOMAINRY_EVALUATION_PRODUCT_MODEL_BASE_URL", "credential": "DOMAINRY_EVALUATION_PRODUCT_MODEL_API_KEY", "reasoning_effort": "DOMAINRY_EVALUATION_PRODUCT_REASONING", "context_tokens": "DOMAINRY_EVALUATION_PRODUCT_CONTEXT_TOKENS", "output_tokens": "DOMAINRY_EVALUATION_PRODUCT_OUTPUT_TOKENS"},
     "execution_environment": {"max_steps": "DOMAINRY_EVALUATION_PRODUCT_MAX_STEPS", "max_tool_calls": "DOMAINRY_EVALUATION_PRODUCT_MAX_TOOL_CALLS", "timeout_ms": "DOMAINRY_EVALUATION_PRODUCT_TIMEOUT_MS"},
-    "login": {"method": "POST", "path": "/api/auth/login", "login_id_env": "DOMAINRY_EVALUATION_WEB_ADMIN_LOGIN_ID", "password_env": "DOMAINRY_EVALUATION_WEB_ADMIN_PASSWORD", "login_id_field": "login", "password_field": "password", "token_path": "access_token", "token_header": "Authorization", "token_prefix": "Bearer ", "workspace_header": "X-Workspace-ID", "workspace_path": "workspace_id"}
+    "login": {"method": "POST", "path": "/api/auth/login", "login_id_env": "DOMAINRY_EVALUATION_WEB_ADMIN_LOGIN_ID", "password_env": "DOMAINRY_EVALUATION_WEB_ADMIN_PASSWORD", "login_id_field": "login", "password_field": "password", "token_path": "access_token", "token_header": "Authorization", "token_prefix": "Bearer ", "tenant_header": "X-Tenant-ID", "tenant_path": "tenant_id"}
   },
   "gates": {
     "required_categories": ["authorized_evidence_read", "permission_isolation", "governed_write", "idempotent_effect", "failure_recovery", "long_context_continuity", "async_lifecycle"],

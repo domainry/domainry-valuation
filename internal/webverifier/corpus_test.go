@@ -831,7 +831,7 @@ func assertCorpusLoginContract(t *testing.T, suite evaluation.Suite) {
 	login := suite.Web.Login
 	if login.Method != "POST" || login.Path != "/api/auth/login" || login.LoginIDField != "login" || login.PasswordField != "password" ||
 		login.TokenPath != "access_token" || login.TokenHeader != "Authorization" || login.TokenPrefix != "Bearer " ||
-		login.WorkspacePath != "workspace_id" || login.WorkspaceHeader != "X-Workspace-ID" {
+		login.TenantPath != "tenant_id" || login.TenantHeader != "X-Tenant-ID" {
 		t.Fatalf("suite %s login projection does not match Runtime: %+v", suite.ID, login)
 	}
 }

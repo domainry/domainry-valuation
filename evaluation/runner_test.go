@@ -94,10 +94,10 @@ func TestWebEvaluationHelperProcess(t *testing.T) {
 			writeTestJSON(writer, 401, map[string]any{"error": "denied"})
 			return
 		}
-		writeTestJSON(writer, 200, map[string]any{"access_token": token, "workspace_id": "workspace-evaluation"})
+		writeTestJSON(writer, 200, map[string]any{"access_token": token, "tenant_id": "tenant-evaluation"})
 	})
 	authorized := func(writer http.ResponseWriter, request *http.Request) bool {
-		if request.Header.Get("Authorization") != "Bearer "+token || request.Header.Get("X-Workspace-ID") != "workspace-evaluation" {
+		if request.Header.Get("Authorization") != "Bearer "+token || request.Header.Get("X-Tenant-ID") != "tenant-evaluation" {
 			writeTestJSON(writer, 403, map[string]any{"error": "denied"})
 			return false
 		}
@@ -206,7 +206,7 @@ func TestWebEvaluationVerifierHelperProcess(t *testing.T) {
 	_ = response.Body.Close()
 	request, _ := http.NewRequest(http.MethodGet, baseURL+"/state", nil)
 	request.Header.Set("Authorization", "Bearer "+login["access_token"])
-	request.Header.Set("X-Workspace-ID", login["workspace_id"])
+	request.Header.Set("X-Tenant-ID", login["tenant_id"])
 	response, err = http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestRunSuiteEvaluatesCompleteWebProcessesAndReplaysModelTraffic(t *testing.
 			ExecutionEnvironment: WebExecutionEnvironment{
 				MaxSteps: "DOMAINRY_EVALUATION_WEB_TEST_MAX_STEPS", MaxToolCalls: "DOMAINRY_EVALUATION_WEB_TEST_MAX_TOOL_CALLS", TimeoutMillis: "DOMAINRY_EVALUATION_WEB_TEST_TIMEOUT_MS",
 			},
-			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", WorkspaceHeader: "X-Workspace-ID", WorkspacePath: "workspace_id"},
+			Login: WebLoginSpec{Method: "POST", Path: "/login", LoginIDEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_ID", PasswordEnv: "DOMAINRY_EVALUATION_WEB_LOGIN_PASSWORD", LoginIDField: "email", PasswordField: "password", TokenPath: "access_token", TokenHeader: "Authorization", TokenPrefix: "Bearer ", TenantHeader: "X-Tenant-ID", TenantPath: "tenant_id"},
 		},
 		// The scorer's duration gate is covered by deterministic unit tests. A single
 		// subprocess sample here is scheduler-sensitive, so it must not make this
@@ -1020,7 +1020,7 @@ func TestWebCapabilityChecksRequirePublishedEntrypointWithoutRetainingResponse(t
 	enabled := atomic.Bool{}
 	enabled.Store(true)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodGet || request.URL.Path != "/schema" || request.Header.Get("Authorization") != "Bearer capability-token" || request.Header.Get("X-Workspace-ID") != "workspace-one" {
+		if request.Method != http.MethodGet || request.URL.Path != "/schema" || request.Header.Get("Authorization") != "Bearer capability-token" || request.Header.Get("X-Tenant-ID") != "tenant-one" {
 			writeTestJSON(writer, http.StatusForbidden, map[string]any{"error": "denied"})
 			return
 		}
@@ -1032,7 +1032,7 @@ func TestWebCapabilityChecksRequirePublishedEntrypointWithoutRetainingResponse(t
 		})
 	}))
 	defer server.Close()
-	session := webSession{client: server.Client(), baseURL: server.URL, token: "capability-token", tokenHead: "Authorization", tokenPref: "Bearer ", workspace: "workspace-one", workspaceHead: "X-Workspace-ID"}
+	session := webSession{client: server.Client(), baseURL: server.URL, token: "capability-token", tokenHead: "Authorization", tokenPref: "Bearer ", tenant: "tenant-one", tenantHead: "X-Tenant-ID"}
 	checks := []WebCapabilityCheck{{
 		ID: "interactive-agent", Path: "/schema", ExpectedStatus: []int{http.StatusOK}, Assertions: []WebCapabilityAssertion{
 			{Path: "agents", Operator: WebCapabilityNonempty},

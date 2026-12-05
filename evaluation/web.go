@@ -72,13 +72,13 @@ type webCapabilityAssertionResult struct {
 }
 
 type webSession struct {
-	client        *http.Client
-	baseURL       string
-	token         string
-	tokenHead     string
-	tokenPref     string
-	workspace     string
-	workspaceHead string
+	client     *http.Client
+	baseURL    string
+	token      string
+	tokenHead  string
+	tokenPref  string
+	tenant     string
+	tenantHead string
 }
 
 type webProductProcess struct {
@@ -493,17 +493,17 @@ func loginWeb(ctx context.Context, spec WebSpec, baseURL, loginID, password stri
 	if err != nil {
 		return webSession{}, err
 	}
-	session := webSession{client: client, baseURL: baseURL, tokenHead: spec.Login.TokenHeader, tokenPref: spec.Login.TokenPrefix, workspaceHead: spec.Login.WorkspaceHeader}
+	session := webSession{client: client, baseURL: baseURL, tokenHead: spec.Login.TokenHeader, tokenPref: spec.Login.TokenPrefix, tenantHead: spec.Login.TenantHeader}
 	if spec.Login.TokenPath != "" {
 		session.token = scalarText(jsonPath(decoded, spec.Login.TokenPath))
 		if session.token == "" {
 			return webSession{}, errors.New("web login token is missing")
 		}
 	}
-	if spec.Login.WorkspacePath != "" {
-		session.workspace = scalarText(jsonPath(decoded, spec.Login.WorkspacePath))
-		if session.workspace == "" {
-			return webSession{}, errors.New("web login workspace is missing")
+	if spec.Login.TenantPath != "" {
+		session.tenant = scalarText(jsonPath(decoded, spec.Login.TenantPath))
+		if session.tenant == "" {
+			return webSession{}, errors.New("web login tenant is missing")
 		}
 	}
 	return session, nil
@@ -525,8 +525,8 @@ func executeWebCapabilityChecks(ctx context.Context, session webSession, checks 
 		if session.token != "" {
 			request.Header.Set(session.tokenHead, session.tokenPref+session.token)
 		}
-		if session.workspace != "" {
-			request.Header.Set(session.workspaceHead, session.workspace)
+		if session.tenant != "" {
+			request.Header.Set(session.tenantHead, session.tenant)
 		}
 		response, err := session.client.Do(request)
 		if err != nil {
@@ -690,8 +690,8 @@ func executeWebStep(ctx context.Context, session webSession, step WebStep, value
 		if session.token != "" {
 			request.Header.Set(session.tokenHead, session.tokenPref+session.token)
 		}
-		if session.workspace != "" {
-			request.Header.Set(session.workspaceHead, session.workspace)
+		if session.tenant != "" {
+			request.Header.Set(session.tenantHead, session.tenant)
 		}
 		for name, value := range step.Headers {
 			expanded, expandErr := expandWebString(value, values)

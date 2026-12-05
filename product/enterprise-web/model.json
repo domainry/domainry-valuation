@@ -5,7 +5,7 @@
     "name": "Domainry Enterprise Evaluation",
     "default_locale": "zh-CN",
     "time_zone": "Asia/Shanghai",
-    "initial_workspace_administrator_role": "workspace_admin",
+    "initial_tenant_administrator_role": "tenant_admin",
     "subject_erasure_default": "retain"
   },
   "objects": {
@@ -128,8 +128,8 @@
     }
   },
   "roles": {
-    "workspace_admin": {
-      "name": "Workspace 管理员",
+    "tenant_admin": {
+      "name": "租户管理员",
       "permissions": [
         "quota_snapshot.read;all", "security_brief.read;all", "license_snapshot.read;all", "change_request.read;all", "invoice.read;all",
         "quota_account.read;all", "quota_account.update;all", "quota.topup;all",
@@ -142,10 +142,11 @@
         "agent.tasks.list;all", "agent.tasks.get;all", "agent.tasks.cancel;all", "agent.tasks.retry;all",
         "agent.tasks.reconcile;all", "agent.tasks.resolve;all",
         "agent.collaboration.discover;all", "agent.collaboration.configure;all", "agent.collaboration.initiate;all", "agent.collaboration.view;all",
-        "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.execution_read;all",
+        "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.share;all", "agent.collaboration.execution_read;all",
         "agent.conversations.respond;all", "agent.conversation_tools.agent_list;all",
         "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all",
-        "agent.conversation_tools.delegation_update;all",
+        "agent.conversation_tools.delegation_update;all", "agent.conversation_tools.delegation_execution_publish;all",
+        "agent.conversation_tools.delegation_executions;all", "agent.conversation_tools.delegation_execution_read;all",
         "agent.conversation_tools.business_catalog;all", "agent.conversation_tools.query_records;all",
         "agent.conversation_tools.get_record;all", "agent.conversation_tools.query_related_records;all",
         "audit.business.read;all", "audit.governance.read;all"

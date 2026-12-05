@@ -4,5 +4,6 @@
 benchmarks/**/bin/
 benchmarks/**/suite.local.json
 benchmarks/**/suite.*.runtime.json
+benchmarks/**/.suite.*.runtime.json
 benchmarks/**/suite.*.tmp.json
 benchmarks/**/runs/

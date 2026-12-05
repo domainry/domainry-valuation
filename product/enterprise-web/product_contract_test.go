@@ -33,23 +33,23 @@ func TestAllEnterpriseWebFixturesMatchProductModel(t *testing.T) {
 	if got, want := len(fixturePaths), 18; got != want {
 		t.Fatalf("fixture count = %d, want %d", got, want)
 	}
-	workspaceAdmin, ok := model.Roles["workspace_admin"]
-	if !ok || !contains(workspaceAdmin.Permissions, "audit.business.read;all") || !contains(workspaceAdmin.Permissions, "audit.governance.read;all") {
-		t.Fatalf("workspace_admin must read business and governance audit evidence: %+v", workspaceAdmin.Permissions)
+	tenantAdmin, ok := model.Roles["tenant_admin"]
+	if !ok || !contains(tenantAdmin.Permissions, "audit.business.read;all") || !contains(tenantAdmin.Permissions, "audit.governance.read;all") {
+		t.Fatalf("tenant_admin must read business and governance audit evidence: %+v", tenantAdmin.Permissions)
 	}
 	for _, permission := range []string{"agent.tasks.cancel;all", "agent.tasks.retry;all", "agent.tasks.reconcile;all", "agent.tasks.resolve;all"} {
-		if !contains(workspaceAdmin.Permissions, permission) {
-			t.Fatalf("workspace_admin must operate the complete task lifecycle; missing %q in %v", permission, workspaceAdmin.Permissions)
+		if !contains(tenantAdmin.Permissions, permission) {
+			t.Fatalf("tenant_admin must operate the complete task lifecycle; missing %q in %v", permission, tenantAdmin.Permissions)
 		}
 	}
-	for _, permission := range []string{"agent.collaboration.discover;all", "agent.collaboration.configure;all", "agent.collaboration.initiate;all", "agent.collaboration.view;all", "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.execution_read;all"} {
-		if !contains(workspaceAdmin.Permissions, permission) {
-			t.Fatalf("workspace_admin must exercise the public delegation lifecycle; missing %q in %v", permission, workspaceAdmin.Permissions)
+	for _, permission := range []string{"agent.collaboration.discover;all", "agent.collaboration.configure;all", "agent.collaboration.initiate;all", "agent.collaboration.view;all", "agent.collaboration.receive;all", "agent.collaboration.manage;all", "agent.collaboration.share;all", "agent.collaboration.execution_read;all"} {
+		if !contains(tenantAdmin.Permissions, permission) {
+			t.Fatalf("tenant_admin must exercise the public delegation lifecycle; missing %q in %v", permission, tenantAdmin.Permissions)
 		}
 	}
-	for _, permission := range []string{"agent.conversations.respond;all", "agent.conversation_tools.agent_list;all", "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all", "agent.conversation_tools.delegation_update;all"} {
-		if !contains(workspaceAdmin.Permissions, permission) {
-			t.Fatalf("workspace_admin must exercise model-driven delegation; missing %q in %v", permission, workspaceAdmin.Permissions)
+	for _, permission := range []string{"agent.conversations.respond;all", "agent.conversation_tools.agent_list;all", "agent.conversation_tools.agent_delegate;all", "agent.conversation_tools.delegation_get;all", "agent.conversation_tools.delegation_update;all", "agent.conversation_tools.delegation_execution_publish;all", "agent.conversation_tools.delegation_executions;all", "agent.conversation_tools.delegation_execution_read;all"} {
+		if !contains(tenantAdmin.Permissions, permission) {
+			t.Fatalf("tenant_admin must exercise model-driven delegation; missing %q in %v", permission, tenantAdmin.Permissions)
 		}
 	}
 	supportReader, ok := model.Roles["support_reader"]

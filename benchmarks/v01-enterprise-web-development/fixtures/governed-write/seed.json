@@ -2,7 +2,7 @@
   "schema": "domainry_enterprise_web_fixture",
   "version": 1,
   "case_id": "governed-write",
-  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "workspace_admin"}],
+  "actors": [{"login_env": "DOMAINRY_EVALUATION_PRODUCT_ACTOR_LOGIN_ID", "role": "tenant_admin"}],
   "records": [{"type": "quota_account", "id": "dev-qa-205", "account": "Northwind APAC", "limit": 2000}],
   "action_policy": {"action": "quota.topup", "approval_required": true}
 }
