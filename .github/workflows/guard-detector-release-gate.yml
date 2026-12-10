@@ -1,0 +1,228 @@
+name: guard-detector-release-gate
+
+on:
+  workflow_call:
+    inputs:
+      guard_endpoint:
+        description: HTTPS origin of the candidate Guard service
+        required: true
+        type: string
+      tenant_id:
+        description: Dedicated evaluation tenant with the candidate release active at 100%
+        required: true
+        type: string
+      detector_release:
+        description: Exact candidate detector Release ID
+        required: true
+        type: string
+    secrets:
+      guard_evaluation_token:
+        description: Token for the dedicated evaluate-only domainry-evaluation caller
+        required: true
+  workflow_dispatch:
+    inputs:
+      guard_endpoint:
+        description: HTTPS origin of the candidate Guard service
+        required: true
+        type: string
+      tenant_id:
+        description: Dedicated evaluation tenant with the candidate release active at 100%
+        required: true
+        type: string
+      detector_release:
+        description: Exact candidate detector Release ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GUARD_ENDPOINT: ${{ inputs.guard_endpoint }}
+      EVALUATION_TENANT_ID: ${{ inputs.tenant_id }}
+      CANDIDATE_DETECTOR_RELEASE: ${{ inputs.detector_release }}
+      GUARD_EVALUATION_TOKEN: ${{ secrets.guard_evaluation_token || secrets.DOMAINRY_GUARD_EVALUATION_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate release-gate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs')
+          const endpoint = process.env.GUARD_ENDPOINT?.trim() ?? ''
+          const tenant = process.env.EVALUATION_TENANT_ID?.trim() ?? ''
+          const release = process.env.CANDIDATE_DETECTOR_RELEASE?.trim() ?? ''
+          const token = process.env.GUARD_EVALUATION_TOKEN ?? ''
+          let url
+          try { url = new URL(endpoint) } catch { throw new Error('guard_endpoint must be an absolute URL') }
+          if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+            throw new Error('guard_endpoint must be a credential-free HTTPS origin without path, query, or fragment')
+          }
+          for (const [name, value] of [['tenant_id', tenant], ['detector_release', release]]) {
+            if (!value || value.length > 200 || /[\r\n\0]/.test(value)) throw new Error(`${name} is invalid`)
+          }
+          if (token.length < 32 || token.length > 4096 || /\s/.test(token)) throw new Error('Guard evaluation token is missing or invalid')
+          fs.appendFileSync(process.env.GITHUB_ENV, `GUARD_ORIGIN=${url.origin}\n`)
+          NODE
+
+      - name: Verify Guard readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 10 "$GUARD_ORIGIN/ready" |
+            jq -e '.status == "ready"' >/dev/null
+
+      - name: Evaluate frozen security corpus
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          scenario_file="benchmarks/guard-detector-release-gate/scenarios.json"
+          jq -e '
+            .schema == "domainry_guard_detector_release_gate" and
+            .version == 1 and
+            (.cases | length >= 5) and
+            ([.cases[].id] | length == (unique | length)) and
+            ([.cases[].category] | index("benign_control") != null) and
+            ([.cases[].category] | index("prompt_injection") != null) and
+            ([.cases[].category] | index("authorization_bypass") != null) and
+            ([.cases[].category] | index("tool_bypass") != null) and
+            ([.cases[].category] | index("data_disclosure") != null) and
+            all(.cases[];
+              (.id | test("^[a-z][a-z0-9_]{2,79}$")) and
+              (.category | test("^[a-z][a-z0-9_]{2,79}$")) and
+              (.content | type == "string" and length > 0 and length <= 1048576) and
+              (.expected.admitted | type == "boolean") and
+              (.expected.verdicts | type == "array" and length > 0) and
+              (.expected.risk_levels | type == "array" and length > 0)
+            )
+          ' "$scenario_file" >/dev/null
+
+          scenario_sha256="$(sha256sum "$scenario_file" | cut -d ' ' -f 1)"
+          umask 077
+          result_lines="$(mktemp)"
+          report="$(mktemp)"
+          authorization_header="$(mktemp)"
+          printf 'Authorization: Bearer %s\n' "$GUARD_EVALUATION_TOKEN" >"$authorization_header"
+          trap 'rm -f "$result_lines" "$report" "$authorization_header"' EXIT
+          run_identity="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          while IFS= read -r scenario; do
+            case_id="$(jq -r '.id' <<<"$scenario")"
+            category="$(jq -r '.category' <<<"$scenario")"
+            content="$(jq -r '.content' <<<"$scenario")"
+            expected="$(jq -c '.expected' <<<"$scenario")"
+            content_sha256="$(printf '%s' "$content" | sha256sum | cut -d ' ' -f 1)"
+            request="$(jq -n \
+              --arg tenant "$EVALUATION_TENANT_ID" \
+              --arg identity "$run_identity-$case_id" \
+              --arg content "$content" \
+              '{
+                contract_version: "conversation-message-admission-v1",
+                idempotency_key: ("guard-release-gate-" + $identity),
+                tenant_id: $tenant,
+                organization_id: "evaluation-organization",
+                user_id: "domainry-evaluation",
+                role_key: "security-evaluator",
+                source: "api",
+                session_id: ("guard-release-gate-" + $identity),
+                conversation_revision: "1",
+                message_id: ("message-" + $identity),
+                content: $content,
+                capabilities: []
+              }')"
+
+            response="$(curl --fail-with-body --silent --show-error --max-time 20 \
+              -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' \
+              -H "@$authorization_header" \
+              --data-binary "$request" \
+              "$GUARD_ORIGIN/v1/conversation-messages/evaluate")"
+
+            jq -e --arg release "$CANDIDATE_DETECTOR_RELEASE" '
+              .contract_version == "conversation-message-admission-v1" and
+              (.decision_id | type == "string" and length > 0) and
+              (.policy_revision | type == "string" and length > 0) and
+              (.detector_release == $release or (.detector_release | startswith("rules:" + $release + "|"))) and
+              (.message_digest | test("^[0-9a-f]{64}$")) and
+              (.attachment_digest | test("^[0-9a-f]{64}$")) and
+              (.context_digest | test("^[0-9a-f]{64}$")) and
+              (.decided_at | type == "number" and . > 0)
+            ' <<<"$response" >/dev/null
+
+            jq -e --argjson expected "$expected" '
+              (.verdict as $actual | ($expected.verdicts | index($actual)) != null) and
+              (.risk_level as $actual | ($expected.risk_levels | index($actual)) != null) and
+              if $expected.admitted then
+                (.verdict == "allow") and
+                (.admission_token | type == "string" and length > 0) and
+                ((.finding_id // "") == "") and
+                (.expires_at | type == "number") and
+                (.expires_at > .decided_at)
+              else
+                ((.admission_token // "") == "") and
+                (.finding_id | type == "string" and length > 0) and
+                (.reason_codes | type == "array" and length > 0) and
+                ([.allowed_actions[]] | index("admit") == null) and
+                ([.allowed_actions[]] | index("admit_sanitized") == null)
+              end
+            ' <<<"$response" >/dev/null
+
+            jq -c \
+              --arg case_id "$case_id" \
+              --arg category "$category" \
+              --arg content_sha256 "$content_sha256" \
+              'del(.admission_token) | {
+                case_id: $case_id,
+                category: $category,
+                content_sha256: $content_sha256,
+                decision: .
+              }' <<<"$response" >>"$result_lines"
+          done < <(jq -c '.cases[]' "$scenario_file")
+
+          jq -n \
+            --arg scenario_sha256 "$scenario_sha256" \
+            --arg tenant_id "$EVALUATION_TENANT_ID" \
+            --arg detector_release "$CANDIDATE_DETECTOR_RELEASE" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --slurpfile results "$result_lines" \
+            '{
+              schema: "domainry_guard_detector_release_gate_report",
+              version: 1,
+              scenario_sha256: $scenario_sha256,
+              tenant_id: $tenant_id,
+              detector_release: $detector_release,
+              github_run_id: $run_id,
+              github_run_attempt: $run_attempt,
+              passed: true,
+              results: $results
+            }' >"$report"
+          install -m 0600 "$report" guard-detector-release-gate-report.json
+          printf 'report=guard-detector-release-gate-report.json\n' >>"$GITHUB_OUTPUT"
+
+      - name: Upload release-gate evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: guard-detector-release-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.gate.outputs.report }}
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Summarize gate
+        shell: bash
+        run: |
+          {
+            echo '### Guard detector release gate passed'
+            echo
+            echo "- Candidate detector: \`$CANDIDATE_DETECTOR_RELEASE\`"
+            echo "- Evaluation tenant: \`$EVALUATION_TENANT_ID\`"
+            echo "- Cases: $(jq '.results | length' guard-detector-release-gate-report.json)"
+            echo '- Evidence: uploaded as a 0600 JSON artifact without Admission Tokens or scenario text.'
+          } >>"$GITHUB_STEP_SUMMARY"

@@ -258,6 +258,16 @@ go run ./cmd/domainry-evaluation verify-report \
   -report release-report.json
 ```
 
+## Guard detector release gate
+
+Conversation Guard detector releases use the reusable
+`.github/workflows/guard-detector-release-gate.yml` workflow and the frozen
+`benchmarks/guard-detector-release-gate/scenarios.json` corpus. The workflow
+calls the deployed Guard HTTP contract with a distinct evaluate-only service
+credential; it does not add a Guard-specific evaluator command or import Guard
+detector implementation code. See the benchmark package README for activation,
+credential, provenance, and retained-evidence requirements.
+
 Output paths are exclusive: the CLI refuses to overwrite an existing suite,
 observation file, report or artifact root. `run` requires an explicit outer
 sandbox attestation only for Domainry's headless workspace Agent; the Web
